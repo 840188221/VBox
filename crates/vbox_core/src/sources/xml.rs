@@ -39,7 +39,10 @@ pub fn list_categories(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>> {
     let api = site.api.trim();
     if api.is_empty() {
         return if preset.is_empty() {
-            Err(CoreError::Config(format!("站点「{}」的 api 为空", site.name)))
+            Err(CoreError::Config(format!(
+                "站点「{}」的 api 为空",
+                site.name
+            )))
         } else {
             Ok(preset.clone())
         };
@@ -81,7 +84,10 @@ pub fn list_categories(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>> {
         }));
     }
 
-    Ok(crate::sources::merge_preset_categories(preset, api_categories))
+    Ok(crate::sources::merge_preset_categories(
+        preset,
+        api_categories,
+    ))
 }
 
 pub fn list_videos(cfg: &TvConfig, site: &Site, cat: &str, page: u32) -> Result<Vec<VideoItem>> {
@@ -240,8 +246,7 @@ fn fetch_detail(
         .into_iter()
         .next()
         .ok_or_else(|| CoreError::Config(format!("XML 详情为空（url={url}）")))?;
-    to_detail(raw)
-        .ok_or_else(|| CoreError::Config(format!("XML 详情缺少 id/name（url={url}）")))
+    to_detail(raw).ok_or_else(|| CoreError::Config(format!("XML 详情缺少 id/name（url={url}）")))
 }
 
 /* ============================================================
@@ -589,7 +594,7 @@ fn to_video_item(raw: &RawVideo) -> Option<VideoItem> {
         name,
         cover: raw.opt_field("pic"),
         remark: raw.opt_field("note"),
-    
+
         action: None,
         tag: None,
     })

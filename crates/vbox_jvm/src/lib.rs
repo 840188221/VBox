@@ -12,13 +12,14 @@ pub mod diag;
 mod errors;
 mod host;
 mod pool;
-pub mod shell;
-pub mod telemetry;
-pub mod shell_family;
+mod proto;
 /// 桌面「Go 兼容服务」：把 jar 载荷生成的 /proxyurl/<token> 还原成 302 CDN 地址。
 pub mod proxyurl;
-mod proto;
 mod runtime;
+pub mod shell;
+pub mod shell_family;
+pub mod surface;
+pub mod telemetry;
 
 /// Windows GUI 进程启动控制台程序（java.exe 等）时隐藏新控制台窗口。
 #[cfg(windows)]
@@ -31,24 +32,32 @@ pub(crate) fn hide_console(cmd: &mut std::process::Command) {
 pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
 
 pub use dex::{
-    active_conversions, cached_product, class_total, convert_progress, ensure_loadable, extract_zip,
-    needs_conversion, progress_begin, progress_finish, progress_line, sha256_file,
+    active_conversions, cached_product, class_total, convert_progress, ensure_loadable,
+    extract_zip, needs_conversion, progress_begin, progress_finish, progress_line, sha256_file,
     ConvertProgress, DexOptions,
 };
-pub use diag::{extract_missing_class, missing_classes, note_missing_class, MissingClass};
+pub use diag::{
+    extract_missing_class, extract_missing_primitive, missing_classes, missing_primitives,
+    note_missing_class, note_missing_primitive, primitive_counts, MissingClass, MissingPrimitive,
+    PrimitiveKind,
+};
 pub use errors::{JvmError, Result};
 pub use host::{Call, HostOptions, HostProcess, Reply};
-pub use shell_family::{fingerprint as shell_fingerprint, ShellFingerprint};
+pub use pool::{HostItem, Lease, Pool, PoolConfig, PoolKey, PoolSpawnError, PoolStats, Slot};
+pub use proto::{Envelope, Probe};
+pub use runtime::{java_major, read_java_version, JavaRuntime, Runtime, RuntimeManifest};
 pub use shell::{
     describe as describe_payload, install_payload, payload_root, reset_payload,
     resolve as resolve_payload, unsupported_hint, Payload,
 };
-pub use pool::{HostItem, Lease, Pool, PoolConfig, PoolKey, PoolSpawnError, PoolStats, Slot};
-pub use proto::{Envelope, Probe};
-pub use runtime::{java_major, read_java_version, JavaRuntime, Runtime, RuntimeManifest};
+pub use shell_family::{fingerprint as shell_fingerprint, ShellFingerprint};
+pub use surface::{audit_jar, audit_path, SurfaceReport};
 
 /// 与 `scripts/build-jvm.mjs` / `scripts/fetch-jre.ps1` 约定的产物名。
 pub const STUBS_JAR: &str = "stubs.jar";
+/// 运行时按需生成的「兼容层缺口」jar：同名类排在 `stubs.jar` 之前，
+/// 用来给已有类补上缺失方法（见 `scripts/jvm-gap-stubs.mjs` / `jvm/compat/tools`）。
+pub const STUBS_GAP_JAR: &str = "stubs-gap.jar";
 pub const HOST_JAR: &str = "spider-host.jar";
 pub const LIBS_DIR: &str = "libs";
 pub const JRE_DIR: &str = "jre";

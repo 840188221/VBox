@@ -18,6 +18,11 @@ public interface IBinder {
     String getInterfaceDescriptor();
     boolean pingBinder();
     boolean isBinderAlive();
+
+    /** AOSP：同一个进程内的本地接口；桌面没有 Binder，默认没有本地代理。 */
+    default IInterface queryLocalInterface(String descriptor) {
+        return null;
+    }
     void linkToDeath(DeathRecipient recipient, int flags);
     boolean unlinkToDeath(DeathRecipient recipient, int flags);
     boolean transact(int code, Parcel data, Parcel reply, int flags);

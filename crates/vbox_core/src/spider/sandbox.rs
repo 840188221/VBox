@@ -628,7 +628,6 @@ fn number_to_json(n: f64) -> Json {
         .unwrap_or(Json::Null)
 }
 
-
 /* ============================================================
  * ES module / CommonJS 模块加载
  * ============================================================ */
@@ -767,7 +766,10 @@ fn rewrite_import_line(
                     binds.push(format!("{imported}: {local}"));
                 }
             }
-            return Some(format!("var {{ {} }} = __req({key_lit});", binds.join(", ")));
+            return Some(format!(
+                "var {{ {} }} = __req({key_lit});",
+                binds.join(", ")
+            ));
         }
         if let Some(ns) = clause.strip_prefix("* as ") {
             let ns = ns.trim();
@@ -790,7 +792,9 @@ fn rewrite_import_line(
 
 fn export_decl_name(body: &str) -> Option<&'static str> {
     for kw in ["async function", "function", "class", "const", "let", "var"] {
-        let Some(rest) = body.strip_prefix(kw) else { continue };
+        let Some(rest) = body.strip_prefix(kw) else {
+            continue;
+        };
         let rest = rest.trim_start();
         let rest = rest.strip_prefix('*').unwrap_or(rest).trim_start();
         let name: String = rest
@@ -909,10 +913,8 @@ fn rewrite_requires_in_line(
         if let Some(after_paren) = after_trim.strip_prefix('(') {
             let inner = after_paren.trim_start();
             if let Some(spec) = extract_quoted(inner) {
-                let consumed = (after.len() - after_trim.len())
-                    + 1
-                    + (after_paren.len() - inner.len())
-                    + 1;
+                let consumed =
+                    (after.len() - after_trim.len()) + 1 + (after_paren.len() - inner.len()) + 1;
                 let spec_len = spec.len() + 2;
                 if let Some(key) = spec_key(base, &spec, children) {
                     out.push_str(&format!("__req({})", js_string_literal(&key)));
@@ -1000,7 +1002,11 @@ fn rewrite_module_code(code: &str, base: Option<&str>, children: &mut Vec<String
                 None => true,
                 Some(c) => c.is_whitespace() || c == '{' || c == '*' || c == '\'' || c == '"',
             };
-            if stmt { Some(rest) } else { None }
+            if stmt {
+                Some(rest)
+            } else {
+                None
+            }
         };
         if let Some(rest) = after_kw("import") {
             if let Some(rewritten) = rewrite_import_line(rest, base, children) {
@@ -1010,8 +1016,7 @@ fn rewrite_module_code(code: &str, base: Option<&str>, children: &mut Vec<String
                 handled = true;
             }
         } else if let Some(rest) = after_kw("export") {
-            if let Some(rewritten) =
-                rewrite_export_line(rest, base, children, &mut exported_names)
+            if let Some(rewritten) = rewrite_export_line(rest, base, children, &mut exported_names)
             {
                 if !rewritten.trim().is_empty() {
                     out.push_str(indent);
@@ -2003,20 +2008,20 @@ mod tests {
     }
 }
 
-    #[test]
-    fn proxy_globals_are_injected() {
-        let sandbox = Sandbox::new(
+#[test]
+fn proxy_globals_are_injected() {
+    let sandbox = Sandbox::new(
             "function p(){ return { gp: typeof getProxy, j2: typeof js2Proxy, one: getProxy('https://a.example/b?c=1'), two: js2Proxy(false, false, {}, 'https://a.example/v.m3u8', '0', '') }; }",
             "proxy-globals-test",
             Rules::default(),
         );
-        let value = sandbox.call("p", &[]).expect("proxy globals");
-        assert_eq!(value["gp"], Json::String("function".into()));
-        assert_eq!(value["j2"], Json::String("function".into()));
-        let one = value["one"].as_str().unwrap_or("");
-        assert!(one.contains("a.example"), "unexpected getProxy: {one}");
-        assert!(value["two"].is_string(), "js2Proxy 应返回字符串");
-    }
+    let value = sandbox.call("p", &[]).expect("proxy globals");
+    assert_eq!(value["gp"], Json::String("function".into()));
+    assert_eq!(value["j2"], Json::String("function".into()));
+    let one = value["one"].as_str().unwrap_or("");
+    assert!(one.contains("a.example"), "unexpected getProxy: {one}");
+    assert!(value["two"].is_string(), "js2Proxy 应返回字符串");
+}
 
 #[cfg(test)]
 mod module_tests {
@@ -2074,10 +2079,18 @@ mod module_tests {
         let code = "const u = require('./lib/mylib.js');\nconst v = require(\"./lib/other.js\");\nconst b = require('./utils.js');\nmodule.exports = { u: u, v: v, b: b };";
         let mut children = Vec::new();
         let out = rewrite_module_code(code, Some("https://e.com/js/entry.js"), &mut children);
-        assert!(out.contains("__req(\"https://e.com/js/lib/mylib.js\")"), "{out}");
-        assert!(out.contains("__req(\"https://e.com/js/lib/other.js\")"), "{out}");
+        assert!(
+            out.contains("__req(\"https://e.com/js/lib/mylib.js\")"),
+            "{out}"
+        );
+        assert!(
+            out.contains("__req(\"https://e.com/js/lib/other.js\")"),
+            "{out}"
+        );
         assert!(out.contains("__req(\"lib:utils.js\")"), "{out}");
-        assert!(children.iter().any(|c| c == "https://e.com/js/lib/mylib.js"));
+        assert!(children
+            .iter()
+            .any(|c| c == "https://e.com/js/lib/mylib.js"));
     }
 
     #[test]

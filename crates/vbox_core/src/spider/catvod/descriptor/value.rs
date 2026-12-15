@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use percent_encoding::{percent_decode_str, percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
-use super::schema::FieldSpec;
 use super::schema::Encode;
+use super::schema::FieldSpec;
 
 /// 变量表（请求级 + 描述级）。
 #[derive(Debug, Clone, Default)]
@@ -128,7 +128,11 @@ pub fn placeholders(template: &str) -> Vec<String> {
         let after = &rest[start + 1..];
         let Some(end) = after.find('}') else { break };
         let inner = &after[..end];
-        let name = inner.split_once(':').map(|(n, _)| n).unwrap_or(inner).trim();
+        let name = inner
+            .split_once(':')
+            .map(|(n, _)| n)
+            .unwrap_or(inner)
+            .trim();
         if !name.is_empty() && seen.insert(name.to_string()) {
             out.push(name.to_string());
         }
@@ -283,7 +287,10 @@ mod tests {
             labeled("主演：张三 / 李四", "主演", Some("/\n")),
             Some("张三".to_string())
         );
-        assert_eq!(labeled("导演：王五", "导演", Some("/")), Some("王五".into()));
+        assert_eq!(
+            labeled("导演：王五", "导演", Some("/")),
+            Some("王五".into())
+        );
         assert_eq!(labeled("没有", "导演", None), None);
     }
 

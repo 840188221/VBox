@@ -109,13 +109,20 @@ function aggregate(issues) {
   const jars = new Map();
   const failures = new Map();
   const families = new Map();
+  const primitives = new Map();
+  const levels = new Map();
   const installs = new Set();
   let parsedIssues = 0;
+
+  const worse = (a, b) => {
+    const rank = (v) => ({ A: 0, B: 1, C: 2, D: 3, E: 4, F: 5 })[v] ?? 5;
+    return rank(b) > rank(a) ? b : a;
+  };
 
   for (const issue of issues) {
     if ((issue.title || '').includes(SUMMARY_TITLE)) continue;
     const payload = extractPayload(issue.body || '');
-    if (!payload || payload.schema !== 1) continue;
+    if (!payload || (payload.schema !== 1 && payload.schema !== 2)) continue;
     parsedIssues++;
     if (payload.install_id) installs.add(String(payload.install_id));
     for (const j of payload.jars || []) {
@@ -130,11 +137,20 @@ function aggregate(issues) {
         issues: new Set(),
         first: issue.created_at,
         last: issue.created_at,
+        compat_level: 'A',
+        missing_primitives: {},
       };
       cur.size = Math.max(cur.size, Number(j.size) || 0);
       if (j.family) cur.family = String(j.family);
       if (j.needs_native_crypto) cur.needs_native_crypto = true;
       for (const m of j.markers || []) cur.markers.add(String(m));
+      if (j.compat_level) cur.compat_level = worse(cur.compat_level, String(j.compat_level));
+      for (const [key, hits] of Object.entries(j.missing_primitives || {})) {
+        cur.missing_primitives[key] = (cur.missing_primitives[key] || 0) + (Number(hits) || 0);
+      }
+      if (j.first_missing_primitive && !cur.missing_primitives[j.first_missing_primitive]) {
+        cur.missing_primitives[j.first_missing_primitive] = 1;
+      }
       cur.issues.add(issue.number);
       if (issue.created_at && issue.created_at < cur.first) cur.first = issue.created_at;
       if (issue.created_at && issue.created_at > cur.last) cur.last = issue.created_at;
@@ -157,9 +173,17 @@ function aggregate(issues) {
     if (j.needs_native_crypto) f.needsCrypto++;
     for (const n of j.issues) f.issues.add(n);
     families.set(j.family, f);
+
+    levels.set(j.compat_level, (levels.get(j.compat_level) || 0) + 1);
+    for (const [key, hits] of Object.entries(j.missing_primitives)) {
+      const cur = primitives.get(key) || { key, hits: 0, jars: new Set() };
+      cur.hits += hits;
+      cur.jars.add(j.sha);
+      primitives.set(key, cur);
+    }
   }
 
-  return { parsedIssues, jars, failures, families, installs };
+  return { parsedIssues, jars, failures, families, primitives, levels, installs };
 }
 
 function render(issues, agg) {
@@ -231,6 +255,44 @@ function render(issues, agg) {
     }
   }
   lines.push('');
+  lines.push('## 兼容等级分布');
+  lines.push('');
+  if (agg.levels.size === 0) {
+    lines.push('_暂无数据。_');
+  } else {
+    const meaning = {
+      A: '完整（没有替代值）',
+      B: '降级（走过替代值）',
+      C: '缺类',
+      D: '缺方法或字段',
+      E: 'native / 加固壳',
+      F: '站点侧或其它',
+    };
+    lines.push('| 等级 | jar 数 | 含义 |');
+    lines.push('|---|---:|---|');
+    for (const level of ['A', 'B', 'C', 'D', 'E', 'F']) {
+      const n = agg.levels.get(level) || 0;
+      if (n === 0) continue;
+      lines.push(`| ${level} | ${n} | ${meaning[level]} |`);
+    }
+  }
+  lines.push('');
+
+  lines.push('## 缺失原语 Top 30');
+  lines.push('');
+  if (agg.primitives.size === 0) {
+    lines.push('_暂无数据（v2 报告开始记录类/方法/字段/native 缺口）。_');
+  } else {
+    lines.push('| 原语 | 命中 | 涉及 jar |');
+    lines.push('|---|---:|---:|');
+    for (const p of [...agg.primitives.values()]
+      .sort((a, b) => b.hits - a.hits)
+      .slice(0, 30)) {
+      lines.push(`| \`${esc(p.key)}\` | ${p.hits} | ${p.jars.size} |`);
+    }
+  }
+  lines.push('');
+
   lines.push('## 怎么提交一条反馈');
   lines.push('');
   lines.push('设置 → JVM 车道 → 兼容性反馈 → 生成反馈 Issue（预填机器可解析块）→ 提交。');
@@ -266,7 +328,7 @@ function selfTest() {
     '```json',
     JSON.stringify(
       {
-        schema: 1,
+        schema: 2,
         app_version: '0.1.2',
         jvm_rev: 'deadbeef',
         os: 'windows',
@@ -280,6 +342,9 @@ function selfTest() {
             markers: ['DexNative', 'MyCrypto'],
             native_libs: ['assets/wexguard_v8.so'],
             needs_native_crypto: true,
+            compat_level: 'B',
+            first_missing_primitive: 'android.os.Handler.foo()V',
+            missing_primitives: { 'android.os.Handler.foo()V': 2 },
           },
         ],
         failures: [{ code, detail: `蜘蛛失败（${code}）：demo` }],
@@ -304,8 +369,11 @@ function selfTest() {
     agg.families.get('aowu-enc')?.jars === 1 &&
     agg.failures.get('catvod.host.shell_unsupported')?.count === 2 &&
     agg.installs.size === 2 &&
+    agg.levels.get('B') === 1 &&
+    agg.primitives.get('android.os.Handler.foo()V')?.hits === 4 &&
     md.includes('aowu-enc') &&
-    md.includes('catvod.host.shell_unsupported');
+    md.includes('catvod.host.shell_unsupported') &&
+    md.includes('缺失原语 Top 30');
   console.log(md);
   if (!ok) fail('self-test 断言未通过');
   console.log('[telemetry-aggregate] self-test OK');

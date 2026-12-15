@@ -10,6 +10,9 @@ import android.content.res.Resources;
 import android.os.Looper;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 
 /**
  * Context stub —— Android 应用上下文。
@@ -81,6 +84,25 @@ public class Context {
         return this;
     }
 
+    public Context createConfigurationContext(android.content.res.Configuration overrideConfiguration) {
+        return this;
+    }
+
+    public Context createDeviceProtectedStorageContext() {
+        // 桌面没有凭据保护存储分区，落到同一个数据根目录。
+        return this;
+    }
+
+    public Context createDisplayContext(android.view.Display display) {
+        return this;
+    }
+
+    public Context createPackageContext(String packageName, int flags)
+            throws android.content.pm.PackageManager.NameNotFoundException {
+        // 桌面只有单包沙箱；任何已知包名都映射到当前 Context。
+        return this;
+    }
+
     public String getPackageName() {
         return "com.github.tvbox.osc";
     }
@@ -125,6 +147,51 @@ public class Context {
 
     public File getObbDir() {
         return ensure(new File(BASE, "obb"));
+    }
+
+    /** AOSP：应用数据根目录（files/cache/databases 的父目录）。 */
+    public File getDataDir() {
+        return ensure(BASE);
+    }
+
+    public File getFileStreamPath(String name) {
+        return new File(getFilesDir(), name == null ? "" : name);
+    }
+
+    public String[] fileList() {
+        String[] names = getFilesDir().list();
+        return names == null ? new String[0] : names;
+    }
+
+    public String[] databaseList() {
+        File dir = getDatabasePath("").getParentFile();
+        String[] names = dir == null ? null : dir.list();
+        return names == null ? new String[0] : names;
+    }
+
+    /** 桌面没有真实 APK：给出一个稳定的虚拟路径，调用方只做展示/拼接。 */
+    public String getPackageCodePath() {
+        return new File(BASE, "app.apk").getAbsolutePath();
+    }
+
+    public String getPackageResourcePath() {
+        return getPackageCodePath();
+    }
+
+    public File[] getExternalFilesDirs(String type) {
+        return new File[] { getExternalFilesDir(type) };
+    }
+
+    public File[] getExternalCacheDirs() {
+        return new File[] { getExternalCacheDir() };
+    }
+
+    public File[] getExternalMediaDirs() {
+        return new File[] { ensure(new File(new File(BASE, "external"), "media")) };
+    }
+
+    public File[] getObbDirs() {
+        return new File[] { getObbDir() };
     }
 
     // ---------------- 资源 / 包 ----------------
@@ -214,7 +281,66 @@ public class Context {
     }
 
     public String getSystemServiceName(Class<?> serviceClass) {
+        if (serviceClass == null) return null;
+        if (serviceClass == ActivityManager.class) return ACTIVITY_SERVICE;
+        if (serviceClass == AlarmManager.class) return ALARM_SERVICE;
+        if (serviceClass == ClipboardManager.class) return CLIPBOARD_SERVICE;
+        if (serviceClass == android.net.wifi.WifiManager.class) return WIFI_SERVICE;
+        if (serviceClass == android.net.ConnectivityManager.class) return CONNECTIVITY_SERVICE;
         return null;
+    }
+
+    /**
+     * AOSP `getSystemService(Class<T>)`：先按服务名取真实桩；未知服务尝试无参构造，
+     * 构造不出来才返回 null（与 Android 的“服务不存在”语义一致）。
+     */
+    @SuppressWarnings("unchecked")
+    public <T> T getSystemService(Class<T> serviceClass) {
+        if (serviceClass == null) return null;
+        String name = getSystemServiceName(serviceClass);
+        Object service = name == null ? null : getSystemService(name);
+        if (serviceClass.isInstance(service)) return (T) service;
+        try {
+            return (T) serviceClass.getDeclaredConstructor().newInstance();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public android.content.res.ColorStateList getColorStateList(int id) {
+        // 桌面没有 compiled resources；没有资源表时按透明色返回（AOSP 会走资源解析）。
+        return android.content.res.ColorStateList.valueOf(0);
+    }
+
+    public android.graphics.drawable.Drawable getWallpaper() {
+        return null;
+    }
+
+    public android.graphics.drawable.Drawable peekWallpaper() {
+        return null;
+    }
+
+    public FileInputStream openFileInput(String name) throws FileNotFoundException {
+        return new FileInputStream(getFileStreamPath(name));
+    }
+
+    public FileOutputStream openFileOutput(String name, int mode) throws FileNotFoundException {
+        File file = getFileStreamPath(name);
+        File parent = file.getParentFile();
+        if (parent != null) parent.mkdirs();
+        return new FileOutputStream(file, (mode & MODE_APPEND) != 0);
+    }
+
+    public android.database.sqlite.SQLiteDatabase openOrCreateDatabase(
+            String name, int mode, android.database.sqlite.SQLiteDatabase.CursorFactory factory) {
+        return android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory);
+    }
+
+    public android.database.sqlite.SQLiteDatabase openOrCreateDatabase(
+            String name, int mode, android.database.sqlite.SQLiteDatabase.CursorFactory factory,
+            android.database.DatabaseErrorHandler errorHandler) {
+        return android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(
+                getDatabasePath(name).getAbsolutePath(), factory, errorHandler);
     }
 
     public SharedPreferences getSharedPreferences(String name, int mode) {
@@ -245,6 +371,21 @@ public class Context {
     }
 
     public void startService(Intent service) {
+    }
+
+    public android.content.ComponentName startForegroundService(Intent service) {
+        // 桌面没有 ServiceManager；返回 null = AOSP 的“服务不存在/未启动”。
+        return null;
+    }
+
+    public Intent registerReceiver(android.content.BroadcastReceiver receiver, IntentFilter filter) {
+        // 桌面没有广播系统；没有 sticky intent 时 AOSP 也返回 null。
+        return null;
+    }
+
+    public Intent registerReceiver(android.content.BroadcastReceiver receiver, IntentFilter filter,
+                                   String broadcastPermission, android.os.Handler scheduler) {
+        return null;
     }
 
     public boolean stopService(Intent service) {

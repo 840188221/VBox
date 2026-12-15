@@ -77,7 +77,8 @@ impl UcLogin {
             )));
         }
         let text = resp.text().map_err(CoreError::Http)?;
-        serde_json::from_str(&text).map_err(|e| CoreError::Config(format!("UC 登录响应不是 JSON: {e}")))
+        serde_json::from_str(&text)
+            .map_err(|e| CoreError::Config(format!("UC 登录响应不是 JSON: {e}")))
     }
 
     /// `service_ticket` 换 Cookie（`/account/info?st=..&lw=scan`）。
@@ -109,7 +110,11 @@ impl UcLogin {
             .collect();
         let text = match resp.text() {
             Ok(t) => t,
-            Err(e) => return Ok(LoginOutcome::Failure(format!("UC Cookie 响应读取失败: {e}"))),
+            Err(e) => {
+                return Ok(LoginOutcome::Failure(format!(
+                    "UC Cookie 响应读取失败: {e}"
+                )))
+            }
         };
         if status != 200 {
             return Ok(LoginOutcome::Failure(format!(
@@ -117,12 +122,20 @@ impl UcLogin {
             )));
         }
         let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        if !body.get("success").and_then(Value::as_bool).unwrap_or(false) {
-            return Ok(LoginOutcome::Failure("UC 登录未获取到有效 Cookie".to_string()));
+        if !body
+            .get("success")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            return Ok(LoginOutcome::Failure(
+                "UC 登录未获取到有效 Cookie".to_string(),
+            ));
         }
         let cookie = cookies_from_headers(&headers);
         if cookie.trim().is_empty() {
-            return Ok(LoginOutcome::Failure("UC 登录响应缺少 Set-Cookie".to_string()));
+            return Ok(LoginOutcome::Failure(
+                "UC 登录响应缺少 Set-Cookie".to_string(),
+            ));
         }
         let data = body
             .get("data")
@@ -170,7 +183,9 @@ impl LoginFlow for UcLogin {
                 .get("message")
                 .and_then(Value::as_str)
                 .unwrap_or("未知错误");
-            return Err(CoreError::Config(format!("UC 二维码 token 获取失败: {msg}")));
+            return Err(CoreError::Config(format!(
+                "UC 二维码 token 获取失败: {msg}"
+            )));
         }
         let token = value
             .get("data")
@@ -231,7 +246,9 @@ impl LoginFlow for UcLogin {
             .filter(|s| !s.is_empty());
         match service_ticket {
             Some(st) => self.exchange_cookie(st),
-            None => Ok(LoginOutcome::Failure("UC 登录响应缺少 service_ticket".to_string())),
+            None => Ok(LoginOutcome::Failure(
+                "UC 登录响应缺少 service_ticket".to_string(),
+            )),
         }
     }
 }
@@ -380,9 +397,17 @@ mod tests {
     fn poll_maps_cancel_and_expire_codes() {
         let (base, _handle) = spawn_server(|url| {
             if url.contains("cancel=1") {
-                (200, vec![], r#"{"status":50004004,"message":"cancel"}"#.to_string())
+                (
+                    200,
+                    vec![],
+                    r#"{"status":50004004,"message":"cancel"}"#.to_string(),
+                )
             } else {
-                (200, vec![], r#"{"status":50004002,"message":"expire"}"#.to_string())
+                (
+                    200,
+                    vec![],
+                    r#"{"status":50004002,"message":"expire"}"#.to_string(),
+                )
             }
         });
         let flow = UcLogin::with_base(test_client(), &base, &base);

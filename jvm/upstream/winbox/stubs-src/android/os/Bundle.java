@@ -82,6 +82,7 @@ public class Bundle implements Cloneable {
     public void putString(String key, String value) { map.put(key, value); }
     public void putCharSequence(String key, CharSequence value) { map.put(key, value); }
     public void putParcelable(String key, Parcelable value) { map.put(key, value); }
+    public void putBinder(String key, IBinder value) { map.put(key, value); }
     public void putIntegerArrayList(String key, java.util.ArrayList<Integer> value) { map.put(key, value); }
     public void putStringArrayList(String key, java.util.ArrayList<String> value) { map.put(key, value); }
     public void putSerializable(String key, java.io.Serializable value) { map.put(key, value); }
@@ -168,6 +169,17 @@ public class Bundle implements Cloneable {
     public String[] getStringArray(String key) {
         Object v = map.get(key);
         return v instanceof String[] ? (String[]) v : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    public java.util.ArrayList<String> getStringArrayList(String key) {
+        Object v = map.get(key);
+        return v instanceof java.util.ArrayList ? (java.util.ArrayList<String>) v : null;
+    }
+
+    public IBinder getBinder(String key) {
+        Object v = map.get(key);
+        return v instanceof IBinder ? (IBinder) v : null;
     }
 
     @SuppressWarnings("unchecked")

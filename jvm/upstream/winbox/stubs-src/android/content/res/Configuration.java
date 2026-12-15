@@ -57,6 +57,10 @@ public class Configuration {
         return (configChanges & interestingChanges) != 0;
     }
 
+    public android.os.LocaleList getLocales() {
+        return new android.os.LocaleList(locale == null ? java.util.Locale.getDefault() : locale);
+    }
+
     @Override
     public String toString() { return "Configuration{orientation=" + orientation + "}"; }
 }

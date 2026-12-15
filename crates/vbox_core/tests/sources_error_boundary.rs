@@ -63,12 +63,19 @@ fn remote_config_errors_map_to_catvod_parse() {
     let cfg = cfg_with(site("remote1", 4, format!("{base}/")));
     let err = vbox_core::source::list_categories(&cfg, "remote1").expect_err("垃圾上游应报错");
     let msg = err.to_string();
-    assert!(msg.contains("catvod.result.parse"), "remote 错误未收口：{msg}");
+    assert!(
+        msg.contains("catvod.result.parse"),
+        "remote 错误未收口：{msg}"
+    );
 }
 
 #[test]
 fn unknown_kind_keeps_default_message() {
-    let cfg = cfg_with(site("bad1", 9, json!("http://127.0.0.1:1/").as_str().unwrap().into()));
+    let cfg = cfg_with(site(
+        "bad1",
+        9,
+        json!("http://127.0.0.1:1/").as_str().unwrap().into(),
+    ));
     let err = vbox_core::source::list_categories(&cfg, "bad1").expect_err("未知类型应报错");
     assert!(err.to_string().contains("不支持的源类型"));
 }
@@ -76,7 +83,11 @@ fn unknown_kind_keeps_default_message() {
 #[test]
 fn live_unsupported_kind_maps_to_catvod_live_fetch() {
     let cfg = TvConfig::default();
-    let live = LiveSource { kind: 9, name: "bad-live".into(), ..Default::default() };
+    let live = LiveSource {
+        kind: 9,
+        name: "bad-live".into(),
+        ..Default::default()
+    };
     let err = vbox_core::live::load_live_source(&cfg, &live).expect_err("未知直播类型应报错");
     let msg = err.to_string();
     assert!(msg.contains("catvod.live.fetch"), "直播错误未收口：{msg}");
@@ -93,7 +104,10 @@ fn live_connect_error_maps_to_catvod_net_connect() {
     };
     let err = vbox_core::live::load_live_source(&cfg, &live).expect_err("连接失败应报错");
     let msg = err.to_string();
-    assert!(msg.contains("catvod.net.connect"), "直播网络错误未收口：{msg}");
+    assert!(
+        msg.contains("catvod.net.connect"),
+        "直播网络错误未收口：{msg}"
+    );
 }
 
 #[test]

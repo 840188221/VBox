@@ -153,7 +153,10 @@ mod tests {
 
     #[test]
     fn api_41006_maps_to_pan_share_unavailable() {
-        let err = CoreError::Api { code: 41006, msg: "分享不存在".into() };
+        let err = CoreError::Api {
+            code: 41006,
+            msg: "分享不存在".into(),
+        };
         let mapped = map_source_error(&site(), err);
         assert!(mapped.to_string().contains("catvod.pan.share_unavailable"));
     }

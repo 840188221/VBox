@@ -518,8 +518,8 @@ fn parse_timestamp_field(object: &serde_json::Map<String, Value>, keys: &[&str])
 
 fn parse_entry(entry: &Value) -> Option<SearchItem> {
     let object = entry.as_object()?;
-    let title = first_str(object, &["title", "name", "message", "note", "work_title"])
-        .unwrap_or_default();
+    let title =
+        first_str(object, &["title", "name", "message", "note", "work_title"]).unwrap_or_default();
 
     let raw_url = first_str(object, &["share_url", "url", "link", "href", "magnet"])?;
     let raw_url = raw_url.trim();
@@ -721,7 +721,11 @@ mod tests {
     fn mock_server_capturing(
         body: impl Into<String>,
         status: u16,
-    ) -> (String, std::thread::JoinHandle<()>, Arc<Mutex<Option<String>>>) {
+    ) -> (
+        String,
+        std::thread::JoinHandle<()>,
+        Arc<Mutex<Option<String>>>,
+    ) {
         let body = body.into();
         let captured = Arc::new(Mutex::new(None));
         let sink = Arc::clone(&captured);
@@ -753,7 +757,11 @@ mod tests {
     fn mock_server_capturing_request(
         body: impl Into<String>,
         status: u16,
-    ) -> (String, std::thread::JoinHandle<()>, Arc<Mutex<Option<CapturedRequest>>>) {
+    ) -> (
+        String,
+        std::thread::JoinHandle<()>,
+        Arc<Mutex<Option<CapturedRequest>>>,
+    ) {
         let body = body.into();
         let captured = Arc::new(Mutex::new(None));
         let sink = Arc::clone(&captured);
@@ -999,7 +1007,10 @@ mod tests {
             .iter()
             .find(|item| item.provider == SearchProvider::Quark)
             .expect("quark");
-        assert_eq!(quark.title, "速度与激情全集1-10", "缺 work_title 时回落到消息标题");
+        assert_eq!(
+            quark.title, "速度与激情全集1-10",
+            "缺 work_title 时回落到消息标题"
+        );
     }
 
     #[test]
@@ -1035,7 +1046,10 @@ mod tests {
         assert!(url.contains("kw="), "url={url}");
         assert!(url.contains("res=merge"), "res 应是枚举而不是页大小：{url}");
         assert!(url.contains("src=all"), "url={url}");
-        assert!(url.contains("cloud_types="), "providers 应映射成 cloud_types：{url}");
+        assert!(
+            url.contains("cloud_types="),
+            "providers 应映射成 cloud_types：{url}"
+        );
         assert!(url.contains("quark"), "url={url}");
         assert!(url.contains("115"), "url={url}");
         assert!(!url.contains("page="), "官方接口没有 page 参数：{url}");
@@ -1076,8 +1090,7 @@ mod tests {
                 }
             ]
         });
-        let (address, handle, captured) =
-            mock_server_capturing_request(payload.to_string(), 200);
+        let (address, handle, captured) = mock_server_capturing_request(payload.to_string(), 200);
         let source = PanSouSource::with_client(address, None, client());
 
         let results = source
@@ -1118,10 +1131,8 @@ mod tests {
 
     #[test]
     fn check_links_reports_http_errors() {
-        let (address, handle, _captured) = mock_server_capturing_request(
-            r#"{"code":"AUTH_TOKEN_INVALID"}"#,
-            401,
-        );
+        let (address, handle, _captured) =
+            mock_server_capturing_request(r#"{"code":"AUTH_TOKEN_INVALID"}"#, 401);
         let source = PanSouSource::with_client(address, Some("token".to_string()), client());
         let error = source
             .check_links(vec![CheckLinkItem {

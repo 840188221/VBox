@@ -37,7 +37,13 @@ impl SmbPath {
             let host = parts.next()?.to_string();
             let share = parts.next()?.to_string();
             let dir = parts.collect::<Vec<_>>().join("/");
-            return Some(Self { user: String::new(), pass: String::new(), host, share, dir });
+            return Some(Self {
+                user: String::new(),
+                pass: String::new(),
+                host,
+                share,
+                dir,
+            });
         }
         let (creds, rest) = match raw.rfind('@') {
             Some(idx) => (&raw[..idx], &raw[idx + 1..]),
@@ -54,7 +60,13 @@ impl SmbPath {
         if host.is_empty() || share.is_empty() {
             return None;
         }
-        Some(Self { user, pass, host, share, dir })
+        Some(Self {
+            user,
+            pass,
+            host,
+            share,
+            dir,
+        })
     }
 
     /// 规范化的分享地址（不含凭据），用于条目 id。
@@ -76,7 +88,10 @@ impl SmbPath {
         } else {
             format!("{}/{}", self.dir, rel)
         };
-        Self { dir, ..self.clone() }
+        Self {
+            dir,
+            ..self.clone()
+        }
     }
 
     /// 上级目录；share 根返回 `None`。
@@ -88,7 +103,10 @@ impl SmbPath {
             Some((head, _)) => head.to_string(),
             None => String::new(),
         };
-        Some(Self { dir, ..self.clone() })
+        Some(Self {
+            dir,
+            ..self.clone()
+        })
     }
 
     /// 文件名（末段）。
@@ -184,9 +202,17 @@ impl SmbBackend {
                 Ok(m) => m,
                 Err(_) => continue,
             };
-            out.push(SmbEntry { name, is_dir: meta.is_dir(), size: if meta.is_dir() { 0 } else { meta.len() } });
+            out.push(SmbEntry {
+                name,
+                is_dir: meta.is_dir(),
+                size: if meta.is_dir() { 0 } else { meta.len() },
+            });
         }
-        out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        out.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
         Ok(out)
     }
 
@@ -217,7 +243,9 @@ fn percent_encode(seg: &str) -> String {
     let mut out = String::new();
     for b in seg.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -232,7 +260,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "vbox_smb_{tag}_{}_{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -250,7 +281,10 @@ mod tests {
         assert_eq!(p.parent().unwrap().share_url(), "host/share/a");
 
         let q = SmbPath::parse(r"\\nas\media\电影\a.mkv").unwrap();
-        assert_eq!((q.host.as_str(), q.share.as_str(), q.dir.as_str()), ("nas", "media", "电影/a.mkv"));
+        assert_eq!(
+            (q.host.as_str(), q.share.as_str(), q.dir.as_str()),
+            ("nas", "media", "电影/a.mkv")
+        );
 
         let r = SmbPath::parse("host/share").unwrap();
         assert_eq!(r.share_url(), "host/share");
@@ -264,7 +298,10 @@ mod tests {
     fn backend_from_ext_reads_json_root() {
         let b = SmbBackend::from_ext(r#"{"smb_root":"Z:/media"}"#);
         assert!(b.has_root());
-        assert_eq!(b.local_path(&SmbPath::parse("h/s/d").unwrap()), PathBuf::from("Z:/media").join("s").join("d"));
+        assert_eq!(
+            b.local_path(&SmbPath::parse("h/s/d").unwrap()),
+            PathBuf::from("Z:/media").join("s").join("d")
+        );
         assert!(!SmbBackend::from_ext("").has_root());
         assert!(!SmbBackend::from_ext("plain text").has_root());
     }
@@ -276,12 +313,16 @@ mod tests {
         std::fs::write(root.join("share/b.txt"), b"hello").unwrap();
         std::fs::write(root.join("share/a.mp4"), vec![0u8; 32]).unwrap();
         let backend = SmbBackend::new(Some(root.clone()));
-        let entries = backend.list(&SmbPath::parse("host/share").unwrap()).unwrap();
+        let entries = backend
+            .list(&SmbPath::parse("host/share").unwrap())
+            .unwrap();
         let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["sub", "a.mp4", "b.txt"]);
         assert!(entries[0].is_dir);
         assert_eq!(entries[2].size, 5);
-        assert!(backend.list(&SmbPath::parse("host/missing").unwrap()).is_err());
+        assert!(backend
+            .list(&SmbPath::parse("host/missing").unwrap())
+            .is_err());
         std::fs::remove_dir_all(&root).ok();
     }
 

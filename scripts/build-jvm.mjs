@@ -86,6 +86,9 @@ function run(cmd, args, label) {
 }
 
 const jdk = findJdk()
+const javaBin = jdk.javac.includes(path.sep)
+  ? jdk.javac.replace(/javac(\.exe)?$/i, process.platform === 'win32' ? 'java.exe' : 'java')
+  : 'java'
 const versionText = run(jdk.javac, ['-version'], 'javac -version')
 const versionMatch = /javac\s+(\d+)/.exec(versionText)
 const major = versionMatch ? Number(versionMatch[1]) : 0
@@ -328,13 +331,15 @@ run(
   'javac (host)',
 )
 
-// ---- 2.5) 编译工具 jar（DexJarRepair：dex2jar 之后修 R8 `NEW` 误译）----
+// ---- 2.5) 编译工具 jar（DexJarRepair / JarRewriter / GapStubs：dex2jar 之后修 R8 `NEW` 误译 + 兼容层缺口补桩）----
 const REPAIR_SRC = path.join(
   root,
   'jvm', 'upstream', 'winbox', 'native-bridge', 'com', 'winbox', 'nativebridge', 'DexJarRepair.java',
 )
 const REWRITER_SRC = path.join(root, 'jvm', 'upstream', 'winbox', 'tools', 'JarRewriter.java')
+const GAP_TOOL_SRC = walk(path.join(root, 'jvm', 'compat', 'tools'), (f) => f.endsWith('.java'))
 let toolsInfo = null
+let toolsClassesDir = null
 if (existsSync(REPAIR_SRC) && existsSync(REWRITER_SRC)) {
   const vendorDex2jar = path.join(root, 'jvm', 'vendor', 'dex2jar')
   const asmCp = existsSync(vendorDex2jar)
@@ -344,12 +349,15 @@ if (existsSync(REPAIR_SRC) && existsSync(REWRITER_SRC)) {
         .map((f) => path.join(vendorDex2jar, f))
         .join(path.delimiter)
     : ''
+  const gsonJar = path.join(VENDOR, 'gson-2.10.1.jar')
   const toolsClasses = path.join(BUILD, 'tools-classes')
   mkdirSync(toolsClasses, { recursive: true })
+  toolsClassesDir = toolsClasses
   run(
     jdk.javac,
     ['--release', RELEASE, '-encoding', 'UTF-8', '-nowarn', '-Xlint:none',
-     '-cp', asmCp, '-d', toolsClasses, REPAIR_SRC, REWRITER_SRC],
+     '-cp', [asmCp, existsSync(gsonJar) ? gsonJar : ''].filter(Boolean).join(path.delimiter),
+     '-d', toolsClasses, REPAIR_SRC, REWRITER_SRC, ...GAP_TOOL_SRC],
     'javac (tools)',
   )
   const toolsJar = path.join(OUT, 'jvm-tools.jar')
@@ -358,6 +366,7 @@ if (existsSync(REPAIR_SRC) && existsSync(REWRITER_SRC)) {
     bytes: statSync(toolsJar).size,
     sha256: sha256(toolsJar),
     classes: walk(toolsClasses, (f) => f.endsWith('.class')).length,
+    gapTools: GAP_TOOL_SRC.map((f) => path.basename(f)),
   }
   log(`jvm-tools.jar    ${(toolsInfo.bytes / 1024).toFixed(0)} KB / ${toolsInfo.classes} 类`)
 }
@@ -467,6 +476,49 @@ const hostJar = path.join(OUT, 'spider-host.jar')
 run(jdk.jar, ['--create', '--file', stubsJar, '-C', stubsClasses, '.'], 'jar (stubs)')
 run(jdk.jar, ['--create', '--file', hostJar, '-C', hostClasses, '.'], 'jar (host)')
 
+// ---- 3.1) 兼容层缺口 jar（可选）：gaps.json + stubs.jar → stubs-gap.jar ----
+// 每个缺口方法先 CompatMissing.report(key) 再返回默认值；classpath 排在 stubs.jar 之前。
+let gapInfo = null
+const gapsJson = path.join(root, 'jvm', 'compat', 'gaps.json')
+if (toolsClassesDir && existsSync(gapsJson)) {
+  const vendorAsm = path.join(root, 'jvm', 'vendor', 'dex2jar')
+  const asmRunCp = existsSync(vendorAsm)
+    ? readdirSync(vendorAsm).filter((f) => f.startsWith('asm') && f.endsWith('.jar')).sort()
+        .map((f) => path.join(vendorAsm, f)).join(path.delimiter)
+    : ''
+  const gsonRunJar = path.join(VENDOR, 'gson-2.10.1.jar')
+  const gapJar = path.join(OUT, 'stubs-gap.jar')
+  const gapCp = [toolsClassesDir, asmRunCp, existsSync(gsonRunJar) ? gsonRunJar : '']
+    .filter(Boolean).join(path.delimiter)
+  const res = spawnSync(javaBin,
+    ['-cp', gapCp, 'tvbox.compat.GapStubs', stubsJar, gapsJson, gapJar],
+    { encoding: 'utf8' })
+  if (res.error) die(`gap-stubs 启动失败：${res.error.message}`)
+  if (res.status !== 0) {
+    die(`gap-stubs 失败（exit ${res.status}）\n${(res.stdout || '') + (res.stderr || '')}`)
+  }
+  let summary = null
+  try {
+    summary = JSON.parse((res.stdout || '').trim().split('\n').filter(Boolean).pop() || '{}')
+  } catch {
+    summary = null
+  }
+  if (summary && summary.added > 0) {
+    gapInfo = {
+      bytes: statSync(gapJar).size,
+      sha256: sha256(gapJar),
+      added: summary.added,
+      skipped: summary.skipped,
+      patchedClasses: summary.patchedClasses,
+    }
+    log(`stubs-gap.jar    ${(gapInfo.bytes / 1024).toFixed(0)} KB / 补 ${gapInfo.added} 个方法`
+      + `（跳过 ${gapInfo.skipped}）`)
+  } else {
+    rmSync(gapJar, { force: true })
+    log(`stubs-gap.jar    跳过（gaps.json 没有可补的方法；skipped=${summary ? summary.skipped : '?'}）`)
+  }
+}
+
 // ASM 既是 jvm-tools（DexJarRepair/JarRewriter）的依赖，也是原生桥 hasNativeMethods 的依赖；
 // 放进 libs 后随宿主 classpath 一起可见（体积很小，~0.5 MB）。
 const libs = [...libJars]
@@ -501,11 +553,12 @@ if (dex2jarJars.length) {
 }
 
 const manifest = {
-  rev: crypto.createHash('sha256').update(stubsInfo.sha256 + hostInfo.sha256).digest('hex').slice(0, 12),
+  rev: crypto.createHash('sha256').update(stubsInfo.sha256 + hostInfo.sha256 + (gapInfo ? gapInfo.sha256 : '')).digest('hex').slice(0, 12),
   builtAt: new Date().toISOString(),
   release: Number(RELEASE),
   javac: versionText,
   stubs: stubsInfo,
+  gapStubs: gapInfo,
   host: hostInfo,
   libs: libsOut,
   tools: toolsInfo,

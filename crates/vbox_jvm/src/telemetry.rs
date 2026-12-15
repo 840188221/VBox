@@ -15,7 +15,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 /// 报告 schema 版本（字段变更时递增）。
-pub const SCHEMA: u32 = 1;
+///
+/// v2：加 `compat_level` / `first_missing_primitive` / `missing_primitives`
+/// （兼容层缺口按原语聚合；旧 v1 报告仍可读）。
+pub const SCHEMA: u32 = 2;
 /// 失败事件日志上限（超出后轮转成 `events.1.jsonl`）。
 pub const MAX_EVENTS_BYTES: u64 = 1_048_576;
 /// 单条 detail 的最大字符数（脱敏后）。
@@ -40,6 +43,15 @@ pub struct JarReport {
     pub native_libs: Vec<String>,
     pub suffixes: Vec<String>,
     pub needs_native_crypto: bool,
+    /// 兼容等级：A 完整 / B 降级（有替代值）/ C 缺类 / D 缺方法或字段 / E native·壳 / F 站点侧。
+    #[serde(default)]
+    pub compat_level: Option<String>,
+    /// 首次卡住的缺失原语键（`android.os.Handler.foo()V` 之类）。
+    #[serde(default)]
+    pub first_missing_primitive: Option<String>,
+    /// 该 jar 命中过的缺失原语（键 → 次数）。
+    #[serde(default)]
+    pub missing_primitives: std::collections::BTreeMap<String, u64>,
 }
 
 /// 一次失败事件（错误码 + 脱敏后的详情开头）。
@@ -185,11 +197,7 @@ pub fn sanitize(text: &str, limit: usize) -> String {
 /// 记录一只 jar 的 L1 元数据（按 sha256 去重：同一只 jar 只写一次）。
 ///
 /// 返回新写入的文件路径；已记录过（或 sha 为空）返回 `None`。
-pub fn note_jar_once(
-    jar: &Path,
-    sha: &str,
-    fp: &crate::ShellFingerprint,
-) -> Option<PathBuf> {
+pub fn note_jar_once(jar: &Path, sha: &str, fp: &crate::ShellFingerprint) -> Option<PathBuf> {
     if sha.is_empty() {
         return None;
     }
@@ -219,6 +227,9 @@ pub fn note_jar_once(
         native_libs: fp.native_libs.clone(),
         suffixes: fp.suffixes.clone(),
         needs_native_crypto: fp.needs_native_crypto,
+        compat_level: None,
+        first_missing_primitive: None,
+        missing_primitives: std::collections::BTreeMap::new(),
     };
     let json = serde_json::to_string_pretty(&report).ok()?;
     fs::write(&path, json).ok()?;
@@ -231,7 +242,10 @@ pub fn note_failure(code: &str, detail: &str) {
     if fs::create_dir_all(dir()).is_err() {
         return;
     }
-    if fs::metadata(&events).map(|m| m.len() > MAX_EVENTS_BYTES).unwrap_or(false) {
+    if fs::metadata(&events)
+        .map(|m| m.len() > MAX_EVENTS_BYTES)
+        .unwrap_or(false)
+    {
         let _ = fs::rename(&events, dir().join("events.1.jsonl"));
     }
     let event = FailureEvent {
@@ -239,11 +253,127 @@ pub fn note_failure(code: &str, detail: &str) {
         code: code.to_string(),
         detail: sanitize(detail, MAX_DETAIL),
     };
-    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&events) {
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&events)
+    {
         if let Ok(line) = serde_json::to_string(&event) {
             let _ = writeln!(file, "{line}");
         }
     }
+}
+
+fn level_rank(level: &str) -> u8 {
+    match level {
+        "A" => 0,
+        "B" => 1,
+        "C" => 2,
+        "D" => 3,
+        "E" => 4,
+        _ => 5,
+    }
+}
+
+/// 错误码 → 兼容等级：C 缺类 / D 缺方法或字段 / E native·壳 / F 其它站点侧。
+pub fn level_for_code(code: &str) -> &'static str {
+    if code.contains("class_not_found") {
+        "C"
+    } else if code.contains("method_missing") || code.contains("field_missing") {
+        "D"
+    } else if code.contains("native") || code.contains("shell_unsupported") {
+        "E"
+    } else {
+        "F"
+    }
+}
+
+fn report_path(sha: &str) -> PathBuf {
+    dir().join("jars").join(format!("{sha}.json"))
+}
+
+fn update_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+/// 记录一次调用的兼容结果：成功（A）、降级（B）或失败（C–F），并累计缺失原语。
+///
+/// 只更新已存在的 jar 报告（`note_jar_once` 在宿主启动时写入），不会凭空创建；
+/// 同一 jar 的等级只升不降，避免一次偶然成功掩盖已暴露的缺口。
+pub fn note_outcome(sha: &str, ok: bool, code: Option<&str>, missing: &[String]) {
+    if sha.is_empty() {
+        return;
+    }
+    let level = if ok {
+        if missing.is_empty() {
+            "A"
+        } else {
+            "B"
+        }
+    } else {
+        level_for_code(code.unwrap_or(""))
+    };
+    for key in missing {
+        // 替代值（degraded）与原语缺口共用一份工作队列：方法类原语。
+        let _ = crate::diag::note_failure("method_missing", key);
+    }
+    let _guard = update_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let path = report_path(sha);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut report) = serde_json::from_str::<JarReport>(&text) else {
+        return;
+    };
+    let mut changed = false;
+    if level_rank(level) > level_rank(report.compat_level.as_deref().unwrap_or("A")) {
+        report.compat_level = Some(level.to_string());
+        changed = true;
+    }
+    for key in missing {
+        *report.missing_primitives.entry(key.clone()).or_insert(0) += 1;
+        changed = true;
+    }
+    if report.first_missing_primitive.is_none() {
+        if let Some(key) = missing.first() {
+            report.first_missing_primitive = Some(key.clone());
+            changed = true;
+        }
+    }
+    if !changed {
+        return;
+    }
+    report.schema = SCHEMA;
+    if let Ok(json) = serde_json::to_string_pretty(&report) {
+        let _ = fs::write(&path, json);
+    }
+}
+
+/// 跨 jar 聚合的缺失原语热度（键 → 命中数 / 涉及 jar 数），按命中数降序。
+pub fn top_primitives(limit: usize) -> Vec<serde_json::Value> {
+    let mut agg: std::collections::BTreeMap<String, (u64, u64)> = std::collections::BTreeMap::new();
+    for report in pending_reports() {
+        for (key, hits) in report.missing_primitives {
+            let entry = agg.entry(key).or_insert((0, 0));
+            entry.0 += hits;
+            entry.1 += 1;
+        }
+    }
+    let mut rows: Vec<_> = agg.into_iter().collect();
+    rows.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then_with(|| a.0.cmp(&b.0)));
+    rows.into_iter()
+        .take(limit)
+        .map(|(key, (hits, jars))| serde_json::json!({ "key": key, "hits": hits, "jars": jars }))
+        .collect()
+}
+
+/// 降级或带缺口的 jar 数（兼容等级不是 A / 未评级的按 A 处理）。
+pub fn degraded_jars() -> usize {
+    pending_reports()
+        .into_iter()
+        .filter(|r| r.compat_level.as_deref().map(|l| l != "A").unwrap_or(false))
+        .count()
 }
 
 /// 已 spool 的 jar 报告（按文件名排序，稳定）。
@@ -300,8 +430,7 @@ pub fn export_bundle(dest_dir: &Path) -> std::io::Result<PathBuf> {
         "jars": pending_reports(),
         "failures": recent_failures(50),
     });
-    let text = serde_json::to_string_pretty(&bundle)
-        .map_err(std::io::Error::other)?;
+    let text = serde_json::to_string_pretty(&bundle).map_err(std::io::Error::other)?;
     fs::write(&path, text)?;
     Ok(path)
 }
@@ -336,6 +465,9 @@ pub fn issue_payload() -> serde_json::Value {
                 "markers": r.markers,
                 "native_libs": r.native_libs,
                 "needs_native_crypto": r.needs_native_crypto,
+                "compat_level": r.compat_level,
+                "first_missing_primitive": r.first_missing_primitive,
+                "missing_primitives": r.missing_primitives,
             }))
             .collect::<Vec<_>>(),
         "failures": failures
@@ -392,13 +524,21 @@ pub fn issue_url() -> String {
             r.jar_size,
             r.family,
             r.markers.join(","),
-            if r.needs_native_crypto { " · 依赖 native 解密" } else { "" }
+            if r.needs_native_crypto {
+                " · 依赖 native 解密"
+            } else {
+                ""
+            }
         ));
     }
     if !failures.is_empty() {
         body.push_str("\n### 最近的失败码\n\n");
         for f in failures.iter().rev().take(10) {
-            body.push_str(&format!("- `{}`：{}\n", f.code, f.detail.lines().next().unwrap_or("")));
+            body.push_str(&format!(
+                "- `{}`：{}\n",
+                f.code,
+                f.detail.lines().next().unwrap_or("")
+            ));
         }
     }
     // 机器可解析块：GitHub Action 按 `<!-- vbox-telemetry:start/end -->` 解析并汇总。
@@ -410,9 +550,7 @@ pub fn issue_url() -> String {
     body.push_str("\n需要我补充的信息：\n");
     let title = url_encode("兼容性反馈：新加固壳 jar / JVM 车道问题");
     let body = url_encode(&body);
-    format!(
-        "https://github.com/{repo}/issues/new?title={title}&body={body}&labels=shell-family"
-    )
+    format!("https://github.com/{repo}/issues/new?title={title}&body={body}&labels=shell-family")
 }
 
 /// 极简 percent-encode（只保留 unreserved 字符）。
@@ -444,6 +582,8 @@ pub fn status() -> serde_json::Value {
         "installId": format!("{}…", &install_id()[..8.min(install_id().len())]),
         "pendingJars": pending_report_paths().len(),
         "pendingFailures": recent_failures(usize::MAX).len(),
+        "degradedJars": degraded_jars(),
+        "topPrimitives": top_primitives(10),
         "endpoint": endpoint(),
         "uploadEnabled": false,
     })
@@ -454,8 +594,14 @@ pub fn clear() -> u64 {
     let dir = dir();
     let mut freed = 0u64;
     for sub in ["jars", ""] {
-        let target = if sub.is_empty() { dir.clone() } else { dir.join(sub) };
-        let Ok(entries) = fs::read_dir(&target) else { continue };
+        let target = if sub.is_empty() {
+            dir.clone()
+        } else {
+            dir.join(sub)
+        };
+        let Ok(entries) = fs::read_dir(&target) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
@@ -512,14 +658,40 @@ mod tests {
     }
 
     #[test]
+    fn level_mapping_covers_linkage_codes() {
+        assert_eq!(level_for_code("class_not_found"), "C");
+        assert_eq!(level_for_code("method_missing"), "D");
+        assert_eq!(level_for_code("field_missing"), "D");
+        assert_eq!(level_for_code("native_missing"), "E");
+        assert_eq!(level_for_code("shell_unsupported"), "E");
+        assert_eq!(level_for_code("spider_threw"), "F");
+        assert_eq!(level_for_code("catvod.host.class_not_found"), "C");
+    }
+
+    #[test]
+    fn v1_report_deserializes_with_compat_defaults() {
+        let v1 = r#"{
+            "schema": 1, "install_id": "x", "created_at": 1, "app_version": "0.1.0",
+            "jvm_rev": null, "os": "windows", "arch": "x86_64",
+            "jar_sha256": "abc", "jar_size": 1, "family": "plain",
+            "markers": [], "native_libs": [], "suffixes": [], "needs_native_crypto": false
+        }"#;
+        let report: JarReport = serde_json::from_str(v1).unwrap();
+        assert_eq!(report.compat_level, None);
+        assert_eq!(report.first_missing_primitive, None);
+        assert!(report.missing_primitives.is_empty());
+    }
+
+    #[test]
     fn export_bundle_writes_single_json() {
-        let dest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/telemetry-test");
+        let dest =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/telemetry-test");
         let _ = std::fs::remove_dir_all(&dest);
         let path = export_bundle(&dest).expect("export");
         assert!(path.is_file(), "{}", path.display());
         let text = std::fs::read_to_string(&path).unwrap();
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["schema"], 1);
+        assert_eq!(v["schema"], SCHEMA);
         assert!(v.get("jars").is_some() && v.get("failures").is_some());
     }
 

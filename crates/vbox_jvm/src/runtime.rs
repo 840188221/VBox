@@ -230,7 +230,10 @@ impl Runtime {
                 let java = PathBuf::from(root.trim()).join("bin").join(java_exe_name());
                 if java.is_file() {
                     let version = read_java_version(&java);
-                    if java_major(version.as_deref()).map(|m| m >= 17).unwrap_or(false) {
+                    if java_major(version.as_deref())
+                        .map(|m| m >= 17)
+                        .unwrap_or(false)
+                    {
                         return Ok(JavaRuntime {
                             java,
                             source: var.into(),
@@ -242,7 +245,10 @@ impl Runtime {
         }
         if let Some(java) = find_java_on_path() {
             let version = read_java_version(&java);
-            if java_major(version.as_deref()).map(|m| m >= 17).unwrap_or(false) {
+            if java_major(version.as_deref())
+                .map(|m| m >= 17)
+                .unwrap_or(false)
+            {
                 return Ok(JavaRuntime {
                     java,
                     source: "PATH".into(),
@@ -296,6 +302,11 @@ impl Runtime {
         self.root.join(STUBS_JAR)
     }
 
+    /// 兼容层缺口 jar（可选）：同名类排在 `stubs.jar` 之前，用于给已有类补缺失方法。
+    pub fn stubs_gap_jar(&self) -> PathBuf {
+        self.root.join(crate::STUBS_GAP_JAR)
+    }
+
     pub fn host_jar(&self) -> PathBuf {
         self.root.join(HOST_JAR)
     }
@@ -344,12 +355,16 @@ impl Runtime {
     pub fn lib_jars(&self) -> Result<Vec<PathBuf>> {
         let dir = self.libs_dir();
         let mut out = Vec::new();
-        let entries = std::fs::read_dir(&dir).map_err(|_| JvmError::MissingRuntime {
-            path: dir.clone(),
-        })?;
+        let entries =
+            std::fs::read_dir(&dir).map_err(|_| JvmError::MissingRuntime { path: dir.clone() })?;
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("jar")) == Some(true) {
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("jar"))
+                == Some(true)
+            {
                 out.push(path);
             }
         }
@@ -370,6 +385,10 @@ impl Runtime {
         for shim in &shims {
             // 不存在的条目由 java 自己忽略；载荷目录的存在性在 shell::resolve 里已过滤。
             parts.push(shim.to_path_buf());
+        }
+        // 缺口 jar 在 stubs 之前：同名类先命中补过方法的版本（见 STUBS_GAP_JAR）。
+        if self.stubs_gap_jar().is_file() {
+            parts.push(self.stubs_gap_jar());
         }
         parts.push(self.stubs_jar());
         parts.push(self.host_jar());
@@ -548,8 +567,13 @@ mod tests {
         let dir = scratch(tag);
         std::fs::create_dir_all(dir.join(JRE_DIR).join("bin")).unwrap();
         std::fs::create_dir_all(dir.join(LIBS_DIR)).unwrap();
-        std::fs::write(dir.join(JRE_DIR).join("bin").join(if cfg!(windows) { "java.exe" } else { "java" }), b"")
-            .unwrap();
+        std::fs::write(
+            dir.join(JRE_DIR)
+                .join("bin")
+                .join(if cfg!(windows) { "java.exe" } else { "java" }),
+            b"",
+        )
+        .unwrap();
         std::fs::write(dir.join(STUBS_JAR), b"x").unwrap();
         std::fs::write(dir.join(HOST_JAR), b"x").unwrap();
         dir
@@ -578,7 +602,9 @@ mod tests {
     fn default_args_include_heap_and_opens() {
         let args = default_jvm_args(256);
         assert!(args.iter().any(|a| a == "-Xmx256m"));
-        assert!(args.iter().any(|a| a.starts_with("--add-opens=java.base/java.lang=")));
+        assert!(args
+            .iter()
+            .any(|a| a.starts_with("--add-opens=java.base/java.lang=")));
         assert!(args.iter().any(|a| a == "-noverify"));
         // 设备模拟：桌面默认 UA 必须是 Android 口径的 Dalvik 串（可被 VBOX_HTTP_AGENT 覆盖）。
         assert!(

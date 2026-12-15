@@ -294,7 +294,11 @@ impl UcClient {
             return Err(cookie_required(PanProvider::Uc));
         }
         let body = download_body(fid);
-        let data = self.call("POST", &self.url(&format!("file/download?{QUERY}")), Some(&body))?;
+        let data = self.call(
+            "POST",
+            &self.url(&format!("file/download?{QUERY}")),
+            Some(&body),
+        )?;
         data.as_array()
             .and_then(|a| a.first())
             .and_then(|v| v.get("download_url"))
@@ -312,7 +316,11 @@ impl UcClient {
             return Err(cookie_required(PanProvider::Uc));
         }
         let body = play_body(fid);
-        self.call("POST", &self.url(&format!("file/v2/play?{QUERY}")), Some(&body))
+        self.call(
+            "POST",
+            &self.url(&format!("file/v2/play?{QUERY}")),
+            Some(&body),
+        )
     }
 }
 
@@ -405,8 +413,14 @@ mod tests {
                     TOKEN_JSON
                 } else if url.contains("share/sharepage/detail") {
                     // UC 引擎固定带上 pr=UCBrowser 与 file_name 排序，mock 顺带断言。
-                    assert!(url.contains("pr=UCBrowser&fr=pc"), "missing UC query: {url}");
-                    assert!(url.contains("_sort=file_type:asc,file_name:asc"), "bad sort: {url}");
+                    assert!(
+                        url.contains("pr=UCBrowser&fr=pc"),
+                        "missing UC query: {url}"
+                    );
+                    assert!(
+                        url.contains("_sort=file_type:asc,file_name:asc"),
+                        "bad sort: {url}"
+                    );
                     DETAIL_JSON
                 } else {
                     ERR_JSON

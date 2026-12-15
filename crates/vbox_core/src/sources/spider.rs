@@ -10,9 +10,9 @@
 //!   注意 JVM 分支必须排在 js/py 启发式**之前**——jar spider 的 `ext` 常常就是一个
 //!   站点 URL，而 `python::is_python_site` 会把「ext 是 http 地址」误判成 py 脚本源。
 //! - 站点级 `jar` 同理
+use super::map_source_error;
 use crate::error::Result;
 use crate::model::{Category, Site, TvConfig, VideoDetail, VideoItem};
-use super::map_source_error;
 
 /// jar spider（`csp_*`）的 `ext` 经常就是站点 URL/配置文件。
 /// python 的 `is_python_site` 把「ext 是 http(s) 地址」当成 py 脚本源，
@@ -55,7 +55,6 @@ fn api_is_drpy(site: &Site) -> bool {
     crate::node::is_drpy_site(&site.api, &site.ext_string())
 }
 
-
 fn list_categories_dispatch(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>> {
     // JVM 主力车道：站点带 jar 时先跑真 JRE 的原始字节码；失败后回退描述/规则/脚本车道。
     let mut jvm_lead_err: Option<crate::error::CoreError> = None;
@@ -65,11 +64,18 @@ fn list_categories_dispatch(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>
     if crate::spider::catvod::jvm::should_lead(site) {
         match crate::spider::catvod::jvm::list_categories(cfg, site) {
             Ok(v) if !v.is_empty() => {
-                tracing::debug!(site = site.key.as_str(), method = "list_categories", "JVM 主力车道命中");
+                tracing::debug!(
+                    site = site.key.as_str(),
+                    method = "list_categories",
+                    "JVM 主力车道命中"
+                );
                 return Ok(v);
             }
             Ok(v) => {
-                tracing::debug!(site = site.key.as_str(), "JVM 主力返回空分类，回退后续车道再看");
+                tracing::debug!(
+                    site = site.key.as_str(),
+                    "JVM 主力返回空分类，回退后续车道再看"
+                );
                 jvm_lead_empty = Some(v);
             }
             Err(e) => {
@@ -99,19 +105,29 @@ fn list_categories_dispatch(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>
             return Ok(v);
         }
         if crate::spider::catvod::jvm::can_handle(site) {
-            return crate::spider::catvod::jvm::list_categories(cfg, site).map_err(|e| e.into_core());
+            return crate::spider::catvod::jvm::list_categories(cfg, site)
+                .map_err(|e| e.into_core());
         }
         Err(crate::spider::catvod::site_error(site))
     }
 }
 
-fn list_videos_dispatch(cfg: &TvConfig, site: &Site, cat: &str, page: u32) -> Result<Vec<VideoItem>> {
+fn list_videos_dispatch(
+    cfg: &TvConfig,
+    site: &Site,
+    cat: &str,
+    page: u32,
+) -> Result<Vec<VideoItem>> {
     // JVM 主力车道：站点带 jar 时先跑真 JRE 的原始字节码；失败后回退描述/规则/脚本车道。
     let mut jvm_lead_err: Option<crate::error::CoreError> = None;
     if crate::spider::catvod::jvm::should_lead(site) {
         match crate::spider::catvod::jvm::list_videos(cfg, site, cat, page) {
             Ok(v) => {
-                tracing::debug!(site = site.key.as_str(), method = "list_videos", "JVM 主力车道命中");
+                tracing::debug!(
+                    site = site.key.as_str(),
+                    method = "list_videos",
+                    "JVM 主力车道命中"
+                );
                 return Ok(v);
             }
             Err(e) => {
@@ -138,7 +154,8 @@ fn list_videos_dispatch(cfg: &TvConfig, site: &Site, cat: &str, page: u32) -> Re
             return Err(err);
         }
         if crate::spider::catvod::jvm::can_handle(site) {
-            return crate::spider::catvod::jvm::list_videos(cfg, site, cat, page).map_err(|e| e.into_core());
+            return crate::spider::catvod::jvm::list_videos(cfg, site, cat, page)
+                .map_err(|e| e.into_core());
         }
         Err(crate::spider::catvod::site_error(site))
     }
@@ -150,7 +167,11 @@ fn get_detail_dispatch(cfg: &TvConfig, site: &Site, id: &str) -> Result<VideoDet
     if crate::spider::catvod::jvm::should_lead(site) {
         match crate::spider::catvod::jvm::get_detail(cfg, site, id) {
             Ok(v) => {
-                tracing::debug!(site = site.key.as_str(), method = "get_detail", "JVM 主力车道命中");
+                tracing::debug!(
+                    site = site.key.as_str(),
+                    method = "get_detail",
+                    "JVM 主力车道命中"
+                );
                 return Ok(v);
             }
             Err(e) => {
@@ -177,19 +198,29 @@ fn get_detail_dispatch(cfg: &TvConfig, site: &Site, id: &str) -> Result<VideoDet
             return Err(err);
         }
         if crate::spider::catvod::jvm::can_handle(site) {
-            return crate::spider::catvod::jvm::get_detail(cfg, site, id).map_err(|e| e.into_core());
+            return crate::spider::catvod::jvm::get_detail(cfg, site, id)
+                .map_err(|e| e.into_core());
         }
         Err(crate::spider::catvod::site_error(site))
     }
 }
 
-fn search_dispatch(cfg: &TvConfig, site: &Site, keyword: &str, quick: bool) -> Result<Vec<VideoItem>> {
+fn search_dispatch(
+    cfg: &TvConfig,
+    site: &Site,
+    keyword: &str,
+    quick: bool,
+) -> Result<Vec<VideoItem>> {
     // JVM 主力车道：站点带 jar 时先跑真 JRE 的原始字节码；失败后回退描述/规则/脚本车道。
     let mut jvm_lead_err: Option<crate::error::CoreError> = None;
     if crate::spider::catvod::jvm::should_lead(site) {
         match crate::spider::catvod::jvm::search(cfg, site, keyword, quick) {
             Ok(v) => {
-                tracing::debug!(site = site.key.as_str(), method = "search", "JVM 主力车道命中");
+                tracing::debug!(
+                    site = site.key.as_str(),
+                    method = "search",
+                    "JVM 主力车道命中"
+                );
                 return Ok(v);
             }
             Err(e) => {
@@ -216,7 +247,8 @@ fn search_dispatch(cfg: &TvConfig, site: &Site, keyword: &str, quick: bool) -> R
             return Err(err);
         }
         if crate::spider::catvod::jvm::can_handle(site) {
-            return crate::spider::catvod::jvm::search(cfg, site, keyword, quick).map_err(|e| e.into_core());
+            return crate::spider::catvod::jvm::search(cfg, site, keyword, quick)
+                .map_err(|e| e.into_core());
         }
         Err(crate::spider::catvod::site_error(site))
     }
@@ -235,7 +267,11 @@ fn player_content_dispatch(
     if crate::spider::catvod::jvm::should_lead(site) {
         match crate::spider::catvod::jvm::player_content(cfg, site, flag, id, vip_flags) {
             Ok(v) => {
-                tracing::debug!(site = site.key.as_str(), method = "player_content", "JVM 主力车道命中");
+                tracing::debug!(
+                    site = site.key.as_str(),
+                    method = "player_content",
+                    "JVM 主力车道命中"
+                );
                 return Ok(v);
             }
             Err(e) => {
@@ -244,8 +280,7 @@ fn player_content_dispatch(
             }
         }
     }
-    if let Some(result) =
-        crate::spider::catvod::descriptor::try_player_content(cfg, site, flag, id)
+    if let Some(result) = crate::spider::catvod::descriptor::try_player_content(cfg, site, flag, id)
     {
         return result;
     }
@@ -264,7 +299,8 @@ fn player_content_dispatch(
             return Err(err);
         }
         if crate::spider::catvod::jvm::can_handle(site) {
-            return crate::spider::catvod::jvm::player_content(cfg, site, flag, id, vip_flags).map_err(|e| e.into_core());
+            return crate::spider::catvod::jvm::player_content(cfg, site, flag, id, vip_flags)
+                .map_err(|e| e.into_core());
         }
         Err(crate::spider::catvod::site_error(site))
     }

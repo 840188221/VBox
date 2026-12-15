@@ -163,7 +163,11 @@ fn base_ext_token_vars_and_param_encoding() {
         {"key": "n", "value": "a b/c", "encode": "alnum"}
     ]);
     let desc = parse(value);
-    assert!(desc.validate().is_empty(), "validate: {:?}", desc.validate());
+    assert!(
+        desc.validate().is_empty(),
+        "validate: {:?}",
+        desc.validate()
+    );
 
     // 第一段 http token 覆盖基址；`proxy=` 段被 vars.from_ext 取到。
     let ext = format!("junk|{echo}|proxy=https://px.example");
@@ -180,7 +184,10 @@ fn base_ext_token_vars_and_param_encoding() {
         rest.starts_with("https%3A%2F%2Fpx.example&f=FB&b=http%3A%2F%2F127"),
         "url 编码与默认值；实际 {url}"
     );
-    assert!(url.ends_with("&u=a%20b%2Fc&n=a%20b%2Fc"), "编码口径；实际 {url}");
+    assert!(
+        url.ends_with("&u=a%20b%2Fc&n=a%20b%2Fc"),
+        "编码口径；实际 {url}"
+    );
     let secs: u64 = ts.parse().expect("unix_ts 应为秒级整数");
     assert!(
         now_secs().abs_diff(secs) < 300,
@@ -459,7 +466,11 @@ fn html_categories_list_and_detail() {
         items[0].cover.as_deref(),
         Some(format!("{base}/img/a.jpg").as_str())
     );
-    assert_eq!(items[0].remark.as_deref(), Some("更新至12集"), "私用区字符被过滤");
+    assert_eq!(
+        items[0].remark.as_deref(),
+        Some("更新至12集"),
+        "私用区字符被过滤"
+    );
     assert_eq!(items[1].id, "99");
     assert_eq!(items[1].name, "完结", "标题缺失走 fallback 文本");
 
@@ -477,7 +488,10 @@ fn html_categories_list_and_detail() {
     assert_eq!(detail.episodes.len(), 2);
     assert_eq!(detail.episodes[0].group, "线路一");
     assert_eq!(detail.episodes[0].items[0].title, "第1集");
-    assert_eq!(detail.episodes[0].items[0].url, "88-1.html", "url_strip_prefix");
+    assert_eq!(
+        detail.episodes[0].items[0].url, "88-1.html",
+        "url_strip_prefix"
+    );
     assert_eq!(detail.episodes[1].group, "线路二");
 }
 
@@ -517,11 +531,12 @@ fn row_filters_and_dedupe() {
     let desc = parse(value);
     let categories = engine::categories(&desc, &cfg(), &site()).expect("分类");
     let ids: Vec<&str> = categories.iter().map(|c| c.type_id.as_str()).collect();
-    assert_eq!(ids, vec!["a", "b", "c", "d"], "categories.dedupe 按 id 去重（空 id 丢弃）");
     assert_eq!(
-        categories[0].type_name, "电影",
-        "重复项保留首次出现的名称"
+        ids,
+        vec!["a", "b", "c", "d"],
+        "categories.dedupe 按 id 去重（空 id 丢弃）"
     );
+    assert_eq!(categories[0].type_name, "电影", "重复项保留首次出现的名称");
 }
 
 /* ============================================================
@@ -633,7 +648,10 @@ fn groups_json_shapes() {
     assert_eq!(detail.episodes.len(), 2);
     assert_eq!(detail.episodes[0].group, "线路A");
     assert_eq!(detail.episodes[0].items[0].title, "第1集");
-    assert_eq!(detail.episodes[0].items[0].url, "A:u1", "url_prefix_if_group");
+    assert_eq!(
+        detail.episodes[0].items[0].url, "A:u1",
+        "url_prefix_if_group"
+    );
     assert_eq!(
         detail.episodes[0].items[1].title, "A:u2",
         "标题为空回退 url（回退的是加前缀后的最终 url）"
@@ -765,7 +783,11 @@ fn play_rules_platforms_and_proxy() {
     assert_eq!(value["header"]["Referer"], json!("https://qq.example"));
 
     let value = play("plain-id");
-    assert_eq!(value["url"], json!("https://real.example/v.m3u8"), "proxy 直链");
+    assert_eq!(
+        value["url"],
+        json!("https://real.example/v.m3u8"),
+        "proxy 直链"
+    );
     assert_eq!(value["parse"], json!(1), "proxy 使用端点 parse");
     assert_eq!(value["header"]["User-Agent"], json!("PROXY"));
 }
@@ -841,7 +863,8 @@ fn static_categories_skip_network_and_validate() {
     value["endpoints"]["categories"] = json!({"static_categories": []});
     let errs = parse(value).validate();
     assert!(
-        errs.iter().any(|e| e.contains("static_categories 不能为空数组")),
+        errs.iter()
+            .any(|e| e.contains("static_categories 不能为空数组")),
         "{errs:?}"
     );
 
@@ -850,7 +873,8 @@ fn static_categories_skip_network_and_validate() {
     value["endpoints"]["categories"] = json!({"static_categories": [{"id": " ", "name": "电影"}]});
     let errs = parse(value).validate();
     assert!(
-        errs.iter().any(|e| e.contains("static_categories[0].id 不能为空")),
+        errs.iter()
+            .any(|e| e.contains("static_categories[0].id 不能为空")),
         "{errs:?}"
     );
 }
@@ -869,7 +893,10 @@ fn family_fallback_delegates_per_entry() {
         engine::Entry::Detail,
         engine::Entry::Play,
     ] {
-        assert!(!engine::delegates(&desc, entry), "{entry:?} 缺省应由描述接管");
+        assert!(
+            !engine::delegates(&desc, entry),
+            "{entry:?} 缺省应由描述接管"
+        );
     }
     assert!(
         engine::delegates(&desc, engine::Entry::Search),
@@ -995,7 +1022,11 @@ fn groups_fields_join_split_and_episode_fallback() {
     assert!(desc.validate().is_empty(), "{:?}", desc.validate());
     let detail = engine::detail(&desc, &cfg(), &site(), "1").expect("详情");
     assert_eq!(detail.name, "剧名");
-    assert_eq!(detail.actor.as_deref(), Some("吴京 刘德华"), "数组按分隔符 join");
+    assert_eq!(
+        detail.actor.as_deref(),
+        Some("吴京 刘德华"),
+        "数组按分隔符 join"
+    );
     assert_eq!(detail.episodes.len(), 2);
     assert_eq!(detail.episodes[0].items[0].title, "第1集");
     assert_eq!(detail.episodes[0].items[0].url, "http://cdn/1.m3u8");
@@ -1061,7 +1092,12 @@ fn post_echo_server() -> String {
             let content_type = request
                 .headers()
                 .iter()
-                .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("content-type"))
+                .find(|h| {
+                    h.field
+                        .as_str()
+                        .as_str()
+                        .eq_ignore_ascii_case("content-type")
+                })
                 .map(|h| h.value.as_str().to_string())
                 .unwrap_or_default();
             // `name` 回填「方法|Content-Type|body」，供断言拆解。
@@ -1103,7 +1139,11 @@ fn post_json_and_form_bodies() {
     let items = engine::videos(&desc, &cfg(), &site(), "电影", 3).expect("POST 列表");
     let parts: Vec<&str> = items[0].name.splitn(3, '|').collect();
     assert_eq!(parts[0], "POST");
-    assert!(parts[1].contains("application/json"), "Content-Type: {}", parts[1]);
+    assert!(
+        parts[1].contains("application/json"),
+        "Content-Type: {}",
+        parts[1]
+    );
     let body: Value = serde_json::from_str(parts[2]).expect("body 应为 JSON");
     assert_eq!(body["page"], 3, "number 类型按数字发送");
     assert_eq!(body["type"], "电影");
@@ -1146,7 +1186,8 @@ fn post_json_and_form_bodies() {
     });
     let errs = parse(value).validate();
     assert!(
-        errs.iter().any(|e| e.contains("body 在 POST 方法下不能为空")),
+        errs.iter()
+            .any(|e| e.contains("body 在 POST 方法下不能为空")),
         "{errs:?}"
     );
 }
