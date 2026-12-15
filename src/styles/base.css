@@ -315,13 +315,6 @@ img {
 .el-dialog__footer {
   padding: 14px 20px;
   border-top: 1px solid var(--edge);
-  background: var(--surface-2);
-}
-
-/* footer 是浅色带，按钮在带上改用卡片底，才能从带上"浮"出来（填充式按钮同色会糊在一起） */
-.el-dialog__footer .el-button:not(.el-button--primary):not(.el-button--danger):not(.el-button--success):not(.el-button--warning):not(.is-text):not(.is-link) {
-  --el-button-bg-color: var(--surface);
-  --el-button-hover-bg-color: var(--el-fill-color-extra-light);
 }
 
 /* 4 档宽度：替代逐个 width="NNNpx"，弹窗只留 class */

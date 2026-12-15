@@ -11,10 +11,10 @@
 //! - 端口：宿主 JVM 由 `HostProcess::spawn` 注入 `-Dtvbox.proxyurl.port=<port>`；
 //! - token：`Base64.getUrlEncoder().withoutPadding()` 编码的 URL 字节；
 //! - 路由：`GET|HEAD /proxyurl/<token>` → `302 Location: <url>`；
-//! - 另外提供 `GET /healthz` 便于设置页展示与排查。
+//! - 另外提供 `GET /healthz` 便于诊断与排查。
 //!
 //! 开关 / 端口：
-//! - `VBOX_PROXYURL_SERVICE=1|true|on` 开启（默认关闭，避免与载荷自带的 2626 MyProxy 抢端口）；
+//! - 默认开启；`VBOX_PROXYURL_SERVICE=0|false|off` 可关闭；
 //! - `VBOX_PROXYURL_PORT` 指定端口（默认 2626，与 Android 一致）；
 //! - 端口被占用（比如载荷自己的 MyProxy 已先绑定）时自动退到系统分配的临时端口，
 //!   仍通过同一个全局服务对当前进程内所有宿主生效。
@@ -37,10 +37,10 @@ const DEFAULT_PORT: u16 = 2626;
 /// 单次请求最多读多少头字节（正常 GET 几百字节内）。
 const MAX_HEAD: usize = 8 * 1024;
 
-/// 设置页 / 诊断用的服务状态快照。
+/// 诊断用的服务状态快照。
 #[derive(Debug, Clone, Serialize)]
 pub struct ProxyUrlStatus {
-    /// 用户是否启用（`VBOX_PROXYURL_SERVICE` / 设置页开关）。
+    /// 服务是否启用（`VBOX_PROXYURL_SERVICE`）。
     pub enabled: bool,
     /// 服务线程当前是否在监听。
     pub running: bool,
@@ -89,7 +89,7 @@ fn env_enabled() -> bool {
             v.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "off" | "no"
         ),
-        Err(_) => false,
+        Err(_) => true,
     }
 }
 
@@ -101,17 +101,17 @@ fn env_port() -> u16 {
         .unwrap_or(DEFAULT_PORT)
 }
 
-/// 服务是否启用（设置页开关会经 `set_enabled` 覆盖环境变量）。
+/// 服务是否启用（默认开启；可通过 `VBOX_PROXYURL_SERVICE=0` 或 `set_enabled(false)` 关闭）。
 pub fn is_enabled() -> bool {
     state().lock().map(|s| s.enabled).unwrap_or(false)
 }
 
-/// 默认监听端口（设置页可改；`VBOX_PROXYURL_PORT` 优先）。
+/// 默认监听端口（`VBOX_PROXYURL_PORT` 优先）。
 pub fn default_port() -> u16 {
     state().lock().map(|s| s.default_port).unwrap_or(DEFAULT_PORT)
 }
 
-/// 打开 / 关闭服务（设置页「安装 / 卸载」按钮）。开启时立即尝试监听默认端口。
+/// 打开 / 关闭服务。开启时立即尝试监听默认端口。
 pub fn set_enabled(enabled: bool) {
     if let Ok(mut guard) = state().lock() {
         guard.enabled = enabled;
@@ -239,14 +239,14 @@ fn stop_locked(guard: &mut State) {
     }
 }
 
-/// 停止服务（设置页「卸载 / 关闭」按钮；服务线程退出后端口释放）。
+/// 停止服务（服务线程退出后端口释放）。
 pub fn stop() {
     if let Ok(mut guard) = state().lock() {
         stop_locked(&mut guard);
     }
 }
 
-/// 当前状态（设置页轮询）。
+/// 当前状态（诊断用）。
 pub fn status() -> ProxyUrlStatus {
     match state().lock() {
         Ok(guard) => {

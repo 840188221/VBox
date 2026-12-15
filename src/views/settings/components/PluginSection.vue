@@ -136,7 +136,7 @@ async function load(rescan = false) {
   try {
     overview.value = rescan ? await api.pluginRescan() : await api.pluginOverview()
   } catch (e) {
-    ui.notify('读取插件列表失败：' + api.formatError(e), 'error')
+    ui.notify('读取滤镜列表失败：' + api.formatError(e), 'error')
   } finally {
     loading.value = false
   }
@@ -183,7 +183,7 @@ function moveInGroup(group: PluginGroup, plugin: PluginInfo, delta: -1 | 1) {
   const to = ids.indexOf(list[target].id)
   if (from < 0 || to < 0) return
   ;[ids[from], ids[to]] = [ids[to], ids[from]]
-  void run('order', () => api.pluginSetOrder(ids), '插件顺序已保存')
+  void run('order', () => api.pluginSetOrder(ids), '滤镜顺序已保存')
 }
 
 function canMoveInGroup(group: PluginGroup, plugin: PluginInfo, delta: -1 | 1): boolean {
@@ -198,7 +198,7 @@ async function openDir() {
   try {
     await api.pluginOpenDir()
   } catch (e) {
-    ui.notify('打开插件目录失败：' + api.formatError(e), 'error')
+    ui.notify('打开滤镜目录失败：' + api.formatError(e), 'error')
   } finally {
     busy.value = ''
   }
@@ -209,7 +209,7 @@ async function openHomepage(plugin: PluginInfo) {
   try {
     await api.pluginOpenUrl(plugin.homepage)
   } catch (e) {
-    ui.notify('打开插件主页失败：' + api.formatError(e), 'error')
+    ui.notify('打开滤镜主页失败：' + api.formatError(e), 'error')
   }
 }
 
@@ -224,72 +224,91 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="settings-section" aria-labelledby="settings-plugins">
-    <header class="section-head">
-      <h2 id="settings-plugins" class="section-title">插件</h2>
-    </header>
-
-    <el-alert
-      v-if="overview.disabled"
-      class="plugin-alert"
-      type="warning"
-      :closable="false"
-      show-icon
-      title="插件已被安全模式禁用"
-      description="当前以 VBOX_DISABLE_PLUGINS=1 启动，所有插件不会加载；去掉该环境变量后重启应用即可恢复。"
-    />
-
-    <div class="field plugin-dir-field">
-      <span class="field-label">插件目录</span>
-      <div class="field-control plugin-dir-control">
-        <el-input
-          :model-value="overview.root"
-          disabled
-          placeholder="读取中…"
-          aria-label="插件目录"
-        />
-        <el-button text :disabled="loading || !!busy" @click="openDir">
-          <template #icon><SolarIcon name="folder-open" /></template>
-          打开目录
-        </el-button>
-        <el-button :loading="loading" @click="load(true)">
-          <template #icon><SolarIcon name="refresh" /></template>
-          重新扫描
-        </el-button>
-      </div>
-      <p class="field-hint">
-        把含 <code>plugin.json</code> 的插件文件夹放进该目录，再点「重新扫描」。
-      </p>
-    </div>
-
-    <el-alert
-      v-if="overview.lastError"
-      class="plugin-alert"
-      type="error"
-      :closable="false"
-      show-icon
-      title="最近一次应用插件失败（已回退为空渲染链）"
-      :description="overview.lastError"
-    />
-
-    <el-empty
-      v-if="!hasPlugins && !loading"
-      description="还没有插件。把含 plugin.json 的插件文件夹放进上面的目录，再点「重新扫描」。"
-      :image-size="72"
-    >
-      <el-button type="primary" @click="openDir">
-        <template #icon><SolarIcon name="folder-open" /></template>
-        打开插件目录
-      </el-button>
-    </el-empty>
-
-    <div v-else class="plugin-groups">
-      <section v-for="group in pluginGroups" :key="group.key" class="plugin-group">
-        <div class="plugin-group-head">
-          <span class="plugin-group-title">{{ group.title }}</span>
-          <span class="plugin-group-hint">{{ group.hint }}</span>
-          <span class="plugin-group-count">{{ group.plugins.length }}</span>
+  <div class="settings-cards">
+    <section class="settings-card panel" aria-labelledby="settings-plugins">
+      <header class="section-head">
+        <div class="section-heading">
+          <h2 id="settings-plugins" class="section-title">滤镜</h2>
         </div>
+      </header>
+
+      <el-alert
+        v-if="overview.disabled"
+        class="plugin-alert"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="滤镜已被安全模式禁用"
+        description="当前以 VBOX_DISABLE_PLUGINS=1 启动，所有滤镜不会加载；去掉该环境变量后重启应用即可恢复。"
+      />
+
+      <div class="field plugin-dir-field">
+        <span class="field-label">滤镜目录</span>
+        <div class="field-control plugin-dir-control">
+          <el-input
+            :model-value="overview.root"
+            disabled
+            placeholder="读取中…"
+            aria-label="滤镜目录"
+          />
+          <el-button text :disabled="loading || !!busy" @click="openDir">
+            <template #icon><SolarIcon name="folder-open" /></template>
+            打开目录
+          </el-button>
+          <el-button :loading="loading" @click="load(true)">
+            <template #icon><SolarIcon name="refresh" /></template>
+            重新扫描
+          </el-button>
+        </div>
+        <p class="field-hint">
+          把含 <code>plugin.json</code> 的滤镜文件夹放进该目录，再点「重新扫描」。
+        </p>
+      </div>
+
+      <el-alert
+        v-if="overview.lastError"
+        class="plugin-alert"
+        type="error"
+        :closable="false"
+        show-icon
+        title="最近一次应用滤镜失败（已回退为空渲染链）"
+        :description="overview.lastError"
+      />
+
+      <el-empty
+        v-if="!hasPlugins && !loading"
+        description="还没有滤镜。把含 plugin.json 的滤镜文件夹放进上面的目录，再点「重新扫描」。"
+        :image-size="72"
+      >
+        <el-button type="primary" @click="openDir">
+          <template #icon><SolarIcon name="folder-open" /></template>
+          打开滤镜目录
+        </el-button>
+      </el-empty>
+
+      <p class="section-note">
+        GLSL 着色器与内置 Anime4K / ArtCNN / FSRCNNX 默认互斥：滤镜声明
+        <code>stackWithBuiltin: true</code> 才会叠加（CAS 与滤镜可叠加）。
+        滤镜只允许白名单内的 lavfi 单链，禁止读文件类滤镜（movie / subtitles 等）。
+      </p>
+    </section>
+
+    <template v-if="hasPlugins">
+      <section
+        v-for="group in pluginGroups"
+        :key="group.key"
+        class="settings-card panel plugin-group"
+        :aria-labelledby="`settings-plugin-${group.key}`"
+      >
+        <header class="section-head">
+          <div class="section-head-text">
+            <div class="section-heading">
+              <h3 :id="`settings-plugin-${group.key}`" class="section-title">{{ group.title }}</h3>
+              <span class="plugin-group-hint">{{ group.hint }}</span>
+            </div>
+          </div>
+          <span class="plugin-group-count">{{ group.plugins.length }}</span>
+        </header>
 
         <div class="plugin-list-box">
           <el-scrollbar class="plugin-scroll" max-height="300px">
@@ -358,6 +377,7 @@ onMounted(() => {
                       :disabled="!!busy || !canMoveInGroup(group, plugin, -1)"
                       @click="moveInGroup(group, plugin, -1)"
                     >
+                      <template #icon><SolarIcon name="arrow-up" /></template>
                       上移
                     </el-button>
                     <el-button
@@ -365,24 +385,19 @@ onMounted(() => {
                       :disabled="!!busy || !canMoveInGroup(group, plugin, 1)"
                       @click="moveInGroup(group, plugin, 1)"
                     >
+                      <template #icon><SolarIcon name="arrow-down" /></template>
                       下移
                     </el-button>
                   </div>
                 </div>
               </li>
             </ul>
-            <p v-else class="plugin-group-empty">还没有{{ group.title }}插件。</p>
+            <p v-else class="plugin-group-empty">还没有{{ group.title }}滤镜。</p>
           </el-scrollbar>
         </div>
       </section>
-    </div>
-
-    <p class="section-note">
-      GLSL 着色器与内置 Anime4K / ArtCNN / FSRCNNX 默认互斥：插件声明
-      <code>stackWithBuiltin: true</code> 才会叠加（CAS 与滤镜可叠加）。
-      滤镜只允许白名单内的 lavfi 单链，禁止读文件类滤镜（movie / subtitles 等）。
-    </p>
-  </section>
+    </template>
+  </div>
 </template>
 
 <style scoped>
@@ -399,40 +414,19 @@ onMounted(() => {
   min-width: 240px;
 }
 
-.plugin-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  margin-top: var(--space-3);
-}
-
-.plugin-group-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin-bottom: 6px;
-}
-
-.plugin-group-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-}
-
 .plugin-group-hint {
   font-size: 12px;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .plugin-group-count {
   margin-left: auto;
   font-size: 12px;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .plugin-list-box {
   border: 0;
-  border-top: 1px solid var(--border-lighter);
   border-radius: 0;
   background: transparent;
   overflow: hidden;
@@ -443,7 +437,7 @@ onMounted(() => {
   padding: var(--space-4);
   text-align: center;
   font-size: 12px;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .plugin-list {
@@ -457,7 +451,7 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-3);
+  padding: var(--space-3) 0;
   border-bottom: 1px solid var(--border-lighter);
 }
 
@@ -488,7 +482,7 @@ onMounted(() => {
   border-radius: 0;
   background: transparent;
   color: var(--accent);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
 }
 
@@ -497,7 +491,7 @@ onMounted(() => {
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .plugin-status-dot {

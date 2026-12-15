@@ -306,9 +306,18 @@ onUnmounted(() => {
         导出诊断包或生成预填 Issue 后可自行发送给我们，用来排适配优先级。
       </p>
       <div class="jvm-actions">
-        <el-button :loading="telBusy" @click="exportDiagnostics">导出诊断包</el-button>
-        <el-button text :loading="telBusy" @click="openFeedbackIssue">生成反馈 Issue</el-button>
-        <el-button text :loading="telBusy" @click="clearTelemetry">清空记录</el-button>
+        <el-button :loading="telBusy" @click="exportDiagnostics">
+          <template #icon><SolarIcon name="download-minimalistic" /></template>
+          导出诊断包
+        </el-button>
+        <el-button text :loading="telBusy" @click="openFeedbackIssue">
+          <template #icon><SolarIcon name="file-pen" /></template>
+          生成反馈 Issue
+        </el-button>
+        <el-button text :loading="telBusy" @click="clearTelemetry">
+          <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
+          清空记录
+        </el-button>
       </div>
       <p class="jvm-tip">记录目录：<code>{{ tel.dir }}</code>（安装 ID {{ tel.installId }}）</p>
     </div>
@@ -355,7 +364,7 @@ onUnmounted(() => {
   min-width: 38px;
   margin-right: 6px;
   color: var(--el-text-color-secondary);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .jvm-status {

@@ -61,7 +61,7 @@ onMounted(() => {
       </p>
     </header>
 
-    <div class="field-grid">
+    <div class="field-grid field-grid--fixed">
       <div class="field">
         <span class="field-label">搜索线程</span>
         <span class="field-control">
@@ -83,7 +83,7 @@ onMounted(() => {
     </div>
 
     <p class="section-note">
-      默认 8 线程（1-32）；站点更少时按站点数并发。
+      默认 12 线程（1-32）；站点更少时按站点数并发。
     </p>
   </section>
 </template>

@@ -1333,12 +1333,6 @@ export async function jvmPrepare(): Promise<JvmPrepareReport | null> {
   }
 }
 
-/* ---------------- Go 兼容服务（桌面替代 jar 内 GoManager/MyProxy）---------------- */
-
-export const goServiceStatus = core.goServiceStatus
-export const goServiceSetEnabled = core.goServiceSetEnabled
-export const goServiceSetPort = core.goServiceSetPort
-export const goServiceRestart = core.goServiceRestart
 export const telemetryStatus = core.telemetryStatus
 export const telemetryExport = core.telemetryExport
 export const telemetryIssueUrl = core.telemetryIssueUrl

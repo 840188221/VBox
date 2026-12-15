@@ -341,8 +341,8 @@ onMounted(() => {
   min-width: 0;
   height: 32px;
   padding: 0 var(--space-2);
-  border-radius: 0;
-  background: transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface-inset);
   font-size: 12px;
   line-height: 1;
   overflow-x: auto;

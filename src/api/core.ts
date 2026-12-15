@@ -23,7 +23,6 @@ import type {
   EpgProgramRaw,
   FavoriteItem,
   FfmpegStatus,
-  GoServiceStatus,
   HistoryItem,
   HistorySettings,
   LiveGroup,
@@ -750,25 +749,6 @@ export function jvmClearCache() {
 /** 打开 JVM 宿主日志目录（logs/host-*.log 整份 stderr）。 */
 export function jvmOpenLogs() {
   return invoke<string>('jvm_open_logs')
-}
-
-/* ---------------- Go 兼容服务（桌面替代 jar 内 GoManager/MyProxy） ---------------- */
-
-// 当前状态：是否启用/运行、端口、请求计数、已知限制
-export function goServiceStatus() {
-  return invoke<GoServiceStatus>('go_service_status')
-}
-// 启用/停用内置 Go 兼容服务（启用后监听 127.0.0.1:<port>）
-export function goServiceSetEnabled(enabled: boolean) {
-  return invoke<GoServiceStatus>('go_service_set_enabled', { enabled })
-}
-// 修改监听端口（1024-65535），保存后服务自动重启
-export function goServiceSetPort(port: number) {
-  return invoke<GoServiceStatus>('go_service_set_port', { port })
-}
-// 重启服务（端口被占用后刷新状态用）
-export function goServiceRestart() {
-  return invoke<GoServiceStatus>('go_service_restart')
 }
 
 /* ---------------- 兼容性遥测（L1，本机 spool，默认不上传）---------------- */

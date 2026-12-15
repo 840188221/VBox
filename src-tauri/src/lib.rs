@@ -10,7 +10,6 @@ mod embedded_tools;
 mod enhance;
 mod favorites;
 mod ffmpeg_prefs;
-mod go_service;
 mod history;
 mod hls_proxy;
 mod hls_util;
@@ -337,15 +336,8 @@ pub fn run() {
             let _ = plugins::install_bundled_plugin(app.handle());
 
             // 搜索设置：<app_data_dir>/search.json（跨源搜索线程数），
-            // 缺失或损坏时回退默认值（8 线程）。
+            // 缺失或损坏时回退默认值（12 线程）。
             app.manage(search_prefs::SearchPrefsStore::new(&data_dir));
-
-            // Go 兼容服务：<app_data_dir>/go-service.json（启用开关 / 端口），
-            // 启动时把配置应用到 vbox_jvm 的进程内 proxyurl 服务（替代 aowu jar 内的
-            // GoManager/MyProxy；无需安装 Go 工具链）。
-            let go_service_store = go_service::GoServiceStore::new(&data_dir);
-            go_service_store.init();
-            app.manage(go_service_store);
 
             // 源健康度：<app_data_dir>/source_health.db（站点/线路连续失败计数，
             // 供前端变灰、禁用与自动切源）。
@@ -451,11 +443,6 @@ pub fn run() {
             commands::jvm_clear_cache,
             commands::jvm_convert_progress,
             commands::jvm_prepare_progress,
-            // Go 兼容服务（桌面替代 jar 内 GoManager/MyProxy 的本地 proxyurl 服务）
-            go_service::go_service_status,
-            go_service::go_service_set_enabled,
-            go_service::go_service_set_port,
-            go_service::go_service_restart,
             commands::telemetry_status,
             commands::telemetry_export,
             commands::telemetry_issue_url,

@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import SolarIcon from '@/components/SolarIcon.vue'
 import * as api from '@/api'
 import { useCloudSourcesStore } from '@/store/cloudSources'
 import { cloudSearchHint, detectCloudSearchCode } from '@/utils/cloudErrors'
@@ -216,56 +217,54 @@ onMounted(() => {
       </el-tag>
     </div>
 
-    <div class="field-grid">
-      <div class="field">
+    <div class="pansou-form">
+      <div class="pansou-field">
         <span class="field-label">服务地址</span>
-        <span class="field-control">
-          <el-input
-            v-model="pansouUrl"
-            placeholder="http://127.0.0.1:8888（留空表示关闭）"
-            :disabled="loading || saving"
-            clearable
-            aria-label="PanSou 服务地址"
-          />
-        </span>
+        <el-input
+          v-model="pansouUrl"
+          placeholder="http://127.0.0.1:8888（留空表示关闭）"
+          :disabled="loading || saving"
+          clearable
+          aria-label="PanSou 服务地址"
+        />
       </div>
-      <div class="field">
+      <div class="pansou-field">
         <span class="field-label">服务 token</span>
-        <span class="field-control">
-          <el-input
-            v-model="pansouToken"
-            placeholder="可选；Authorization: Bearer"
-            :disabled="loading || saving"
-            show-password
-            clearable
-            aria-label="PanSou 服务 token"
-          />
-        </span>
+        <el-input
+          v-model="pansouToken"
+          placeholder="可选；Authorization: Bearer"
+          :disabled="loading || saving"
+          show-password
+          clearable
+          aria-label="PanSou 服务 token"
+        />
       </div>
-    </div>
-
-    <div class="cloud-source-actions">
-      <el-button
-        type="primary"
-        :loading="saving"
-        @click="save"
-      >
-        保存
-      </el-button>
-      <el-button
-        :loading="testing"
-        @click="test"
-      >
-        测试连接
-      </el-button>
-      <el-button
-        text
-        v-if="pansou?.ready"
-        :disabled="saving"
-        @click="disablePansou"
-      >
-        关闭增强源
-      </el-button>
+      <div class="pansou-actions">
+        <el-button
+          type="primary"
+          :loading="saving"
+          @click="save"
+        >
+          <template #icon><SolarIcon name="check-circle" /></template>
+          保存
+        </el-button>
+        <el-button
+          :loading="testing"
+          @click="test"
+        >
+          <template #icon><SolarIcon name="link-round" /></template>
+          测试连接
+        </el-button>
+        <el-button
+          text
+          v-if="pansou?.ready"
+          :disabled="saving"
+          @click="disablePansou"
+        >
+          <template #icon><SolarIcon name="close-circle" /></template>
+          关闭增强源
+        </el-button>
+      </div>
     </div>
 
     <div
@@ -316,6 +315,7 @@ onMounted(() => {
           :loading="detectingEnv"
           @click="loadEnv"
         >
+          <template #icon><SolarIcon name="refresh" /></template>
           重新检测
         </el-button>
         <el-button
@@ -323,6 +323,7 @@ onMounted(() => {
           v-if="!pansouEnv.dockerInstalled"
           @click="openInstall"
         >
+          <template #icon><SolarIcon name="info-circle" /></template>
           安装说明
         </el-button>
         <el-button
@@ -330,6 +331,7 @@ onMounted(() => {
           v-else-if="!pansouEnv.imagePresent"
           @click="api.pluginOpenUrl(pansouEnv.upstream)"
         >
+          <template #icon><SolarIcon name="square-arrow-right-up" /></template>
           打开上游
         </el-button>
       </div>
@@ -379,12 +381,14 @@ onMounted(() => {
           :loading="savingSources"
           @click="saveSources"
         >
+          <template #icon><SolarIcon name="check-circle" /></template>
           保存清单配置
         </el-button>
         <el-button
           :loading="updatingManifest"
           @click="updateManifest"
         >
+          <template #icon><SolarIcon name="refresh" /></template>
           立即更新频道清单
         </el-button>
       </div>
@@ -405,9 +409,9 @@ onMounted(() => {
         <div class="cloud-source-info">
           <el-select
             v-model="priority"
+            class="priority-select"
             :disabled="loading || savingPriority"
             aria-label="搜索源优先级"
-            style="max-width: 220px"
             @change="onPriorityChange"
           >
             <el-option
@@ -455,23 +459,54 @@ onMounted(() => {
   justify-content: space-between;
   gap: var(--space-4);
   padding: var(--space-3) 0;
+  padding-top: 0;
   border-bottom: 1px solid var(--border-lighter);
 }
 
 .cloud-source-info {
   display: flex;
   flex-direction: column;
+  flex: 1;
   gap: 2px;
   min-width: 0;
 }
 
 .cloud-source-detail {
   font-size: 13px;
-  color: var(--text-secondary);
+  color: var(--text-regular);
 }
 
-.field-grid {
+.pansou-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   margin-top: var(--space-4);
+}
+
+.pansou-field {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pansou-field .el-input {
+  width: 100%;
+}
+
+.pansou-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.priority-select {
+  width: 240px;
+  max-width: 100%;
 }
 
 .cloud-source-actions {
@@ -485,7 +520,7 @@ onMounted(() => {
   margin: var(--space-4) 0 0;
   font-size: 12px;
   line-height: 1.7;
-  color: var(--text-tertiary);
+  color: var(--text-muted);
 }
 
 .cloud-manifest {
@@ -502,9 +537,10 @@ onMounted(() => {
 }
 
 .cloud-source-note code {
-  padding: 0 4px;
+  padding: 2px 6px;
   border-radius: 4px;
   background: var(--surface-2);
   font-size: 12px;
+  line-height: 1.5;
 }
 </style>

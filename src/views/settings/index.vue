@@ -1,5 +1,6 @@
-<!-- 设置页：顶部 tab 切换分区（订阅 / 运行环境 / 播放与缓存 / 插件 / 云盘搜索 / 搜索与历史 / 网络与日志 / 外观 / 关于）。
-     一次只展示一个分区的卡片，不再整页纵向堆叠滚动；分区首次点击才挂载，之后保活。 -->
+<!-- 设置页：顶部 tab 切换分区（订阅管理 / 播放与下载 / 搜索与历史 / 滤镜 / 运行环境 / 网络与日志 / 外观 / 关于）。
+     一次只展示一个分区的卡片，不再整页纵向堆叠滚动；分区首次点击才挂载，之后保活。
+     旧锚点（云盘搜索 / 高级）走别名表映射到新分区，深链继续可用。 -->
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,17 +10,13 @@ import AboutSection from './components/AboutSection.vue'
 import AppearanceSection from './components/AppearanceSection.vue'
 import CloudSearchSection from './components/CloudSearchSection.vue'
 import DownloadSection from './components/DownloadSection.vue'
-import FfmpegSection from './components/FfmpegSection.vue'
 import HistorySection from './components/HistorySection.vue'
 import LogsSection from './components/LogsSection.vue'
 import NetworkSection from './components/NetworkSection.vue'
-import NodeSection from './components/NodeSection.vue'
 import PlaybackCacheSection from './components/PlaybackCacheSection.vue'
 import PlaybackSection from './components/PlaybackSection.vue'
 import PluginSection from './components/PluginSection.vue'
-import PythonSection from './components/PythonSection.vue'
-import JvmSection from './components/JvmSection.vue'
-import GoServiceSection from './components/GoServiceSection.vue'
+import RuntimeSection from './components/RuntimeSection.vue'
 import SearchSection from './components/SearchSection.vue'
 import SourceHealthSection from './components/SourceHealthSection.vue'
 import SubscriptionSection from './components/SubscriptionSection.vue'
@@ -32,15 +29,25 @@ defineOptions({ name: 'SettingsView' })
 /** 分区 tab；值即分区卡片 id（同时用于 ?section= 直达） */
 const SECTION_TABS: { value: string; label: string }[] = [
   { value: 'anchor-subscription', label: '订阅管理' },
-  { value: 'anchor-runtime', label: '运行环境' },
-  { value: 'anchor-playback', label: '播放与缓存' },
-  { value: 'anchor-plugins', label: '插件' },
-  { value: 'anchor-cloudsearch', label: '云盘搜索' },
+  { value: 'anchor-playback', label: '播放与下载' },
   { value: 'anchor-search', label: '搜索与历史' },
+  { value: 'anchor-plugins', label: '滤镜' },
+  { value: 'anchor-runtime', label: '运行环境' },
   { value: 'anchor-network', label: '网络与日志' },
   { value: 'anchor-appearance', label: '外观' },
   { value: 'anchor-about', label: '关于' },
 ]
+
+/** 旧分区锚点 → 新分区（保持既有深链 /settings?section=anchor-* 可用） */
+const SECTION_ALIASES: Record<string, string> = {
+  'anchor-cloudsearch': 'anchor-search',
+  'anchor-advanced': 'anchor-network',
+}
+
+function resolveSection(section: string): string | null {
+  if (SECTION_TABS.some((item) => item.value === section)) return section
+  return SECTION_ALIASES[section] ?? null
+}
 
 /** 当前显示的分区 */
 const activeSection = ref<string>(SECTION_TABS[0].value)
@@ -70,7 +77,9 @@ function resetScrollTop() {
 }
 
 function showSection(section: string) {
-  if (!SECTION_TABS.some((item) => item.value === section)) return
+  const resolved = resolveSection(section)
+  if (!resolved) return
+  section = resolved
   activeSection.value = section
   if (!mountedSections.value.has(section)) {
     mountedSections.value = new Set(mountedSections.value).add(section)
@@ -81,12 +90,16 @@ function showSection(section: string) {
 
 /** 分区锚点直达：/settings?section=anchor-cloudsearch（供云盘搜索空态等入口跳转） */
 function applySectionQuery() {
-  const section = route.query.section
-  if (typeof section !== 'string') return
-  if (!SECTION_TABS.some((item) => item.value === section)) return
+  const raw = route.query.section
+  if (typeof raw !== 'string') return
+  const section = resolveSection(raw)
+  if (!section) return
   activeSection.value = section
   if (!mountedSections.value.has(section)) {
     mountedSections.value = new Set(mountedSections.value).add(section)
+  }
+  if (raw !== section) {
+    router.replace({ query: { ...route.query, section } })
   }
 }
 
@@ -109,7 +122,7 @@ watch(() => route.query.section, applySectionQuery)
         />
       </div>
 
-      <!-- 订阅管理 + 源健康（站点/线路失败计数与重置，分开卡片便于独立查看） -->
+      <!-- 订阅管理 -->
       <div
         v-if="mountedSections.has('anchor-subscription')"
         v-show="activeSection === 'anchor-subscription'"
@@ -120,21 +133,17 @@ watch(() => route.query.section, applySectionQuery)
         <SourceHealthSection />
       </div>
 
-      <!-- 运行环境：Python / JVM / Go 服务 / Node / FFmpeg，各自一张卡片 -->
+      <!-- 运行时：Python / JRE / Node / FFmpeg，一张卡片内按需展开 -->
       <div
         v-if="mountedSections.has('anchor-runtime')"
         v-show="activeSection === 'anchor-runtime'"
         id="anchor-runtime"
         class="settings-cards"
       >
-        <div class="settings-card panel"><PythonSection /></div>
-        <div class="settings-card panel"><JvmSection /></div>
-        <div class="settings-card panel"><GoServiceSection /></div>
-        <div class="settings-card panel"><NodeSection /></div>
-        <div class="settings-card panel"><FfmpegSection /></div>
+        <div class="settings-card panel"><RuntimeSection /></div>
       </div>
 
-      <!-- 播放与缓存：播放 / 下载与缓存 / 播放缓存 -->
+      <!-- 播放与下载：播放 / 下载 / 播放缓存 -->
       <div
         v-if="mountedSections.has('anchor-playback')"
         v-show="activeSection === 'anchor-playback'"
@@ -146,35 +155,36 @@ watch(() => route.query.section, applySectionQuery)
         <div class="settings-card panel"><PlaybackCacheSection /></div>
       </div>
 
-      <!-- 插件：GLSL 着色器包 / lavfi 滤镜包 -->
-      <div
-        v-if="mountedSections.has('anchor-plugins')"
-        v-show="activeSection === 'anchor-plugins'"
-        id="anchor-plugins"
-        class="settings-cards"
-      >
-        <div class="settings-card panel"><PluginSection /></div>
-      </div>
-
-      <!-- 云盘搜索源：内置内核状态 / PanSou 可选增强源（W14） -->
-      <div
-        v-if="mountedSections.has('anchor-cloudsearch')"
-        v-show="activeSection === 'anchor-cloudsearch'"
-        id="anchor-cloudsearch"
-        class="settings-cards"
-      >
-        <div class="settings-card panel"><CloudSearchSection /></div>
-      </div>
-
-      <!-- 搜索与历史：搜索 / 历史记录 -->
+      <!-- 搜索与历史：云盘搜索 / 站内搜索 / 历史记录 -->
       <div
         v-if="mountedSections.has('anchor-search')"
         v-show="activeSection === 'anchor-search'"
         id="anchor-search"
         class="settings-cards"
       >
+        <div class="settings-card panel"><CloudSearchSection /></div>
         <div class="settings-card panel"><SearchSection /></div>
         <div class="settings-card panel"><HistorySection /></div>
+      </div>
+
+      <!-- 滤镜：GLSL 着色器包 / lavfi 滤镜包 -->
+      <div
+        v-if="mountedSections.has('anchor-plugins')"
+        v-show="activeSection === 'anchor-plugins'"
+        id="anchor-plugins"
+        class="settings-cards"
+      >
+        <PluginSection />
+      </div>
+
+      <!-- 外观：主题 / 亚克力 / 配色 -->
+      <div
+        v-if="mountedSections.has('anchor-appearance')"
+        v-show="activeSection === 'anchor-appearance'"
+        id="anchor-appearance"
+        class="settings-cards"
+      >
+        <div class="settings-card panel"><AppearanceSection /></div>
       </div>
 
       <!-- 网络与日志：网络与抓包 / 运行日志 -->
@@ -188,17 +198,7 @@ watch(() => route.query.section, applySectionQuery)
         <div class="settings-card panel"><LogsSection /></div>
       </div>
 
-      <!-- 外观：主题 / 亚克力 / 配色 -->
-      <div
-        v-if="mountedSections.has('anchor-appearance')"
-        v-show="activeSection === 'anchor-appearance'"
-        id="anchor-appearance"
-        class="settings-cards"
-      >
-        <div class="settings-card panel"><AppearanceSection /></div>
-      </div>
-
-      <!-- 关于：版本与更新 -->
+      <!-- 关于 -->
       <div
         v-if="mountedSections.has('anchor-about')"
         v-show="activeSection === 'anchor-about'"
@@ -216,6 +216,13 @@ watch(() => route.query.section, applySectionQuery)
 .settings-nav {
   width: fit-content;
   max-width: 100%;
+}
+
+/* 设置内容收窄到舒适阅读宽度：一行说明不超过 ~60 个汉字，眼睛不用来回扫 */
+.settings-page {
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
 }
 
 /* 一个 tab = 一列独立卡片（每张卡片一个分区），卡片之间留白分隔 */
@@ -242,6 +249,34 @@ watch(() => route.query.section, applySectionQuery)
 /* 精简文案：设置页不再展示各分区的一长串介绍文字（只保留字段标签与操作提示） */
 .settings-page :deep(.section-desc) {
   display: none;
+}
+
+/* 输入框 / 选择器：边界靠可见描边 + 卡片白底，缩放 125% 时也不糊成一片 */
+.settings-page :deep(.el-input__wrapper),
+.settings-page :deep(.el-select__wrapper),
+.settings-page :deep(.el-textarea__inner) {
+  background-color: var(--surface);
+  box-shadow: 0 0 0 1px var(--edge-strong) inset !important;
+  transition: box-shadow 0.16s var(--ease);
+}
+
+.settings-page :deep(.el-input__wrapper:hover),
+.settings-page :deep(.el-select__wrapper:hover),
+.settings-page :deep(.el-textarea__inner:hover) {
+  box-shadow: 0 0 0 1px var(--accent) inset !important;
+}
+
+.settings-page :deep(.el-input__wrapper.is-focus),
+.settings-page :deep(.el-select__wrapper.is-focused),
+.settings-page :deep(.el-textarea__inner:focus) {
+  box-shadow: 0 0 0 1px var(--accent) inset, var(--ring) !important;
+}
+
+.settings-page :deep(.el-input__wrapper.is-disabled),
+.settings-page :deep(.el-select__wrapper.is-disabled),
+.settings-page :deep(.el-textarea.is-disabled .el-textarea__inner) {
+  background-color: var(--surface-inset);
+  box-shadow: 0 0 0 1px var(--edge) inset !important;
 }
 
 /* 卡片内按钮统一由 flex/grid gap 控制间距，去掉 Element Plus 的相邻按钮 margin */
