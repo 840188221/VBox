@@ -36,7 +36,18 @@ const statusText = computed(() => {
 })
 
 const missing = computed(() => status.value?.missingClasses ?? [])
+const primitives = computed(() =>
+  (status.value?.missingPrimitives ?? []).filter((p) => p.kind !== 'class'),
+)
+const compat = computed(() => status.value?.compat)
 const pool = computed(() => status.value?.pool)
+
+const kindLabel: Record<string, string> = {
+  class: '类',
+  method: '方法',
+  field: '字段',
+  native: 'native',
+}
 
 const converting = computed(() => (convert.value?.items ?? []).filter((it) => !it.done))
 const recentDone = computed(() => (convert.value?.items ?? []).filter((it) => it.done).slice(0, 3))
@@ -209,6 +220,11 @@ onUnmounted(() => {
         <strong>{{ pool.evicted }}</strong>
         <span class="metric-sub">崩溃/换 ext 时摘除</span>
       </div>
+      <div v-if="compat" class="jvm-metric">
+        <span class="metric-label">降级 jar</span>
+        <strong>{{ compat.degradedJars }}</strong>
+        <span class="metric-sub">走了替代值（不是完整实现）</span>
+      </div>
     </div>
 
     <div v-if="converting.length || recentDone.length" class="jvm-convert">
@@ -249,6 +265,24 @@ onUnmounted(() => {
       <p class="jvm-tip">
         这些类来自蜘蛛实际调用（<code>ClassNotFoundException</code>）。补进
         <code>jvm/compat/src</code> 后重新 <code>node scripts/build-jvm.mjs</code> 即可，命中次数越多越值得先补。
+      </p>
+    </div>
+
+    <div v-if="primitives.length" class="jvm-missing">
+      <p class="jvm-missing-title">
+        缺失原语：<strong>{{ primitives.length }}</strong> 个方法/字段/native 没补（按命中次数）
+      </p>
+      <ul class="jvm-missing-list">
+        <li v-for="p in primitives.slice(0, 8)" :key="p.kind + ':' + p.key">
+          <span class="jvm-kind">{{ kindLabel[p.kind] || p.kind }}</span>
+          <code>{{ p.key }}</code><span class="jvm-missing-hits">×{{ p.hits }}</span>
+        </li>
+      </ul>
+      <p class="jvm-tip">
+        链接期错误（<code>NoSuchMethodError</code> / <code>NoSuchFieldError</code> / <code>AbstractMethodError</code>）
+        会在这里按热度排序。高频方法可以补进缺口清单，用
+        <code>stubs-gap.jar</code> 生成“替代值 + 降级标记”的占位实现；
+        它是诊断替代，不算已实现，严格模式（<code>-Dvbox.compat.mode=strict</code>）下仍会失败。
       </p>
     </div>
 
@@ -314,6 +348,14 @@ onUnmounted(() => {
 .jvm-missing-hits {
   margin-left: 6px;
   color: var(--el-text-color-secondary);
+}
+
+.jvm-kind {
+  display: inline-block;
+  min-width: 38px;
+  margin-right: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
 }
 
 .jvm-status {

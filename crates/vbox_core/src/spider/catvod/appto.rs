@@ -83,12 +83,20 @@ pub struct ApptoExt {
 impl ApptoExt {
     /// 业务前缀。
     pub fn api_prefix(&self) -> &'static str {
-        if self.is_v4 { API_V4 } else { API_V1 }
+        if self.is_v4 {
+            API_V4
+        } else {
+            API_V1
+        }
     }
 
     /// 配置端点。
     pub fn config_path(&self) -> &'static str {
-        if self.config_v2 { CONFIG_V2 } else { CONFIG_V1 }
+        if self.config_v2 {
+            CONFIG_V2
+        } else {
+            CONFIG_V1
+        }
     }
 
     /// 可用的业务基址（`host` 非空时）。
@@ -123,7 +131,8 @@ fn unshift_minus_one(bytes: &[u8]) -> Vec<u8> {
 }
 
 fn base64_decode(s: &str) -> Result<Vec<u8>, String> {
-    B64.decode(s.trim()).map_err(|e| format!("ext 不是合法 base64: {e}"))
+    B64.decode(s.trim())
+        .map_err(|e| format!("ext 不是合法 base64: {e}"))
 }
 
 /// 解码站点 ext。
@@ -139,7 +148,9 @@ pub fn decode_ext(ext: &str) -> Result<ApptoExt, String> {
     let text = String::from_utf8(plain).map_err(|e| format!("ext 解码后不是 UTF-8: {e}"))?;
     let value: Value =
         serde_json::from_str(&text).map_err(|e| format!("ext 解码后不是 JSON: {e}"))?;
-    let obj = value.as_object().ok_or_else(|| "ext 解码后不是 JSON 对象".to_string())?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "ext 解码后不是 JSON 对象".to_string())?;
     let s = |k: &str| -> Option<String> {
         obj.get(k)
             .and_then(|v| v.as_str())
@@ -185,8 +196,9 @@ fn aes256_cbc_decrypt(key: &str, iv: &str, ciphertext: &[u8]) -> Result<Vec<u8>,
 
 fn data_value(value: Value) -> Result<Value, String> {
     match value {
-        Value::String(text) => serde_json::from_str(&text)
-            .map_err(|e| format!("配置 data 不是 JSON: {e}")),
+        Value::String(text) => {
+            serde_json::from_str(&text).map_err(|e| format!("配置 data 不是 JSON: {e}"))
+        }
         Value::Object(_) | Value::Array(_) => Ok(value),
         _ => Err("配置 data 类型不支持".to_string()),
     }
@@ -208,21 +220,29 @@ pub fn decrypt_config(ext: &ApptoExt, body: &str) -> Result<Value, String> {
         Some(Value::String(s)) => s == "1" || s.eq_ignore_ascii_case("true"),
         _ => false,
     };
-    let data = obj.get("data").cloned().ok_or_else(|| "配置响应缺少 data".to_string())?;
+    let data = obj
+        .get("data")
+        .cloned()
+        .ok_or_else(|| "配置响应缺少 data".to_string())?;
     if encrypted {
         return data_value(data);
     }
     let text = data
         .as_str()
         .ok_or_else(|| "加密的配置 data 必须是 base64 字符串".to_string())?;
-    let key = ext.key.as_deref().ok_or_else(|| "ext 缺少 key，无法解密配置".to_string())?;
-    let iv = ext.iv.as_deref().ok_or_else(|| "ext 缺少 iv，无法解密配置".to_string())?;
+    let key = ext
+        .key
+        .as_deref()
+        .ok_or_else(|| "ext 缺少 key，无法解密配置".to_string())?;
+    let iv = ext
+        .iv
+        .as_deref()
+        .ok_or_else(|| "ext 缺少 iv，无法解密配置".to_string())?;
     let ciphertext = base64_decode(text)?;
     let plain = aes256_cbc_decrypt(key, iv, &ciphertext)?;
     let text = String::from_utf8(plain).map_err(|e| format!("AES 解密后不是 UTF-8: {e}"))?;
     serde_json::from_str(&text).map_err(|e| format!("AES 解密后不是 JSON: {e}"))
 }
-
 
 /// 通用 ext 解码：返回原始 JSON（供非 appto 字段结构的应用框架家族使用，如 AppLd）。
 pub fn decode_ext_value(ext: &str) -> Result<Value, String> {
@@ -322,10 +342,7 @@ mod tests {
             .encrypt_padded_mut::<Pkcs7>(&mut buf, plaintext.len())
             .expect("encrypt")
             .to_vec();
-        let body = format!(
-            "{{\"ENCRYPTION\":0,\"data\":\"{}\"}}",
-            B64.encode(&ct)
-        );
+        let body = format!("{{\"ENCRYPTION\":0,\"data\":\"{}\"}}", B64.encode(&ct));
         let ext = ApptoExt {
             key: Some(key.to_string()),
             iv: Some(iv.to_string()),
@@ -338,13 +355,11 @@ mod tests {
     fn decrypts_aes256_config_envelope() {
         let key = "0123456789abcdef0123456789abcdef";
         let iv = "0123456789abcdef";
-        let plaintext = r#"{"host":"http://api.example.com","types":[{"type_id":"1","type_name":"电影"}]}"#;
+        let plaintext =
+            r#"{"host":"http://api.example.com","types":[{"type_id":"1","type_name":"电影"}]}"#;
         let (body, ext) = make_envelope(plaintext, key, iv);
         let value = decrypt_config(&ext, &body).expect("decrypt");
-        assert_eq!(
-            value["host"].as_str(),
-            Some("http://api.example.com")
-        );
+        assert_eq!(value["host"].as_str(), Some("http://api.example.com"));
         assert_eq!(value["types"][0]["type_name"].as_str(), Some("电影"));
     }
 
@@ -380,7 +395,10 @@ mod tests {
             ..ApptoExt::default()
         };
         assert_eq!(v2.config_path(), CONFIG_V2);
-        assert_eq!(format!("{}{}", API_V1, EP_GET_LISTS), "/appto/v1/vod/getLists");
+        assert_eq!(
+            format!("{}{}", API_V1, EP_GET_LISTS),
+            "/appto/v1/vod/getLists"
+        );
         assert_eq!(
             format!("{}{}", API_V4, EP_SEARCH),
             "/addons/apptov4/app.php/v1/vod/getVodSearch"

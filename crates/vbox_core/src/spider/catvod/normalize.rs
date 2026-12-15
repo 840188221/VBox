@@ -148,11 +148,7 @@ pub fn detail(value: &Value, fallback_id: &str) -> Result<VideoDetail> {
     let name = as_str(item.get("vod_name")).unwrap_or_else(|| id.clone());
 
     let from: Vec<String> = as_str(item.get("vod_play_from"))
-        .map(|s| {
-            s.split("$$$")
-                .map(|x| x.trim().to_string())
-                .collect()
-        })
+        .map(|s| s.split("$$$").map(|x| x.trim().to_string()).collect())
         .unwrap_or_default();
     let play_url = as_str(item.get("vod_play_url")).unwrap_or_default();
     let episodes = episodes(&play_url, &from);
@@ -231,9 +227,11 @@ pub fn episodes(play_url: &str, from: &[String]) -> Vec<EpisodeGroup> {
 
 /// `playerContent` → 播放结果。
 pub fn play(value: &Value) -> Result<PlayResult> {
-    let url = as_str(value.get("url"))
-        .ok_or_else(|| CoreError::Config("catvod.result.parse：playerContent 缺少 url".to_string()))?;
-    let parse = as_i64(value.get("parse")).unwrap_or(0) != 0 || value.get("parse") == Some(&Value::Bool(true));
+    let url = as_str(value.get("url")).ok_or_else(|| {
+        CoreError::Config("catvod.result.parse：playerContent 缺少 url".to_string())
+    })?;
+    let parse = as_i64(value.get("parse")).unwrap_or(0) != 0
+        || value.get("parse") == Some(&Value::Bool(true));
     let jx = as_i64(value.get("jx")).unwrap_or(0);
     let mut headers = parse_headers(value.get("header"));
 
@@ -353,7 +351,10 @@ mod tests {
 
     #[test]
     fn splits_episodes_into_groups() {
-        let groups = episodes("第1集$http://a/1.m3u8#第2集$http://a/2.m3u8$$$线路二$http://b/1", &["line1".into(), "line2".into()]);
+        let groups = episodes(
+            "第1集$http://a/1.m3u8#第2集$http://a/2.m3u8$$$线路二$http://b/1",
+            &["line1".into(), "line2".into()],
+        );
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].group, "line1");
         assert_eq!(groups[0].items.len(), 2);
@@ -411,7 +412,10 @@ mod tests {
         .unwrap();
         let p = play(&v).unwrap();
         assert!(p.sniff);
-        assert_eq!(p.headers.get("Referer").map(String::as_str), Some("https://a/"));
+        assert_eq!(
+            p.headers.get("Referer").map(String::as_str),
+            Some("https://a/")
+        );
         assert_eq!(p.jx_from.as_deref(), Some("jx=1"));
     }
 
@@ -423,7 +427,10 @@ mod tests {
         .unwrap();
         let p = play(&v).unwrap();
         assert_eq!(p.headers.get("User-Agent").map(String::as_str), Some("UA"));
-        assert_eq!(p.headers.get("Referer").map(String::as_str), Some("https://a/"));
+        assert_eq!(
+            p.headers.get("Referer").map(String::as_str),
+            Some("https://a/")
+        );
     }
 
     #[test]

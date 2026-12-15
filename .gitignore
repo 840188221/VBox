@@ -32,6 +32,7 @@ src-tauri/resources/libmpv-2.dll
 
 # 本地工具 / 下载缓存
 .tools/
+.vbox-jvm-work/
 
 
 # Bundled FFmpeg (large; fetch with scripts/fetch-ffmpeg.ps1)

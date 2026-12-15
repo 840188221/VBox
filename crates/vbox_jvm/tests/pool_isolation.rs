@@ -17,7 +17,11 @@ struct MockHost {
 impl MockHost {
     fn new(id: usize, spawns: &Arc<AtomicUsize>) -> Self {
         spawns.fetch_add(1, Ordering::SeqCst);
-        MockHost { id, dead: AtomicBool::new(false), spawns: Arc::clone(spawns) }
+        MockHost {
+            id,
+            dead: AtomicBool::new(false),
+            spawns: Arc::clone(spawns),
+        }
     }
 }
 
@@ -31,7 +35,11 @@ impl HostItem for MockHost {
 }
 
 fn cfg(max: usize) -> PoolConfig {
-    PoolConfig { max_hosts: max, idle_ttl: Duration::from_millis(50), sweep_every: Duration::from_millis(1) }
+    PoolConfig {
+        max_hosts: max,
+        idle_ttl: Duration::from_millis(50),
+        sweep_every: Duration::from_millis(1),
+    }
 }
 
 #[test]
@@ -64,7 +72,11 @@ fn pool_isolates_by_jar_and_ext() {
     let slot3 = pool
         .get_or_spawn(c, move || Ok::<_, ()>(MockHost::new(3, &s3)))
         .expect("同 jar 不同 ext 默认应复用");
-    assert_eq!(slot3.with(|h| h.id), id1, "默认按 jar 共享：同 jar 不同 ext 复用宿主");
+    assert_eq!(
+        slot3.with(|h| h.id),
+        id1,
+        "默认按 jar 共享：同 jar 不同 ext 复用宿主"
+    );
 
     // 回退档：per_ext 键仍然隔离（单站崩溃隔离用）
     let (p1, s4) = (PoolKey::per_ext("a.jar", "ext-a"), Arc::clone(&spawns));
@@ -75,7 +87,11 @@ fn pool_isolates_by_jar_and_ext() {
     let per2 = pool
         .get_or_spawn(p2, move || Ok::<_, ()>(MockHost::new(5, &s5)))
         .unwrap();
-    assert_ne!(per1.with(|h| h.id), per2.with(|h| h.id), "per_ext 回退档必须隔离");
+    assert_ne!(
+        per1.with(|h| h.id),
+        per2.with(|h| h.id),
+        "per_ext 回退档必须隔离"
+    );
 }
 
 #[test]
@@ -84,7 +100,9 @@ fn pool_capacity_evicts_idle_but_respects_leases() {
     let pool: Arc<Pool<MockHost>> = Pool::new(cfg(1));
 
     let (k1, s1) = (PoolKey::new("a.jar", "e"), Arc::clone(&spawns));
-    let slot = pool.get_or_spawn(k1.clone(), move || Ok::<_, ()>(MockHost::new(1, &s1))).unwrap();
+    let slot = pool
+        .get_or_spawn(k1.clone(), move || Ok::<_, ()>(MockHost::new(1, &s1)))
+        .unwrap();
 
     // 拿租约：池满时应报 Full，而不是把在用的宿主杀掉
     let lease = pool.lease(&slot);
@@ -92,7 +110,10 @@ fn pool_capacity_evicts_idle_but_respects_leases() {
     let err = pool
         .get_or_spawn(k2.clone(), move || Ok::<_, ()>(MockHost::new(2, &s2)))
         .err();
-    assert!(matches!(err, Some(PoolSpawnError::Full { max: 1 })), "池满且有租约应报 Full");
+    assert!(
+        matches!(err, Some(PoolSpawnError::Full { max: 1 })),
+        "池满且有租约应报 Full"
+    );
 
     // 归还租约后应能淘汰空闲项
     drop(lease);
@@ -110,10 +131,14 @@ fn dead_host_is_replaced_not_reused() {
     let spawns = Arc::new(AtomicUsize::new(0));
     let pool: Arc<Pool<MockHost>> = Pool::new(cfg(2));
     let (k, s1) = (PoolKey::new("x.jar", "e"), Arc::clone(&spawns));
-    let slot = pool.get_or_spawn(k.clone(), move || Ok::<_, ()>(MockHost::new(1, &s1))).unwrap();
+    let slot = pool
+        .get_or_spawn(k.clone(), move || Ok::<_, ()>(MockHost::new(1, &s1)))
+        .unwrap();
     slot.with(|h| h.dead.store(true, Ordering::SeqCst));
 
     let (k2, s2) = (PoolKey::new("x.jar", "e"), Arc::clone(&spawns));
-    let again = pool.get_or_spawn(k2, move || Ok::<_, ()>(MockHost::new(2, &s2))).unwrap();
+    let again = pool
+        .get_or_spawn(k2, move || Ok::<_, ()>(MockHost::new(2, &s2)))
+        .unwrap();
     assert_eq!(again.with(|h| h.id), 2, "死宿主必须重建而不是复用");
 }

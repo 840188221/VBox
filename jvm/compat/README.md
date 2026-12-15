@@ -24,6 +24,33 @@
 | android.graphics.Matrix | Bitmap 变换参数（3×3 仿射） | stub；不影响解码/缩放 |
 | android.os.MessageQueue | Looper 的占位队列 | stub |
 
+## tvbox/compat/ —— 缺失原语报告器
+
+| 类 | 用途 |
+|---|---|
+| `CompatMissing` | 缺口方法统一上报：`report(key)` 计数 + stderr 打印；`-Dvbox.compat.mode=strict` 时直接抛 `UnsupportedOperationException`；`beginCall/endCall` 给宿主返回本次命中的键 |
+
+## tools/ —— 缺口扫描与补桩（构建期）
+
+| 类 | 用途 |
+|---|---|
+| `GapScan` | 扫 dex2jar 后的 class，找出 `stubs.jar` 里缺失的方法；按“替代值是否安全”分成 `gaps.json`（可补）与 `gaps-manual.json`（必须真实现） |
+| `GapStubs` | 用 ASM 给已有类补方法（先 `CompatMissing.report`，再按返回类型返回 null / 0 / false / void），产出 `stubs-gap.jar` |
+| `ClassIndex` | 类/父类/接口链解析，避免覆盖已经可用的继承方法 |
+
+工作流：
+
+```bash
+node scripts/build-jvm.mjs                  # 生成 stubs.jar / jvm-tools.jar
+node scripts/jvm-gap-scan.mjs <converted.jar>  # 更新 jvm/compat/gaps*.json
+node scripts/build-jvm.mjs                  # 重新生成 stubs-gap.jar
+```
+
+`stubs-gap.jar` 必须在 classpath 上排在 `stubs.jar` 之前（见 `crates/vbox_jvm/src/runtime.rs`）。
+替代值不是实现：宿主会返回 `missing` + `compat=degraded`，遥测记 `compat_level=B`。
+
+> 2026-12-10：`gaps-manual.json` 已清零（50 条 core 方法按 AOSP 补齐）；新样本再出现“不能返回 null”的缺口时，仍写入该文件，不要直接进 `gaps.json`。
+
 ## tvbox/dex/ —— 壳载荷的 dex 工具（自研）
 
 | 类 | 用途 |

@@ -163,7 +163,8 @@ impl QuarkClient {
             req = req.header(k, v);
         }
         if let Some(b) = body {
-            req = req.header("Content-Type", "application/json")
+            req = req
+                .header("Content-Type", "application/json")
                 .body(serde_json::to_string(b).unwrap_or_default());
         }
         let resp = req.send().map_err(CoreError::Http)?;
@@ -315,7 +316,11 @@ impl QuarkClient {
             return Err(cookie_required(PanProvider::Quark));
         }
         let body = download_body(fid);
-        let data = self.call("POST", &self.url(&format!("file/download?{QUERY}")), Some(&body))?;
+        let data = self.call(
+            "POST",
+            &self.url(&format!("file/download?{QUERY}")),
+            Some(&body),
+        )?;
         data.as_array()
             .and_then(|a| a.first())
             .and_then(|v| v.get("download_url"))
@@ -333,7 +338,11 @@ impl QuarkClient {
             return Err(cookie_required(PanProvider::Quark));
         }
         let body = play_body(fid);
-        self.call("POST", &self.url(&format!("file/v2/play?{QUERY}")), Some(&body))
+        self.call(
+            "POST",
+            &self.url(&format!("file/v2/play?{QUERY}")),
+            Some(&body),
+        )
     }
 }
 
@@ -409,10 +418,9 @@ mod tests {
 
     #[test]
     fn envelope_error_maps_to_api_error() {
-        let err = parse_envelope(
-            r#"{"status":404,"code":41006,"message":"分享不存在","data":null}"#,
-        )
-        .unwrap_err();
+        let err =
+            parse_envelope(r#"{"status":404,"code":41006,"message":"分享不存在","data":null}"#)
+                .unwrap_err();
         match err {
             CoreError::Api { code, msg } => {
                 assert_eq!(code, 41006);

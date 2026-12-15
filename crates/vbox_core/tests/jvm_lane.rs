@@ -7,12 +7,13 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use vbox_core::model::TvConfig;
 use vbox_core::model::Site;
+use vbox_core::model::TvConfig;
 use vbox_core::spider::catvod::jvm;
 
 fn fixture_jar() -> Option<PathBuf> {
-    let jar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../jvm/build/fixtures/test-spider.jar");
+    let jar =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../jvm/build/fixtures/test-spider.jar");
     jar.is_file().then_some(jar)
 }
 
@@ -65,7 +66,8 @@ fn jvm_lane_runs_fixture_spider_end_to_end() {
     assert!(!found.is_empty(), "searchContent 没有返回结果");
 
     // playerContent → 播放信息
-    let play = jvm::player_content(&cfg, &site, "m3u8", &video_id, &[]).expect("player_content 失败");
+    let play =
+        jvm::player_content(&cfg, &site, "m3u8", &video_id, &[]).expect("player_content 失败");
     let url = play.get("url").and_then(|v| v.as_str()).unwrap_or_default();
     assert!(!url.is_empty(), "playerContent 没有返回 url");
 

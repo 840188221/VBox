@@ -46,7 +46,12 @@ fn resolve(site: &Site) -> Option<&'static schema::Descriptor> {
 }
 
 /// 描述失败后的统一处置：严格模式透传错误；否则告警并返回 `None` 让手写兜底。
-fn on_error<T>(desc: &schema::Descriptor, site: &Site, entry: &str, error: CoreError) -> Option<Result<T>> {
+fn on_error<T>(
+    desc: &schema::Descriptor,
+    site: &Site,
+    entry: &str,
+    error: CoreError,
+) -> Option<Result<T>> {
     if strict() {
         return Some(Err(error));
     }

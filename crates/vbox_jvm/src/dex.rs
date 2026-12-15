@@ -127,7 +127,9 @@ fn extract_dex(jar: &Path, out: &Path) -> Result<bool> {
     let list = entries(jar)?;
     let mut pick = list.iter().find(|e| e.name == "classes.dex");
     if pick.is_none() {
-        pick = list.iter().find(|e| e.name.to_ascii_lowercase().ends_with(".dex"));
+        pick = list
+            .iter()
+            .find(|e| e.name.to_ascii_lowercase().ends_with(".dex"));
     }
     let Some(entry) = pick else { return Ok(false) };
     let raw = if entry.method == 0 {
@@ -246,9 +248,12 @@ pub fn ensure_loadable(runtime: &Runtime, jar: &Path, opts: &DexOptions) -> Resu
         }
         let _ = std::fs::remove_file(&out);
     }
-    let tmp = opts.cache_dir.join(format!("{}.part.jar", product_name(&digest)));
+    let tmp = opts
+        .cache_dir
+        .join(format!("{}.part.jar", product_name(&digest)));
     // 收编上次会话留下的半成品：dex2jar 已经跑完、只是进程被杀没来得及改名。
-    if tmp.is_file() && std::fs::metadata(&tmp)?.len() > 1024 && class_count(&tmp).unwrap_or(0) > 0 {
+    if tmp.is_file() && std::fs::metadata(&tmp)?.len() > 1024 && class_count(&tmp).unwrap_or(0) > 0
+    {
         let _ = std::fs::rename(&tmp, &out);
         if std::env::var("VBOX_DEBUG_DEX").is_ok() {
             eprintln!("[dex] 收编上次残留 part.jar -> {}", out.display());
@@ -345,7 +350,11 @@ pub fn ensure_loadable(runtime: &Runtime, jar: &Path, opts: &DexOptions) -> Resu
     if classes == 0 {
         let size = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
         let _ = std::fs::remove_file(&tmp);
-        progress_finish(progress, false, Some(format!("产物 0 个 class（{size} 字节）")));
+        progress_finish(
+            progress,
+            false,
+            Some(format!("产物 0 个 class（{size} 字节）")),
+        );
         return Err(JvmError::DexConvert {
             detail: format!(
                 "{} 转换后 {} 字节 / 0 个 class（目标文件系统可写性判定可能被安全软件或沙箱拦截）；stderr 尾部：{}",
@@ -365,7 +374,6 @@ pub fn ensure_loadable(runtime: &Runtime, jar: &Path, opts: &DexOptions) -> Resu
     Ok(out)
 }
 
-
 /// 跑一个 java 转换子进程：`java -cp <cp> <extra…>`。
 ///
 /// stderr 必须边跑边收：上千个类的「Detail Error」能超过管道缓冲区，等退出再读会把子进程堵死。
@@ -384,7 +392,11 @@ fn run_java(
         .arg(format!("-Djava.io.tmpdir={}", plain_path(tmpdir).display()))
         // 子进程把 stderr 写到管道：显式钉 UTF-8，否则 Windows 控制台代码页会把
         // 中文日志变成乱码（`.d2j.log` 里就没法看了）。
-        .args(["-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8"])
+        .args([
+            "-Dfile.encoding=UTF-8",
+            "-Dsun.stdout.encoding=UTF-8",
+            "-Dsun.stderr.encoding=UTF-8",
+        ])
         .arg("-cp")
         .arg(cp)
         .args(extra)
@@ -478,12 +490,7 @@ fn repair_new_sites(
         return None;
     }
     let d2j_cp = d2j_jars.join(&cp_sep().to_string());
-    let cp = format!(
-        "{}{}{}",
-        d2j_cp,
-        cp_sep(),
-        plain_path(&tools).display()
-    );
+    let cp = format!("{}{}{}", d2j_cp, cp_sep(), plain_path(&tools).display());
     let java = runtime.java_bin();
     if std::env::var("VBOX_DEBUG_DEX").is_ok() {
         eprintln!("[dex] repair java={} d2jCp={}", java.display(), d2j_cp);
@@ -494,7 +501,10 @@ fn repair_new_sites(
     let mut command = Command::new(&java);
     crate::hide_console(&mut command);
     let out = command
-        .arg(format!("-Djava.io.tmpdir={}", plain_path(&repair_tmp).display()))
+        .arg(format!(
+            "-Djava.io.tmpdir={}",
+            plain_path(&repair_tmp).display()
+        ))
         .arg("-Xmx1g")
         .arg("-cp")
         .arg(&cp)
@@ -803,7 +813,10 @@ mod tests {
         let dex = dir.join("a.zip");
         std::fs::write(
             &dex,
-            tiny_zip(&[("classes.dex", b"dex\n035\0payload"), ("assets/x.so", b"\x7fELF")]),
+            tiny_zip(&[
+                ("classes.dex", b"dex\n035\0payload"),
+                ("assets/x.so", b"\x7fELF"),
+            ]),
         )
         .unwrap();
         let names = entry_names(&dex).unwrap();
@@ -814,7 +827,10 @@ mod tests {
         let jar = dir.join("b.jar");
         std::fs::write(
             &jar,
-            tiny_zip(&[("classes.dex", b"dex\n035\0x"), ("com/A.class", b"\xca\xfe")]),
+            tiny_zip(&[
+                ("classes.dex", b"dex\n035\0x"),
+                ("com/A.class", b"\xca\xfe"),
+            ]),
         )
         .unwrap();
         assert!(!needs_conversion(&jar).unwrap());

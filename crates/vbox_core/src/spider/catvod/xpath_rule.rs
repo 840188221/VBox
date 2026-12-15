@@ -35,7 +35,10 @@ pub fn html_to_xml(html: &str) -> String {
     if raw.len() > MAX_HTML {
         raw.truncate(MAX_HTML);
     }
-    for re in [r"(?is)<script\b[^>]*>.*?</script>", r"(?is)<style\b[^>]*>.*?</style>"] {
+    for re in [
+        r"(?is)<script\b[^>]*>.*?</script>",
+        r"(?is)<style\b[^>]*>.*?</style>",
+    ] {
         if let Ok(re) = Regex::new(re) {
             raw = re.replace_all(&raw, "").into_owned();
         }
@@ -97,7 +100,10 @@ fn rewrite_tags(html: &str) -> String {
                                 .collect::<String>()
                                 .to_ascii_lowercase();
                             if VOID.contains(&name.as_str()) {
-                                let inner = tag[1..tag.len() - 1].trim().trim_end_matches('/').trim_end();
+                                let inner = tag[1..tag.len() - 1]
+                                    .trim()
+                                    .trim_end_matches('/')
+                                    .trim_end();
                                 out.push('<');
                                 out.push_str(inner);
                                 out.push_str("/>");
@@ -249,9 +255,14 @@ impl Rule {
 
     /// 键值均为字符串的映射（`cateManual`：分类名 → 分类 id）。
     pub fn str_map(&self, key: &str) -> Vec<(String, String)> {
-        let Some(obj) = self.obj(key) else { return Vec::new() };
+        let Some(obj) = self.obj(key) else {
+            return Vec::new();
+        };
         obj.iter()
-            .filter_map(|(k, v)| v.as_str().map(|v| (k.trim().to_string(), v.trim().to_string())))
+            .filter_map(|(k, v)| {
+                v.as_str()
+                    .map(|v| (k.trim().to_string(), v.trim().to_string()))
+            })
             .collect()
     }
 

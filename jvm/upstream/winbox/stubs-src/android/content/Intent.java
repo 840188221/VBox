@@ -292,6 +292,11 @@ public class Intent implements Parcelable {
         return this;
     }
 
+    public Intent putExtra(String name, Parcelable[] value) {
+        extras.putParcelableArray(name, value);
+        return this;
+    }
+
     public Intent putExtra(String name, java.io.Serializable value) {
         extras.putSerializable(name, value);
         return this;

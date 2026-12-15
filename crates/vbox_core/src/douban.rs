@@ -413,7 +413,7 @@ fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
 }
 
 fn build_client() -> Result<reqwest::blocking::Client, String> {
-    use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, REFERER as REFERER_HEADER, USER_AGENT};
+    use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, REFERER as REFERER_HEADER, USER_AGENT};
 
     let mut headers = HeaderMap::new();
     headers.insert(USER_AGENT, HeaderValue::from_static(UA));
@@ -1160,7 +1160,6 @@ mod tests {
     }
 }
 
-
 /* ---------------- 豆瓣条目扩展（点播详情页：主创照片 / 剧照 / 影视信息） ---------------- */
 
 /// 豆瓣主创条目：`name` 为姓名，`role` 为身份/饰演角色，`avatar` 为头像地址。
@@ -1328,11 +1327,7 @@ fn parse_meta(value: &Value) -> DoubanSubjectMeta {
 ///
 /// 条目详情接口（不带 /celebrities）返回的 directors/actors 只有姓名、没有头像，
 /// 主创头像列必须用这个接口；失败时返回空列表，由调用方退回纯文本主创信息。
-fn fetch_credits(
-    client: &reqwest::blocking::Client,
-    kind: &str,
-    id: &str,
-) -> Vec<DoubanPerson> {
+fn fetch_credits(client: &reqwest::blocking::Client, kind: &str, id: &str) -> Vec<DoubanPerson> {
     let Ok(resp) = client
         .get(format!("{SUBJECT_API}/{kind}/{id}/celebrities"))
         .query(&[("ck", ""), ("for_mobile", "1")])
@@ -1415,7 +1410,11 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
 }
 
 fn parse_person(value: &Value, fallback_role: &str) -> Option<DoubanPerson> {
-    let name = value.get("name").and_then(Value::as_str)?.trim().to_string();
+    let name = value
+        .get("name")
+        .and_then(Value::as_str)?
+        .trim()
+        .to_string();
     if name.is_empty() {
         return None;
     }

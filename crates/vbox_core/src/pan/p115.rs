@@ -275,7 +275,12 @@ impl P115Client {
     }
 
     /// 取下载直链（需 Cookie）。原引擎走 `115/download?pick_code=...`，webapi 侧用 file_id。
-    pub fn download_url(&self, share_code: &str, receive_code: &str, file_id: &str) -> Result<String> {
+    pub fn download_url(
+        &self,
+        share_code: &str,
+        receive_code: &str,
+        file_id: &str,
+    ) -> Result<String> {
         if !self.has_cookie() {
             return Err(cookie_required(PanProvider::P115));
         }
@@ -299,7 +304,10 @@ impl P115Client {
                 .or_else(|| value.get("message"))
                 .and_then(Value::as_str)
                 .unwrap_or("下载直链响应缺少 url");
-            return Err(CoreError::Api { code: -1, msg: msg.to_string() });
+            return Err(CoreError::Api {
+                code: -1,
+                msg: msg.to_string(),
+            });
         }
         if url.starts_with("//") {
             url = format!("https:{url}");
@@ -322,7 +330,10 @@ pub fn parse_webapi(text: &str) -> Result<Value> {
             .or_else(|| value.get("message"))
             .and_then(Value::as_str)
             .unwrap_or("115 接口返回 state=false");
-        return Err(CoreError::Api { code, msg: msg.to_string() });
+        return Err(CoreError::Api {
+            code,
+            msg: msg.to_string(),
+        });
     }
     Ok(value)
 }
@@ -365,8 +376,8 @@ mod tests {
 
     #[test]
     fn webapi_false_maps_to_api_error() {
-        let err = parse_webapi(r#"{"state":false,"error":"参数错误。","errno":990002}"#)
-            .unwrap_err();
+        let err =
+            parse_webapi(r#"{"state":false,"error":"参数错误。","errno":990002}"#).unwrap_err();
         match err {
             CoreError::Api { code, msg } => {
                 assert_eq!(code, 990002);
@@ -403,7 +414,8 @@ mod tests {
         assert_eq!(p.files.len(), 3);
         assert_eq!(p.files[0].name, "第1集.mp4");
         // 兼容 data.files 与顶层 list。
-        let alt: Value = serde_json::from_str(r#"{"data":{"files":[{"cid":"z","n":"a.mp4"}]}}"#).unwrap();
+        let alt: Value =
+            serde_json::from_str(r#"{"data":{"files":[{"cid":"z","n":"a.mp4"}]}}"#).unwrap();
         assert_eq!(snap_from_value(&alt).files.len(), 1);
         let top: Value = serde_json::from_str(r#"{"list":[{"cid":"y","n":"b.m3u8"}]}"#).unwrap();
         assert_eq!(snap_from_value(&top).files.len(), 1);
@@ -455,7 +467,10 @@ mod tests {
         assert_eq!(b.files.len(), 2);
         assert_eq!(b.files[0].name, "第1集.mp4");
         assert!(b.files[1].is_dir);
-        assert_eq!(c.download_url("sw123abc", "xy9z", "f1").unwrap(), "https://cdn.test/a.m3u8");
+        assert_eq!(
+            c.download_url("sw123abc", "xy9z", "f1").unwrap(),
+            "https://cdn.test/a.m3u8"
+        );
         drop(handle);
     }
 

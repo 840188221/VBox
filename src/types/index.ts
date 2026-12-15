@@ -905,6 +905,15 @@ export interface JvmStatus {
   pool: JvmPoolStats
   /** 运行期累计的缺类（ClassNotFoundException），按命中次数排序 */
   missingClasses: JvmMissingClass[]
+  /** 运行期累计的缺失原语（类 / 方法 / 字段 / native），按命中次数排序 */
+  missingPrimitives: JvmMissingPrimitive[]
+  /** 兼容摘要：各类原语命中数 + 降级 jar 数 */
+  compat?: {
+    counts: Record<string, number>
+    degradedJars: number
+  }
+  /** 兼容层缺口 jar（stubs-gap.jar）是否已生成 */
+  gapStubs?: { path: string; present: boolean } | null
   /** 实际使用的 java 来自哪里：bundled / VBOX_JVM_JRE_ZIP / VBOX_JAVA_HOME / JAVA_HOME / PATH */
   javaSource?: string | null
   /** 实际使用的 java 版本（`java -version` 首行） */
@@ -1005,6 +1014,15 @@ export interface JvmPrepareSnapshot {
 export interface JvmMissingClass {
   class: string
   hits: number
+}
+
+/** 缺失原语：类 / 方法 / 字段 / native（诊断与补兼容层的工作队列） */
+export interface JvmMissingPrimitive {
+  kind: 'class' | 'method' | 'field' | 'native'
+  key: string
+  hits: number
+  /** 首次出现的上下文（后端已脱敏、截断） */
+  sample?: string
 }
 
 export interface NodeStatus {

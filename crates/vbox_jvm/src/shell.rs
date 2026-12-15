@@ -83,7 +83,10 @@ pub fn resolve(cache_dir: &Path, jar_sha: &str, class: Option<&str>) -> Option<P
     if paths.is_empty() {
         return None;
     }
-    Some(Payload { jar_sha: jar_sha.to_string(), paths })
+    Some(Payload {
+        jar_sha: jar_sha.to_string(),
+        paths,
+    })
 }
 
 /// 载荷是否携带 native 库（`.so` 等）：这类载荷必须走原生桥，纯 Java shim 绑定不了 native 方法。
@@ -93,14 +96,23 @@ pub fn payload_needs_native(path: &Path) -> bool {
         n.ends_with(".so") || n.ends_with(".bin")
     }
     fn walk(dir: &Path) -> bool {
-        let Ok(rd) = std::fs::read_dir(dir) else { return true };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return true;
+        };
         for entry in rd.flatten() {
             let p = entry.path();
             if p.is_dir() {
-                if walk(&p) { return true; }
+                if walk(&p) {
+                    return true;
+                }
             } else {
-                let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                if is_native(&name) { return true; }
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                if is_native(&name) {
+                    return true;
+                }
             }
         }
         false
@@ -143,7 +155,9 @@ pub fn reset_payload(cache_dir: &Path, jar_sha: &str) -> bool {
 /// 除非显式 `VBOX_SHELL_SHIM=0`。
 pub fn install_payload(cache_dir: &Path, jar_sha: &str, payload_jar: &Path) -> Result<PathBuf> {
     if !payload_jar.is_file() {
-        return Err(JvmError::MissingRuntime { path: payload_jar.to_path_buf() });
+        return Err(JvmError::MissingRuntime {
+            path: payload_jar.to_path_buf(),
+        });
     }
     let dir = payload_root(cache_dir).join(jar_sha);
     std::fs::create_dir_all(&dir)?;
@@ -165,7 +179,10 @@ pub fn install_payload(cache_dir: &Path, jar_sha: &str, payload_jar: &Path) -> R
         "installedAt": chrono_free_now(),
         "size": std::fs::metadata(&inner)?.len(),
     });
-    std::fs::write(dir.join("index.json"), serde_json::to_string_pretty(&index)?)?;
+    std::fs::write(
+        dir.join("index.json"),
+        serde_json::to_string_pretty(&index)?,
+    )?;
     Ok(inner)
 }
 
@@ -192,8 +209,10 @@ pub fn describe(cache_dir: &Path, jar_sha: &str) -> Result<Option<serde_json::Va
         return Ok(None);
     }
     let text = std::fs::read_to_string(&file)?;
-    let v: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| JvmError::BadManifest { path: file.clone(), reason: e.to_string() })?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| JvmError::BadManifest {
+        path: file.clone(),
+        reason: e.to_string(),
+    })?;
     Ok(Some(v))
 }
 

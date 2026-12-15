@@ -94,9 +94,9 @@ pub fn js2_proxy_url(
     site_key: Option<&str>,
 ) -> String {
     match local_base() {
-        Some(base) => js2_proxy_url_with_base(
-            &base, sync, dynamic, headers, url, times, flag, site_key,
-        ),
+        Some(base) => {
+            js2_proxy_url_with_base(&base, sync, dynamic, headers, url, times, flag, site_key)
+        }
         None => String::new(),
     }
 }
@@ -421,8 +421,15 @@ mod tests {
         assert!(url.contains("siteKey=site-1"));
         assert!(url.contains("flag=flag1"));
         assert!(url.contains("times=300"));
-        assert!(decode(url.split("header=").nth(1).unwrap().split('&').next().unwrap())
-            .contains("referer"));
+        assert!(decode(
+            url.split("header=")
+                .nth(1)
+                .unwrap()
+                .split('&')
+                .next()
+                .unwrap()
+        )
+        .contains("referer"));
     }
 
     #[test]
@@ -443,7 +450,12 @@ mod tests {
     fn m3u8_rewrite_absolute_and_relative_and_uri_attrs() {
         let playlist = "https://cdn.example.com/live/index.m3u8";
         let body = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:2,\nseg1.ts\n#EXTINF:2,\nhttps://other.example.com/seg2.ts\n#EXT-X-MAP:URI=\"/init.mp4\"\n";
-        let out = rewrite_m3u8(playlist, body, "do=js&from=catvod&header=%7B%7D", "http://127.0.0.1:9527");
+        let out = rewrite_m3u8(
+            playlist,
+            body,
+            "do=js&from=catvod&header=%7B%7D",
+            "http://127.0.0.1:9527",
+        );
         assert!(out.contains("#EXTM3U"));
         assert!(out.contains("URI=\"http://127.0.0.1:9527/proxy?do=js&from=catvod&header=%7B%7D&url=https%3A%2F%2Fcdn.example.com%2Flive%2Fkey.bin\""));
         assert!(out.contains("url=https%3A%2F%2Fcdn.example.com%2Flive%2Fseg1.ts"));

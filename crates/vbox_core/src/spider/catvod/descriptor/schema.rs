@@ -332,7 +332,10 @@ impl<'de> Deserialize<'de> for FieldSpec {
     {
         let value = serde_json::Value::deserialize(de).map_err(de::Error::custom)?;
         match value {
-            serde_json::Value::String(path) => Ok(FieldSpec { path: Some(path), ..Default::default() }),
+            serde_json::Value::String(path) => Ok(FieldSpec {
+                path: Some(path),
+                ..Default::default()
+            }),
             serde_json::Value::Object(map) => {
                 let mut spec = FieldSpec::default();
                 for (key, value) in map {
@@ -419,7 +422,9 @@ fn string_vec<E: de::Error>(value: serde_json::Value) -> Result<Vec<String>, E> 
                 other => Err(E::custom(format!("选择器必须是字符串，实际为 {other}"))),
             })
             .collect(),
-        other => Err(E::custom(format!("选择器必须是字符串或数组，实际为 {other}"))),
+        other => Err(E::custom(format!(
+            "选择器必须是字符串或数组，实际为 {other}"
+        ))),
     }
 }
 
@@ -1043,7 +1048,10 @@ impl Descriptor {
             errs.push("jar 不能为空".to_string());
         }
         if !is_sha256(&self.jar_sha256) {
-            errs.push(format!("jar_sha256 必须是 64 位小写 hex：{}", self.jar_sha256));
+            errs.push(format!(
+                "jar_sha256 必须是 64 位小写 hex：{}",
+                self.jar_sha256
+            ));
         }
         if self.evidence.is_empty() {
             errs.push("evidence 不能为空".to_string());
@@ -1057,7 +1065,10 @@ impl Descriptor {
             }
         }
         if !self.base.default.starts_with("http") {
-            errs.push(format!("base.default 必须是 http(s) 地址：{}", self.base.default));
+            errs.push(format!(
+                "base.default 必须是 http(s) 地址：{}",
+                self.base.default
+            ));
         }
         if self.headers.keys().any(|k| k.trim().is_empty()) {
             errs.push("headers 不能有空键".to_string());
@@ -1094,7 +1105,11 @@ impl Descriptor {
             ),
         }
         for (name, method, body) in [
-            ("categories", e.categories.method, e.categories.body.as_slice()),
+            (
+                "categories",
+                e.categories.method,
+                e.categories.body.as_slice(),
+            ),
             ("list", e.list.method, e.list.body.as_slice()),
             ("detail", e.detail.method, e.detail.body.as_slice()),
         ] {
@@ -1305,7 +1320,9 @@ fn validate_groups_json(g: &GroupsJson, errs: &mut Vec<String>) {
 }
 
 pub(crate) fn is_sha256(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 #[cfg(test)]

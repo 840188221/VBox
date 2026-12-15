@@ -87,6 +87,48 @@ public class Uri extends LegacyUriBuilderApi {
         return s.substring(q + 1, h >= 0 ? h : s.length());
     }
 
+    /** AOSP：解码后的 authority（含 userinfo，若有）。 */
+    public String getAuthority() {
+        String authority = authority();
+        return authority == null ? null : decode(authority);
+    }
+
+    /** 原始（未解码）的 path；与 getPath() 当前实现一致。 */
+    public String getEncodedPath() {
+        return getPath();
+    }
+
+    /** 原始（未解码）的 query。 */
+    public String getEncodedQuery() {
+        return getQuery();
+    }
+
+    public String getUserInfo() {
+        String authority = authority();
+        if (authority == null) return null;
+        int at = authority.indexOf('@');
+        return at < 0 ? null : decode(authority.substring(0, at));
+    }
+
+    /** 解码后的路径段；空路径返回空列表（AOSP 语义）。 */
+    public List<String> getPathSegments() {
+        String path = getPath();
+        if (path == null || path.isEmpty()) return Collections.emptyList();
+        List<String> out = new ArrayList<>();
+        for (String segment : path.split("/")) {
+            if (!segment.isEmpty()) out.add(decode(segment));
+        }
+        return out;
+    }
+
+    public static Uri fromFile(java.io.File file) {
+        if (file == null) {
+            throw new NullPointerException("file");
+        }
+        // File.toURI() 会正确处理 Windows 盘符与空格（AOSP 的 file:// + absolutePath 在 Windows 上会错位）。
+        return parse(file.toURI().toString());
+    }
+
     public String getQueryParameter(String key) {
         for (Pair<String, String> pair : queryPairs()) if (key == null ? pair.first == null : key.equals(pair.first)) return pair.second;
         return null;
@@ -168,6 +210,8 @@ public class Uri extends LegacyUriBuilderApi {
         }
 
         public Builder encodedQuery(String query) { return query(query); }
+
+        public Builder appendEncodedPath(String path) { return encodedPath(path); }
 
         public Builder encodedAuthority(String authority) { return new Builder(base); }
         public Builder appendQueryParameter(String key, String value) {

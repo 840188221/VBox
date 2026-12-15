@@ -79,8 +79,13 @@ fn main() {
         // 第二轮复用池里的宿主（对齐「已经搜过一次」）。两轮都受 15s 总超时约束。
         for round in 1..=2 {
             let started = Instant::now();
-            let hits =
-                vbox_core::search::search_all_with_threads(&cfg, &keyword, limit_sites, 15_000, threads);
+            let hits = vbox_core::search::search_all_with_threads(
+                &cfg,
+                &keyword,
+                limit_sites,
+                15_000,
+                threads,
+            );
             let elapsed = started.elapsed();
             let mut per_site: std::collections::BTreeMap<&str, usize> =
                 std::collections::BTreeMap::new();
