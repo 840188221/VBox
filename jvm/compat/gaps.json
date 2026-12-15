@@ -1,0 +1,1831 @@
+{
+  "gaps": [
+    {
+      "class": "android/app/Activity",
+      "name": "finishAfterTransition",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Activity",
+      "name": "getReferrer",
+      "proto": "()Landroid/net/Uri;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Activity",
+      "name": "postponeEnterTransition",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Activity",
+      "name": "requestDragAndDropPermissions",
+      "proto": "(Landroid/view/DragEvent;)Landroid/view/DragAndDropPermissions;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Activity",
+      "name": "requireViewById",
+      "proto": "(I)Landroid/view/View;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Activity",
+      "name": "setEnterSharedElementCallback",
+      "proto": "(Landroid/app/SharedElementCallback;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Activity",
+      "name": "setExitSharedElementCallback",
+      "proto": "(Landroid/app/SharedElementCallback;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Activity",
+      "name": "shouldShowRequestPermissionRationale",
+      "proto": "(Ljava/lang/String;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Activity",
+      "name": "startPostponedEnterTransition",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/AlertDialog",
+      "name": "getButton",
+      "proto": "(I)Landroid/widget/Button;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "deleteSharedPreferences",
+      "proto": "(Ljava/lang/String;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "moveDatabaseFrom",
+      "proto": "(Landroid/content/Context;Ljava/lang/String;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "moveSharedPreferencesFrom",
+      "proto": "(Landroid/content/Context;Ljava/lang/String;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "onConfigurationChanged",
+      "proto": "(Landroid/content/res/Configuration;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "onCreate",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "onLowMemory",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "onTerminate",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "onTrimMemory",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "registerComponentCallbacks",
+      "proto": "(Landroid/content/ComponentCallbacks;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "registerOnProvideAssistDataListener",
+      "proto": "(Landroid/app/Application$OnProvideAssistDataListener;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "unregisterComponentCallbacks",
+      "proto": "(Landroid/content/ComponentCallbacks;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Application",
+      "name": "unregisterOnProvideAssistDataListener",
+      "proto": "(Landroid/app/Application$OnProvideAssistDataListener;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Dialog",
+      "name": "findViewById",
+      "proto": "(I)Landroid/view/View;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/app/Dialog",
+      "name": "setOnShowListener",
+      "proto": "(Landroid/content/DialogInterface$OnShowListener;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "checkCallingOrSelfUriPermission",
+      "proto": "(Landroid/net/Uri;I)I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "checkCallingPermission",
+      "proto": "(Ljava/lang/String;)I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "checkCallingUriPermission",
+      "proto": "(Landroid/net/Uri;I)I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "checkUriPermission",
+      "proto": "(Landroid/net/Uri;III)I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "checkUriPermission",
+      "proto": "(Landroid/net/Uri;Ljava/lang/String;Ljava/lang/String;III)I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "clearWallpaper",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "deleteDatabase",
+      "proto": "(Ljava/lang/String;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "deleteFile",
+      "proto": "(Ljava/lang/String;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "enforceCallingOrSelfUriPermission",
+      "proto": "(Landroid/net/Uri;ILjava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "enforceCallingPermission",
+      "proto": "(Ljava/lang/String;Ljava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "enforceCallingUriPermission",
+      "proto": "(Landroid/net/Uri;ILjava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "enforcePermission",
+      "proto": "(Ljava/lang/String;IILjava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "enforceUriPermission",
+      "proto": "(Landroid/net/Uri;IIILjava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "enforceUriPermission",
+      "proto": "(Landroid/net/Uri;Ljava/lang/String;Ljava/lang/String;IIILjava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "getColor",
+      "proto": "(I)I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "getWallpaperDesiredMinimumHeight",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "getWallpaperDesiredMinimumWidth",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "grantUriPermission",
+      "proto": "(Ljava/lang/String;Landroid/net/Uri;I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "isDeviceProtectedStorage",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "removeStickyBroadcast",
+      "proto": "(Landroid/content/Intent;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "removeStickyBroadcastAsUser",
+      "proto": "(Landroid/content/Intent;Landroid/os/UserHandle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "revokeUriPermission",
+      "proto": "(Landroid/net/Uri;I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "sendBroadcastAsUser",
+      "proto": "(Landroid/content/Intent;Landroid/os/UserHandle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "sendBroadcastAsUser",
+      "proto": "(Landroid/content/Intent;Landroid/os/UserHandle;Ljava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "sendOrderedBroadcast",
+      "proto": "(Landroid/content/Intent;Ljava/lang/String;Landroid/content/BroadcastReceiver;Landroid/os/Handler;ILjava/lang/String;Landroid/os/Bundle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "sendOrderedBroadcastAsUser",
+      "proto": "(Landroid/content/Intent;Landroid/os/UserHandle;Ljava/lang/String;Landroid/content/BroadcastReceiver;Landroid/os/Handler;ILjava/lang/String;Landroid/os/Bundle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "sendStickyBroadcast",
+      "proto": "(Landroid/content/Intent;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "sendStickyBroadcastAsUser",
+      "proto": "(Landroid/content/Intent;Landroid/os/UserHandle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "sendStickyOrderedBroadcast",
+      "proto": "(Landroid/content/Intent;Landroid/content/BroadcastReceiver;Landroid/os/Handler;ILjava/lang/String;Landroid/os/Bundle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "sendStickyOrderedBroadcastAsUser",
+      "proto": "(Landroid/content/Intent;Landroid/os/UserHandle;Landroid/content/BroadcastReceiver;Landroid/os/Handler;ILjava/lang/String;Landroid/os/Bundle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "setWallpaper",
+      "proto": "(Landroid/graphics/Bitmap;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "setWallpaper",
+      "proto": "(Ljava/io/InputStream;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "startActivities",
+      "proto": "([Landroid/content/Intent;Landroid/os/Bundle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "startInstrumentation",
+      "proto": "(Landroid/content/ComponentName;Ljava/lang/String;Landroid/os/Bundle;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "startIntentSender",
+      "proto": "(Landroid/content/IntentSender;Landroid/content/Intent;III)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "startIntentSender",
+      "proto": "(Landroid/content/IntentSender;Landroid/content/Intent;IIILandroid/os/Bundle;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "startService",
+      "proto": "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/Context",
+      "name": "unregisterReceiver",
+      "proto": "(Landroid/content/BroadcastReceiver;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/pm/PackageInfo",
+      "name": "getLongVersionCode",
+      "proto": "()J",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/pm/PermissionInfo",
+      "name": "getProtection",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/content/pm/PermissionInfo",
+      "name": "getProtectionFlags",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/database/sqlite/SQLiteCursor",
+      "name": "setFillWindowForwardOnly",
+      "proto": "(Z)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Color",
+      "name": "alpha",
+      "proto": "()F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Color",
+      "name": "convert",
+      "proto": "(Landroid/graphics/ColorSpace;)Landroid/graphics/Color;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Color",
+      "name": "getColorSpace",
+      "proto": "()Landroid/graphics/ColorSpace;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Color",
+      "name": "getComponentCount",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Color",
+      "name": "getComponents",
+      "proto": "()[F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Color",
+      "name": "getModel",
+      "proto": "()Landroid/graphics/ColorSpace$Model;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Color",
+      "name": "valueOf",
+      "proto": "([FLandroid/graphics/ColorSpace;)Landroid/graphics/Color;",
+      "static": true,
+      "opcode": "invoke-static"
+    },
+    {
+      "class": "android/graphics/drawable/BitmapDrawable",
+      "name": "onBoundsChange",
+      "proto": "(Landroid/graphics/Rect;)V",
+      "static": false,
+      "opcode": "invoke-direct"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "applyTheme",
+      "proto": "(Landroid/content/res/Resources$Theme;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "canApplyTheme",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "getColorFilter",
+      "proto": "()Landroid/graphics/ColorFilter;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "getDirtyBounds",
+      "proto": "()Landroid/graphics/Rect;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "getLayoutDirection",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "getOutline",
+      "proto": "(Landroid/graphics/Outline;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "inflate",
+      "proto": "(Landroid/content/res/Resources;Lorg/xmlpull/v1/XmlPullParser;Landroid/util/AttributeSet;Landroid/content/res/Resources$Theme;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "isAutoMirrored",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "setAutoMirrored",
+      "proto": "(Z)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "setHotspot",
+      "proto": "(FF)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "setHotspotBounds",
+      "proto": "(IIII)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "setLayoutDirection",
+      "proto": "(I)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Drawable",
+      "name": "setTintMode",
+      "proto": "(Landroid/graphics/PorterDuff$Mode;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Icon",
+      "name": "createWithAdaptiveBitmap",
+      "proto": "(Landroid/graphics/Bitmap;)Landroid/graphics/drawable/Icon;",
+      "static": true,
+      "opcode": "invoke-static"
+    },
+    {
+      "class": "android/graphics/drawable/Icon",
+      "name": "setTintList",
+      "proto": "(Landroid/content/res/ColorStateList;)Landroid/graphics/drawable/Icon;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/drawable/Icon",
+      "name": "setTintMode",
+      "proto": "(Landroid/graphics/PorterDuff$Mode;)Landroid/graphics/drawable/Icon;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "mapRect",
+      "proto": "(Landroid/graphics/RectF;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "postConcat",
+      "proto": "(Landroid/graphics/Matrix;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "postRotate",
+      "proto": "(F)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "postScale",
+      "proto": "(FF)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "postScale",
+      "proto": "(FFFF)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "postTranslate",
+      "proto": "(FF)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "preRotate",
+      "proto": "(F)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "preScale",
+      "proto": "(FF)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "setRectToRect",
+      "proto": "(Landroid/graphics/RectF;Landroid/graphics/RectF;Landroid/graphics/Matrix$ScaleToFit;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "setRotate",
+      "proto": "(F)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Matrix",
+      "name": "setRotate",
+      "proto": "(FFF)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Paint",
+      "name": "hasGlyph",
+      "proto": "(Ljava/lang/String;)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/graphics/Path",
+      "name": "approximate",
+      "proto": "(F)[F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/net/ConnectivityManager",
+      "name": "getRestrictBackgroundStatus",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/net/ssl/SSLSockets",
+      "name": "isSupportedSocket",
+      "proto": "(Ljavax/net/ssl/SSLSocket;)Z",
+      "static": true,
+      "opcode": "invoke-static"
+    },
+    {
+      "class": "android/os/Handler",
+      "name": "hasMessages",
+      "proto": "(I)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/os/Handler",
+      "name": "postDelayed",
+      "proto": "(Ljava/lang/Runnable;Ljava/lang/Object;J)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/os/StatFs",
+      "name": "getBlockCount",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/provider/Settings$Global",
+      "name": "getInt",
+      "proto": "(Landroid/content/ContentResolver;Ljava/lang/String;I)I",
+      "static": true,
+      "opcode": "invoke-static"
+    },
+    {
+      "class": "android/text/TextPaint",
+      "name": "getFontFeatureSettings",
+      "proto": "()Ljava/lang/String;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/text/TextPaint",
+      "name": "getFontVariationSettings",
+      "proto": "()Ljava/lang/String;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/text/TextPaint",
+      "name": "getLetterSpacing",
+      "proto": "()F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/text/TextPaint",
+      "name": "getTextLocales",
+      "proto": "()Landroid/os/LocaleList;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/text/TextPaint",
+      "name": "isElegantTextHeight",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/Display",
+      "name": "getHdrCapabilities",
+      "proto": "()Landroid/view/Display$HdrCapabilities;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/Menu",
+      "name": "setGroupDividerEnabled",
+      "proto": "(Z)V",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "getAlphabeticModifiers",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "getContentDescription",
+      "proto": "()Ljava/lang/CharSequence;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "getIconTintList",
+      "proto": "()Landroid/content/res/ColorStateList;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "getIconTintMode",
+      "proto": "()Landroid/graphics/PorterDuff$Mode;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "getNumericModifiers",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "getTooltipText",
+      "proto": "()Ljava/lang/CharSequence;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "setAlphabeticShortcut",
+      "proto": "(CI)Landroid/view/MenuItem;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "setContentDescription",
+      "proto": "(Ljava/lang/CharSequence;)Landroid/view/MenuItem;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "setIconTintList",
+      "proto": "(Landroid/content/res/ColorStateList;)Landroid/view/MenuItem;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "setIconTintMode",
+      "proto": "(Landroid/graphics/PorterDuff$Mode;)Landroid/view/MenuItem;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "setNumericShortcut",
+      "proto": "(CI)Landroid/view/MenuItem;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "setShortcut",
+      "proto": "(CCII)Landroid/view/MenuItem;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MenuItem",
+      "name": "setTooltipText",
+      "proto": "(Ljava/lang/CharSequence;)Landroid/view/MenuItem;",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/MotionEvent",
+      "name": "findPointerIndex",
+      "proto": "(I)I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/MotionEvent",
+      "name": "getX",
+      "proto": "(I)F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/MotionEvent",
+      "name": "getY",
+      "proto": "(I)F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "addKeyboardNavigationClusters",
+      "proto": "(Ljava/util/Collection;I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "addOnLayoutChangeListener",
+      "proto": "(Landroid/view/View$OnLayoutChangeListener;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "addOnUnhandledKeyEventListener",
+      "proto": "(Landroid/view/View$OnUnhandledKeyEventListener;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "cancelDragAndDrop",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "dispatchFinishTemporaryDetach",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "dispatchNestedFling",
+      "proto": "(FFZ)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "dispatchNestedPreFling",
+      "proto": "(FF)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "dispatchNestedPreScroll",
+      "proto": "(II[I[I)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "dispatchNestedScroll",
+      "proto": "(IIII[I)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "dispatchStartTemporaryDetach",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "findViewById",
+      "proto": "(I)Landroid/view/View;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getAccessibilityLiveRegion",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getBackgroundTintList",
+      "proto": "()Landroid/content/res/ColorStateList;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getBackgroundTintMode",
+      "proto": "()Landroid/graphics/PorterDuff$Mode;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getClipBounds",
+      "proto": "()Landroid/graphics/Rect;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getImportantForAutofill",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getNextClusterForwardId",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getScrollIndicators",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getTransitionName",
+      "proto": "()Ljava/lang/String;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getTranslationZ",
+      "proto": "()F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "getZ",
+      "proto": "()F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "hasExplicitFocusable",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "hasNestedScrollingParent",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isFocusedByDefault",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isImportantForAccessibility",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isImportantForAutofill",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isInEditMode",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isInLayout",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isKeyboardNavigationCluster",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isLaidOut",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isLayoutDirectionResolved",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "isNestedScrollingEnabled",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "keyboardNavigationClusterSearch",
+      "proto": "(Landroid/view/View;I)Landroid/view/View;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "postOnAnimation",
+      "proto": "(Ljava/lang/Runnable;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "removeOnUnhandledKeyEventListener",
+      "proto": "(Landroid/view/View$OnUnhandledKeyEventListener;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "requestApplyInsets",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "requireViewById",
+      "proto": "(I)Landroid/view/View;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "restoreDefaultFocus",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setAccessibilityLiveRegion",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setAutofillHints",
+      "proto": "([Ljava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setBackgroundTintMode",
+      "proto": "(Landroid/graphics/PorterDuff$Mode;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setClipBounds",
+      "proto": "(Landroid/graphics/Rect;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setFocusedByDefault",
+      "proto": "(Z)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setImportantForAutofill",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setKeyboardNavigationCluster",
+      "proto": "(Z)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setNestedScrollingEnabled",
+      "proto": "(Z)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setNextClusterForwardId",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setOnApplyWindowInsetsListener",
+      "proto": "(Landroid/view/View$OnApplyWindowInsetsListener;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setPointerIcon",
+      "proto": "(Landroid/view/PointerIcon;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setScrollbarFadingEnabled",
+      "proto": "(Z)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setScrollIndicators",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setScrollIndicators",
+      "proto": "(II)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setTextAlignment",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setTooltipText",
+      "proto": "(Ljava/lang/CharSequence;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setTransitionName",
+      "proto": "(Ljava/lang/String;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setTranslationZ",
+      "proto": "(F)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "setZ",
+      "proto": "(F)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "startDragAndDrop",
+      "proto": "(Landroid/content/ClipData;Landroid/view/View$DragShadowBuilder;Ljava/lang/Object;I)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "startNestedScroll",
+      "proto": "(I)Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "stopNestedScroll",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/View",
+      "name": "updateDragShadow",
+      "proto": "(Landroid/view/View$DragShadowBuilder;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/ViewConfiguration",
+      "name": "getScaledHorizontalScrollFactor",
+      "proto": "()F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/ViewConfiguration",
+      "name": "getScaledVerticalScrollFactor",
+      "proto": "()F",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/ViewGroup",
+      "name": "getLayoutMode",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/ViewGroup",
+      "name": "getNestedScrollAxes",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/ViewGroup",
+      "name": "isTransitionGroup",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/ViewGroup",
+      "name": "setLayoutMode",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/ViewGroup",
+      "name": "setTransitionGroup",
+      "proto": "(Z)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/ViewParent",
+      "name": "notifySubtreeAccessibilityStateChanged",
+      "proto": "(Landroid/view/View;Landroid/view/View;I)V",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/ViewParent",
+      "name": "onNestedFling",
+      "proto": "(Landroid/view/View;FFZ)Z",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/ViewParent",
+      "name": "onNestedPreFling",
+      "proto": "(Landroid/view/View;FF)Z",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/ViewParent",
+      "name": "onNestedPreScroll",
+      "proto": "(Landroid/view/View;II[I)V",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/ViewParent",
+      "name": "onNestedScroll",
+      "proto": "(Landroid/view/View;IIII)V",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/ViewParent",
+      "name": "onNestedScrollAccepted",
+      "proto": "(Landroid/view/View;Landroid/view/View;I)V",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/ViewParent",
+      "name": "onStartNestedScroll",
+      "proto": "(Landroid/view/View;Landroid/view/View;I)Z",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/ViewParent",
+      "name": "onStopNestedScroll",
+      "proto": "(Landroid/view/View;)V",
+      "static": false,
+      "opcode": "invoke-interface"
+    },
+    {
+      "class": "android/view/Window",
+      "name": "addOnFrameMetricsAvailableListener",
+      "proto": "(Landroid/view/Window$OnFrameMetricsAvailableListener;Landroid/os/Handler;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/Window",
+      "name": "removeOnFrameMetricsAvailableListener",
+      "proto": "(Landroid/view/Window$OnFrameMetricsAvailableListener;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/Window",
+      "name": "requireViewById",
+      "proto": "(I)Landroid/view/View;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "consumeDisplayCutout",
+      "proto": "()Landroid/view/WindowInsets;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "consumeStableInsets",
+      "proto": "()Landroid/view/WindowInsets;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getDisplayCutout",
+      "proto": "()Landroid/view/DisplayCutout;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getStableInsetBottom",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getStableInsetLeft",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getStableInsetRight",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getStableInsetTop",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getSystemWindowInsetBottom",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getSystemWindowInsetLeft",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getSystemWindowInsetRight",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "getSystemWindowInsetTop",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "hasInsets",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "hasStableInsets",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "hasSystemWindowInsets",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "isRound",
+      "proto": "()Z",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/view/WindowInsets",
+      "name": "replaceSystemWindowInsets",
+      "proto": "(Landroid/graphics/Rect;)Landroid/view/WindowInsets;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/webkit/WebView",
+      "name": "setScrollBarStyle",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/CompoundButton",
+      "name": "getButtonDrawable",
+      "proto": "()Landroid/graphics/drawable/Drawable;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/CompoundButton",
+      "name": "getButtonTintList",
+      "proto": "()Landroid/content/res/ColorStateList;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/CompoundButton",
+      "name": "getButtonTintMode",
+      "proto": "()Landroid/graphics/PorterDuff$Mode;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/CompoundButton",
+      "name": "setButtonTintList",
+      "proto": "(Landroid/content/res/ColorStateList;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/CompoundButton",
+      "name": "setButtonTintMode",
+      "proto": "(Landroid/graphics/PorterDuff$Mode;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/ImageView",
+      "name": "getImageTintList",
+      "proto": "()Landroid/content/res/ColorStateList;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/ImageView",
+      "name": "getImageTintMode",
+      "proto": "()Landroid/graphics/PorterDuff$Mode;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/ImageView",
+      "name": "setFrame",
+      "proto": "(IIII)Z",
+      "static": false,
+      "opcode": "invoke-direct"
+    },
+    {
+      "class": "android/widget/ImageView",
+      "name": "setImageMatrix",
+      "proto": "(Landroid/graphics/Matrix;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/ImageView",
+      "name": "setImageTintList",
+      "proto": "(Landroid/content/res/ColorStateList;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/ImageView",
+      "name": "setImageTintMode",
+      "proto": "(Landroid/graphics/PorterDuff$Mode;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "addTextChangedListener",
+      "proto": "(Landroid/text/TextWatcher;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "computeScroll",
+      "proto": "()V",
+      "static": false,
+      "opcode": "invoke-direct"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "dispatchKeyEvent",
+      "proto": "(Landroid/view/KeyEvent;)Z",
+      "static": false,
+      "opcode": "invoke-direct"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "getAutoSizeMaxTextSize",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "getAutoSizeMinTextSize",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "getAutoSizeStepGranularity",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "getAutoSizeTextAvailableSizes",
+      "proto": "()[I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "getAutoSizeTextType",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "getBreakStrategy",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "getHyphenationFrequency",
+      "proto": "()I",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "getTextMetricsParams",
+      "proto": "()Landroid/text/PrecomputedText$Params;",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "onFocusChanged",
+      "proto": "(ZILandroid/graphics/Rect;)V",
+      "static": false,
+      "opcode": "invoke-direct"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "setAutoSizeTextTypeUniformWithConfiguration",
+      "proto": "(IIII)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "setAutoSizeTextTypeUniformWithPresetSizes",
+      "proto": "([II)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "setAutoSizeTextTypeWithDefaults",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "setBreakStrategy",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "setFirstBaselineToTopHeight",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "setHighlightColor",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "setHyphenationFrequency",
+      "proto": "(I)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "android/widget/TextView",
+      "name": "setScroller",
+      "proto": "(Landroid/widget/Scroller;)V",
+      "static": false,
+      "opcode": "invoke-virtual"
+    },
+    {
+      "class": "com/github/catvod/spider/Proxy",
+      "name": "a",
+      "proto": "()V",
+      "static": true,
+      "opcode": "invoke-static"
+    },
+    {
+      "class": "com/github/catvod/spider/Proxy",
+      "name": "I",
+      "proto": "()V",
+      "static": true,
+      "opcode": "invoke-static"
+    }
+  ]
+}

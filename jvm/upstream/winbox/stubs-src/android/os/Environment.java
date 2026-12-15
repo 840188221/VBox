@@ -44,6 +44,19 @@ public class Environment {
         return "mounted";
     }
 
+    public static final String MEDIA_UNKNOWN = "unknown";
+    public static final String MEDIA_REMOVED = "removed";
+
+    /** AOSP：按文件路径判断所在存储卷状态；桌面外部存储始终可用。 */
+    public static String getStorageState(File path) {
+        if (path == null) return MEDIA_UNKNOWN;
+        try {
+            return path.exists() ? MEDIA_MOUNTED : MEDIA_UNMOUNTED;
+        } catch (Throwable ignored) {
+            return MEDIA_UNKNOWN;
+        }
+    }
+
     public static File getExternalStoragePublicDirectory(String type) {
         return getExternalStorageDirectory();
     }

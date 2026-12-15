@@ -626,7 +626,11 @@ fn async_home_with_await_req() {
         if req.path.starts_with("/home") {
             MockReply::json(r#"{"class":[{"type_id":"1","type_name":"异步"}]}"#)
         } else {
-            MockReply { status: 404, content_type: "text/plain", body: "not found".into() }
+            MockReply {
+                status: 404,
+                content_type: "text/plain",
+                body: "not found".into(),
+            }
         }
     });
     let base = mock.base.clone();
@@ -671,7 +675,10 @@ function category(tid, pg) { return {list: []}; }
     let site = test_site(&inline(script));
     let err = js::categories(&site, &empty_cfg()).expect_err("拒绝的 Promise 应报错");
     let text = format!("{err}");
-    assert!(text.contains("boom") || text.contains("Promise"), "实际错误: {text}");
+    assert!(
+        text.contains("boom") || text.contains("Promise"),
+        "实际错误: {text}"
+    );
 }
 
 /* ============================================================
@@ -711,7 +718,10 @@ export default { title: title, types: types };"#,
     assert!(
         mock.captured().iter().any(|c| c.path == "/esm/lib/meta.js"),
         "依赖模块应被请求: {:?}",
-        mock.captured().iter().map(|c| c.path.clone()).collect::<Vec<_>>()
+        mock.captured()
+            .iter()
+            .map(|c| c.path.clone())
+            .collect::<Vec<_>>()
     );
 }
 

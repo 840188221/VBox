@@ -145,9 +145,14 @@ fn md5_pinned_jar_is_cached_and_served_without_second_request() {
     assert_eq!(first.bytes, body.len() as u64);
     assert_eq!(first.md5, md5_hex(&body));
     assert!(first.path.exists(), "缓存文件应落盘");
-    assert!(first.path.starts_with(dir.join("store")), "缓存必须落在配置根内");
+    assert!(
+        first.path.starts_with(dir.join("store")),
+        "缓存必须落在配置根内"
+    );
 
-    let second = store.load(&raw, &site(), &client).expect("二次加载应命中缓存");
+    let second = store
+        .load(&raw, &site(), &client)
+        .expect("二次加载应命中缓存");
     assert!(second.from_cache, "二次加载应来自缓存");
     assert_eq!(second.path, first.path);
     assert_eq!(mock.hits(), 1, "md5 命中时不应再次发请求");
@@ -164,9 +169,14 @@ fn md5_mismatch_never_persists_bad_bytes_and_retry_succeeds() {
     let client = reqwest::blocking::Client::new();
     let raw = format!("{};md5;{}", mock.url("/b.jar"), md5_hex(&good));
 
-    let err = store.load(&raw, &site(), &client).expect_err("md5 不符必须失败");
+    let err = store
+        .load(&raw, &site(), &client)
+        .expect_err("md5 不符必须失败");
     let text = err.to_string();
-    assert!(text.contains("catvod.jar.integrity"), "应报完整性错误: {text}");
+    assert!(
+        text.contains("catvod.jar.integrity"),
+        "应报完整性错误: {text}"
+    );
     assert!(
         jar_files(&dir.join("store")).is_empty(),
         "md5 不符不得写缓存（否则回退路径会长期使用错误字节）"
@@ -194,15 +204,13 @@ fn expired_cache_falls_back_when_download_fails() {
     assert_eq!(mock.hits(), 1);
 
     mock.set_status(500); // TTL=0 迫使重下，服务端返回失败
-    let second = store.load(&raw, &site(), &client).expect("下载失败应回退旧缓存");
+    let second = store
+        .load(&raw, &site(), &client)
+        .expect("下载失败应回退旧缓存");
     assert_eq!(mock.hits(), 2, "TTL 过期后必须尝试重下");
     assert!(second.from_cache, "回退结果必须标记 from_cache");
     assert_eq!(second.md5, md5_hex(&body));
-    assert_eq!(
-        second.bytes,
-        body.len() as u64,
-        "回退的必须是完整旧字节"
-    );
+    assert_eq!(second.bytes, body.len() as u64, "回退的必须是完整旧字节");
 }
 
 #[test]
@@ -217,7 +225,9 @@ fn img_plus_remote_strips_prefix_and_caches_zip_bytes() {
     let client = reqwest::blocking::Client::new();
     let raw = format!("img+{};md5;{}", mock.url("/i.jpg"), md5_hex(&zip));
 
-    let loaded = store.load(&raw, &site(), &client).expect("伪装 jar 应可裁剪");
+    let loaded = store
+        .load(&raw, &site(), &client)
+        .expect("伪装 jar 应可裁剪");
     assert_eq!(loaded.stripped_prefix, 4);
     assert_eq!(loaded.bytes, zip.len() as u64);
     let cached = std::fs::read(&loaded.path).expect("读取缓存");
@@ -248,7 +258,9 @@ fn concurrent_loads_use_unique_temp_and_never_corrupt_cache() {
         let store = Arc::clone(&store);
         let raw = Arc::clone(&raw);
         let client = Arc::clone(&client);
-        handles.push(std::thread::spawn(move || store.load(&raw, &site(), &client)));
+        handles.push(std::thread::spawn(move || {
+            store.load(&raw, &site(), &client)
+        }));
     }
     let results: Vec<_> = handles
         .into_iter()
@@ -297,7 +309,10 @@ fn oversized_jar_is_rejected_instead_of_truncated_and_cached() {
         .load(&mock.url("/big.jar"), &site(), &client)
         .expect_err("超过上限的 jar 必须报错");
     let msg = err.to_string();
-    assert!(msg.contains("catvod.jar.layout"), "错误码应为 jar.layout：{msg}");
+    assert!(
+        msg.contains("catvod.jar.layout"),
+        "错误码应为 jar.layout：{msg}"
+    );
     assert!(msg.contains("上限"), "错误信息应说明超过上限：{msg}");
     assert!(
         jar_files(&store.root()).is_empty(),
@@ -319,9 +334,14 @@ fn local_jar_over_limit_is_rejected() {
     let client = reqwest::blocking::Client::new();
     let url = format!("file://{}", path.display());
 
-    let err = store.load(&url, &site(), &client).expect_err("本地超限 jar 必须报错");
+    let err = store
+        .load(&url, &site(), &client)
+        .expect_err("本地超限 jar 必须报错");
     let msg = err.to_string();
-    assert!(msg.contains("catvod.jar.layout"), "错误码应为 jar.layout：{msg}");
+    assert!(
+        msg.contains("catvod.jar.layout"),
+        "错误码应为 jar.layout：{msg}"
+    );
     assert!(msg.contains("上限"), "错误信息应说明超过上限：{msg}");
 }
 
@@ -345,7 +365,9 @@ fn oversized_cache_is_ignored_and_redownloaded() {
     let narrow = JarStore::new(dir.join("store"))
         .with_ttl(Duration::from_secs(60))
         .with_max_bytes(1024);
-    let second = narrow.load(&raw, &site(), &client).expect("超大缓存应被忽略并重下");
+    let second = narrow
+        .load(&raw, &site(), &client)
+        .expect("超大缓存应被忽略并重下");
     assert!(!second.from_cache, "超大缓存不得被当作有效缓存");
     assert_eq!(second.bytes, body.len() as u64);
     assert_eq!(second.md5, md5_hex(&body));
@@ -438,7 +460,10 @@ fn cache_rename_failure_cleans_temp_and_is_attributed() {
         .map(|e| e.path())
         .filter(|p| p.to_string_lossy().contains(".part"))
         .collect();
-    assert!(leftovers.is_empty(), "rename 失败后不得残留 .part：{leftovers:?}");
+    assert!(
+        leftovers.is_empty(),
+        "rename 失败后不得残留 .part：{leftovers:?}"
+    );
 }
 
 #[test]
@@ -457,7 +482,10 @@ fn future_mtime_cache_is_treated_as_fresh_instead_of_missing() {
     let cache = dir
         .join("store")
         .join(format!("{:x}.jar", md5::compute(url.as_bytes())));
-    let f = std::fs::File::options().write(true).open(&cache).expect("打开缓存");
+    let f = std::fs::File::options()
+        .write(true)
+        .open(&cache)
+        .expect("打开缓存");
     f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
         .expect("设置未来 mtime");
     drop(f);
@@ -484,12 +512,16 @@ fn clan_url_is_fetched_and_cached_like_http() {
         .expect("mock 基址应为 http");
     let raw = format!("clan://{rest}/clan.jar;md5;{}", md5_hex(&body));
 
-    let first = store.load(&raw, &site(), &client).expect("clan 首次下载应成功");
+    let first = store
+        .load(&raw, &site(), &client)
+        .expect("clan 首次下载应成功");
     assert!(!first.from_cache, "首次加载不应来自缓存");
     assert_eq!(first.md5, md5_hex(&body));
     assert!(first.path.exists(), "clan 下载也应落缓存");
 
-    let second = store.load(&raw, &site(), &client).expect("clan 二次加载应命中缓存");
+    let second = store
+        .load(&raw, &site(), &client)
+        .expect("clan 二次加载应命中缓存");
     assert!(second.from_cache, "clan 二次加载必须来自缓存");
     assert_eq!(mock.hits(), 1, "clan 命中缓存时不得再发请求");
 }

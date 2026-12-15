@@ -293,7 +293,11 @@ fn prune_crash_logs(work: &Path, cfg: &CleanupConfig, report: &mut PruneReport) 
     if logs.len() <= DEFAULT_CRASH_LOG_KEEP {
         return;
     }
-    logs.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| b.path.cmp(&a.path)));
+    logs.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| b.path.cmp(&a.path))
+    });
     for file in logs.into_iter().skip(DEFAULT_CRASH_LOG_KEEP) {
         if is_fresh(file.modified, now, cfg.safety_window) {
             continue;
@@ -823,7 +827,8 @@ mod tests {
     }
 
     #[test]
-    fn crash_logs_keep_only_newest() {        let root = CleanupDir::new("crash_logs");
+    fn crash_logs_keep_only_newest() {
+        let root = CleanupDir::new("crash_logs");
         let work = root.path().join("work");
         fs::create_dir_all(&work).unwrap();
         for i in 0..25 {

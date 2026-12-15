@@ -717,7 +717,11 @@ pub mod super_parse {
         }
 
         if let Some(mut result) = sniff_fallback {
-            progress.emit("super", "info", "接口只返回播放页（parse=1），转 WebView 抓包");
+            progress.emit(
+                "super",
+                "info",
+                "接口只返回播放页（parse=1），转 WebView 抓包",
+            );
             result.parse_name = Some(parser.name.clone());
             result.trace.push(format!(
                 "超级解析：{} 个 type=1 接口只返回播放页（parse=1），交由桌面端抓包",

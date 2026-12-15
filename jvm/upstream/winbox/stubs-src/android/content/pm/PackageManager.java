@@ -75,4 +75,18 @@ public class PackageManager {
         return null;
     }
 
+    /** 桌面只有单包沙箱：返回共享的 Resources 桩（AOSP 找不到包时抛 NameNotFoundException）。 */
+    public android.content.res.Resources getResourcesForApplication(String appPackageName)
+            throws NameNotFoundException {
+        if (appPackageName == null || appPackageName.isEmpty()) {
+            throw new NameNotFoundException("empty package name");
+        }
+        return new android.content.res.Resources();
+    }
+
+    /** 桌面没有 Activity 解析器；AOSP 在无匹配时也是空列表。 */
+    public java.util.List<ResolveInfo> queryIntentActivities(android.content.Intent intent, int flags) {
+        return java.util.Collections.emptyList();
+    }
+
 }

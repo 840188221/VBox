@@ -313,10 +313,8 @@ mod tests {
 
     #[test]
     fn parse_ali_share_folder_and_pwd() {
-        let l = parse_share_link(
-            "https://www.aliyundrive.com/s/abc123/folder/9f8e7d?pwd=xy9z",
-        )
-        .unwrap();
+        let l = parse_share_link("https://www.aliyundrive.com/s/abc123/folder/9f8e7d?pwd=xy9z")
+            .unwrap();
         assert_eq!(l.provider, PanProvider::Ali);
         assert_eq!(l.share_id, "abc123");
         assert_eq!(l.passcode, "xy9z");
@@ -340,8 +338,8 @@ mod tests {
         let l = parse_share_link("https://drive.uc.cn/s/abcdef").unwrap();
         assert_eq!(l.provider, PanProvider::Uc);
         assert_eq!(l.share_id, "abcdef");
-        let l = parse_share_link("https://drive.uc.cn/s/abcdef?pwd=xy9z#/list/share/9f8e7d")
-            .unwrap();
+        let l =
+            parse_share_link("https://drive.uc.cn/s/abcdef?pwd=xy9z#/list/share/9f8e7d").unwrap();
         assert_eq!(l.provider, PanProvider::Uc);
         assert_eq!(l.passcode, "xy9z");
         assert_eq!(l.sub_fid, "9f8e7d");

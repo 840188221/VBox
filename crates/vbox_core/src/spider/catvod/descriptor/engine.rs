@@ -70,7 +70,14 @@ impl<'a> Runtime<'a> {
             eval_var(decl, site, &mut vars);
         }
         let retries = desc.retries.unwrap_or(cfg.http.retry);
-        Ok(Self { desc, cfg, site, base, vars, retries })
+        Ok(Self {
+            desc,
+            cfg,
+            site,
+            base,
+            vars,
+            retries,
+        })
     }
 
     fn headers(&self) -> BTreeMap<String, String> {
@@ -315,7 +322,12 @@ fn cond_hit(
  * JSON 取值
  * ============================================================ */
 
-fn json_field(root: &Value, spec: &super::schema::FieldSpec, base: &str, vars: &Vars) -> Option<String> {
+fn json_field(
+    root: &Value,
+    spec: &super::schema::FieldSpec,
+    base: &str,
+    vars: &Vars,
+) -> Option<String> {
     let raw = match spec.path.as_deref() {
         Some(p) => match &spec.join {
             // 数组拼接：`TextUtils.join(" ", list)`。
@@ -352,7 +364,9 @@ fn json_field(root: &Value, spec: &super::schema::FieldSpec, base: &str, vars: &
 /// 行集合：取第一个非空路径；若最后一步没有 `[]` 而结果恰为一个数组，展开它。
 fn json_rows<'a>(root: &'a Value, selectors: &[String]) -> Vec<&'a Value> {
     for sel in selectors {
-        let Ok(steps) = path::parse(sel) else { continue };
+        let Ok(steps) = path::parse(sel) else {
+            continue;
+        };
         let mut found = path::walk(root, &steps);
         if found.len() == 1 {
             if let Some(arr) = found[0].as_array() {
@@ -378,7 +392,9 @@ enum Scope2<'a> {
 impl<'a> Scope2<'a> {
     fn find(&self, selectors: &[String]) -> Option<ElementRef<'a>> {
         for sel in selectors {
-            let Ok(selector) = Selector::parse(sel) else { continue };
+            let Ok(selector) = Selector::parse(sel) else {
+                continue;
+            };
             let found = match self {
                 Scope2::Doc(doc) => doc.select(&selector).next(),
                 Scope2::Row(row) => row.select(&selector).next(),
@@ -395,7 +411,12 @@ fn text_of(el: &ElementRef<'_>) -> String {
     el.text().collect::<String>().trim().to_string()
 }
 
-fn html_field(scope: &Scope2<'_>, spec: &super::schema::FieldSpec, base: &str, vars: &Vars) -> Option<String> {
+fn html_field(
+    scope: &Scope2<'_>,
+    spec: &super::schema::FieldSpec,
+    base: &str,
+    vars: &Vars,
+) -> Option<String> {
     let el = if spec.self_el == Some(true) {
         match scope {
             Scope2::Row(row) => Some(*row),
@@ -425,7 +446,9 @@ fn html_field(scope: &Scope2<'_>, spec: &super::schema::FieldSpec, base: &str, v
 
 fn html_rows<'a>(doc: &'a Html, selectors: &[String]) -> Vec<ElementRef<'a>> {
     for sel in selectors {
-        let Ok(selector) = Selector::parse(sel) else { continue };
+        let Ok(selector) = Selector::parse(sel) else {
+            continue;
+        };
         let rows: Vec<_> = doc.select(&selector).collect();
         if !rows.is_empty() {
             return rows;
@@ -442,7 +465,12 @@ fn html_rows<'a>(doc: &'a Html, selectors: &[String]) -> Vec<ElementRef<'a>> {
 ///
 /// * `equals` / `exclude_contains` / `if_empty` 是排除条件（命中即丢）；
 /// * `contains` 是保留条件（不命中即丢），用于「搜索结果只留名称匹配项」这类过滤。
-fn row_filtered(field: &str, vars: &Vars, filters: &[Filter], values: &[(&str, Option<&str>)]) -> bool {
+fn row_filtered(
+    field: &str,
+    vars: &Vars,
+    filters: &[Filter],
+    values: &[(&str, Option<&str>)],
+) -> bool {
     for filter in filters {
         if filter.field != field {
             continue;
@@ -549,11 +577,16 @@ pub fn categories(desc: &Descriptor, cfg: &TvConfig, site: &Site) -> Result<Vec<
                 if filtered {
                     continue;
                 }
-                let (Some(id), Some(name)) = (id, name) else { continue };
+                let (Some(id), Some(name)) = (id, name) else {
+                    continue;
+                };
                 if ep.dedupe && !seen.insert(id.clone()) {
                     continue;
                 }
-                out.push(Category { type_id: id, type_name: name });
+                out.push(Category {
+                    type_id: id,
+                    type_name: name,
+                });
             }
         }
         Kind::Html => {
@@ -569,11 +602,16 @@ pub fn categories(desc: &Descriptor, cfg: &TvConfig, site: &Site) -> Result<Vec<
                 if filtered {
                     continue;
                 }
-                let (Some(id), Some(name)) = (id, name) else { continue };
+                let (Some(id), Some(name)) = (id, name) else {
+                    continue;
+                };
                 if ep.dedupe && !seen.insert(id.clone()) {
                     continue;
                 }
-                out.push(Category { type_id: id, type_name: name });
+                out.push(Category {
+                    type_id: id,
+                    type_name: name,
+                });
             }
         }
     }
@@ -602,11 +640,25 @@ pub fn videos(
     match desc.kind {
         Kind::Json => {
             let value = rt.parse_json(&url, &text)?;
-            Ok(collect_items_json(&value, &ep.rows, &ep.fields, &ep.filters, &rt, &vars))
+            Ok(collect_items_json(
+                &value,
+                &ep.rows,
+                &ep.fields,
+                &ep.filters,
+                &rt,
+                &vars,
+            ))
         }
         Kind::Html => {
             let doc = Html::parse_document(&text);
-            Ok(collect_items_html(&doc, &ep.rows, &ep.fields, &ep.filters, &rt, &vars))
+            Ok(collect_items_html(
+                &doc,
+                &ep.rows,
+                &ep.fields,
+                &ep.filters,
+                &rt,
+                &vars,
+            ))
         }
     }
 }
@@ -643,8 +695,17 @@ fn collect_items_json(
         if filtered {
             continue;
         }
-        let (Some(id), Some(name)) = (id, name) else { continue };
-        out.push(VideoItem { id, name, cover, remark, action: None, tag: None });
+        let (Some(id), Some(name)) = (id, name) else {
+            continue;
+        };
+        out.push(VideoItem {
+            id,
+            name,
+            cover,
+            remark,
+            action: None,
+            tag: None,
+        });
     }
     out
 }
@@ -682,19 +743,37 @@ fn collect_items_html(
         if filtered {
             continue;
         }
-        let (Some(id), Some(name)) = (id, name) else { continue };
-        out.push(VideoItem { id, name, cover, remark, action: None, tag: None });
+        let (Some(id), Some(name)) = (id, name) else {
+            continue;
+        };
+        out.push(VideoItem {
+            id,
+            name,
+            cover,
+            remark,
+            action: None,
+            tag: None,
+        });
     }
     out
 }
 
 /// 搜索。
-pub fn search(desc: &Descriptor, cfg: &TvConfig, site: &Site, keyword: &str) -> Result<Vec<VideoItem>> {
+pub fn search(
+    desc: &Descriptor,
+    cfg: &TvConfig,
+    site: &Site,
+    keyword: &str,
+) -> Result<Vec<VideoItem>> {
     let rt = Runtime::new(desc, cfg, site)?;
     let Some(ep): Option<&SearchEp> = desc.endpoints.search.as_ref() else {
         return Ok(Vec::new());
     };
-    let keyword = if ep.trim_keyword { keyword.trim() } else { keyword };
+    let keyword = if ep.trim_keyword {
+        keyword.trim()
+    } else {
+        keyword
+    };
     if ep.trim_keyword && keyword.is_empty() {
         return Ok(Vec::new());
     }
@@ -705,7 +784,14 @@ pub fn search(desc: &Descriptor, cfg: &TvConfig, site: &Site, keyword: &str) -> 
     match desc.kind {
         Kind::Json => {
             let value = rt.parse_json(&url, &text)?;
-            Ok(collect_items_json(&value, &ep.rows, &ep.fields, &ep.filters, &rt, &vars))
+            Ok(collect_items_json(
+                &value,
+                &ep.rows,
+                &ep.fields,
+                &ep.filters,
+                &rt,
+                &vars,
+            ))
         }
         Kind::Html => {
             if let Some(marker) = &ep.empty_marker {
@@ -714,7 +800,14 @@ pub fn search(desc: &Descriptor, cfg: &TvConfig, site: &Site, keyword: &str) -> 
                 }
             }
             let doc = Html::parse_document(&text);
-            Ok(collect_items_html(&doc, &ep.rows, &ep.fields, &ep.filters, &rt, &vars))
+            Ok(collect_items_html(
+                &doc,
+                &ep.rows,
+                &ep.fields,
+                &ep.filters,
+                &rt,
+                &vars,
+            ))
         }
     }
 }
@@ -737,7 +830,10 @@ pub fn detail(desc: &Descriptor, cfg: &TvConfig, site: &Site, id: &str) -> Resul
     vars.set("id", id_value);
     let url = rt.url_for(req_view!(ep), &vars);
     let text = rt.fetch_req(&url, ep.method, &ep.body, &vars)?;
-    let mut out = VideoDetail { id: id_value.to_string(), ..Default::default() };
+    let mut out = VideoDetail {
+        id: id_value.to_string(),
+        ..Default::default()
+    };
     match desc.kind {
         Kind::Json => {
             let value = rt.parse_json(&url, &text)?;
@@ -767,23 +863,29 @@ pub fn detail(desc: &Descriptor, cfg: &TvConfig, site: &Site, id: &str) -> Resul
     Ok(out)
 }
 
-fn fill_detail_json(
-    root: &Value,
-    ep: &DetailEp,
-    base: &str,
-    vars: &Vars,
-    out: &mut VideoDetail,
-) {
+fn fill_detail_json(root: &Value, ep: &DetailEp, base: &str, vars: &Vars, out: &mut VideoDetail) {
     let fields: &DetailFields = &ep.fields;
     out.name = json_field(root, &fields.name, base, vars).unwrap_or_default();
-    out.cover = fields.cover.as_ref().and_then(|s| json_field(root, s, base, vars));
-    out.year = fields.year.as_ref().and_then(|s| json_field(root, s, base, vars));
-    out.area = fields.area.as_ref().and_then(|s| json_field(root, s, base, vars));
+    out.cover = fields
+        .cover
+        .as_ref()
+        .and_then(|s| json_field(root, s, base, vars));
+    out.year = fields
+        .year
+        .as_ref()
+        .and_then(|s| json_field(root, s, base, vars));
+    out.area = fields
+        .area
+        .as_ref()
+        .and_then(|s| json_field(root, s, base, vars));
     out.director = fields
         .director
         .as_ref()
         .and_then(|s| json_field(root, s, base, vars));
-    out.actor = fields.actor.as_ref().and_then(|s| json_field(root, s, base, vars));
+    out.actor = fields
+        .actor
+        .as_ref()
+        .and_then(|s| json_field(root, s, base, vars));
 }
 
 fn detail_desc_json(root: &Value, parts: &[super::schema::DescPart]) -> Option<String> {
@@ -791,7 +893,11 @@ fn detail_desc_json(root: &Value, parts: &[super::schema::DescPart]) -> Option<S
     for part in parts {
         let raw = path::get(root, &part.from).and_then(path::scalar);
         let Some(raw) = raw else { continue };
-        let mut text = if part.collapse { value::collapse(&raw) } else { raw.trim().to_string() };
+        let mut text = if part.collapse {
+            value::collapse(&raw)
+        } else {
+            raw.trim().to_string()
+        };
         if text.is_empty() {
             continue;
         }
@@ -814,7 +920,9 @@ fn detail_groups_json(
     base: &str,
     vars: &Vars,
 ) -> Result<Vec<EpisodeGroup>> {
-    let Some(groups) = groups else { return Ok(Vec::new()) };
+    let Some(groups) = groups else {
+        return Ok(Vec::new());
+    };
     let shape = super::schema::parse_groups_json(groups).map_err(|e| parse_err(site, e))?;
     let rows = json_rows(root, &shape.rows);
     let mut out = Vec::new();
@@ -824,7 +932,10 @@ fn detail_groups_json(
             push_episode_json(row, &shape, base, vars, &mut items);
         }
         if !items.is_empty() {
-            out.push(EpisodeGroup { group: fixed.clone(), items });
+            out.push(EpisodeGroup {
+                group: fixed.clone(),
+                items,
+            });
         }
         return Ok(out);
     }
@@ -921,15 +1032,30 @@ fn fill_detail_html(
 ) {
     let fields: &DetailFields = &ep.fields;
     out.name = html_field(scope, &fields.name, base, vars).unwrap_or_default();
-    out.cover = fields.cover.as_ref().and_then(|s| html_field(scope, s, base, vars));
-    out.desc = fields.desc.as_ref().and_then(|s| html_field(scope, s, base, vars));
-    out.year = fields.year.as_ref().and_then(|s| html_field(scope, s, base, vars));
-    out.area = fields.area.as_ref().and_then(|s| html_field(scope, s, base, vars));
+    out.cover = fields
+        .cover
+        .as_ref()
+        .and_then(|s| html_field(scope, s, base, vars));
+    out.desc = fields
+        .desc
+        .as_ref()
+        .and_then(|s| html_field(scope, s, base, vars));
+    out.year = fields
+        .year
+        .as_ref()
+        .and_then(|s| html_field(scope, s, base, vars));
+    out.area = fields
+        .area
+        .as_ref()
+        .and_then(|s| html_field(scope, s, base, vars));
     out.director = fields
         .director
         .as_ref()
         .and_then(|s| html_field(scope, s, base, vars));
-    out.actor = fields.actor.as_ref().and_then(|s| html_field(scope, s, base, vars));
+    out.actor = fields
+        .actor
+        .as_ref()
+        .and_then(|s| html_field(scope, s, base, vars));
     if let Some(doc) = doc {
         fill_meta_html(doc, ep, out);
         if let Some(groups) = parse_groups_html_opt(ep.groups.as_ref()) {
@@ -945,15 +1071,23 @@ fn parse_groups_html_opt(groups: Option<&Value>) -> Option<GroupsHtml> {
 
 /// 逐条 `li.data`：先按锚点 href 归类，再按扁平文本标签取值。
 fn fill_meta_html(doc: &Html, ep: &DetailEp, out: &mut VideoDetail) {
-    let Some(scope_sel) = &ep.meta_scope else { return };
-    let Ok(selector) = Selector::parse(scope_sel) else { return };
+    let Some(scope_sel) = &ep.meta_scope else {
+        return;
+    };
+    let Ok(selector) = Selector::parse(scope_sel) else {
+        return;
+    };
     let anchor_sel = ep.meta_anchor.as_deref().unwrap_or("a");
-    let Ok(anchor) = Selector::parse(anchor_sel) else { return };
+    let Ok(anchor) = Selector::parse(anchor_sel) else {
+        return;
+    };
     for block in doc.select(&selector) {
         for el in block.select(&anchor) {
             let href = el.value().attr("href").unwrap_or("");
             for meta in &ep.meta {
-                let Some(needle) = &meta.href_contains else { continue };
+                let Some(needle) = &meta.href_contains else {
+                    continue;
+                };
                 if href.contains(needle) {
                     if meta.first_only && detail_field_set(out, &meta.field) {
                         continue;
@@ -1017,8 +1151,12 @@ fn detail_groups_html(doc: &Html, shape: &GroupsHtml, base: &str) -> Vec<Episode
         }
     }
     let mut out = Vec::new();
-    let Ok(list_sel) = Selector::parse(&shape.lists) else { return out };
-    let Ok(item_sel) = Selector::parse(&shape.item) else { return out };
+    let Ok(list_sel) = Selector::parse(&shape.lists) else {
+        return out;
+    };
+    let Ok(item_sel) = Selector::parse(&shape.item) else {
+        return out;
+    };
     let url_attr = shape.url_attr.as_deref().unwrap_or("href");
     for (idx, list) in doc.select(&list_sel).enumerate() {
         let mut items = Vec::new();
@@ -1041,7 +1179,10 @@ fn detail_groups_html(doc: &Html, shape: &GroupsHtml, base: &str) -> Vec<Episode
         }
         let mut vars = Vars::new();
         vars.set("index", (idx + 1).to_string());
-        let tab = tabs.get(idx).map(|s| value::clean_private_use(s)).unwrap_or_default();
+        let tab = tabs
+            .get(idx)
+            .map(|s| value::clean_private_use(s))
+            .unwrap_or_default();
         let group = if tab.trim().is_empty() {
             shape
                 .name_fallback
@@ -1091,12 +1232,7 @@ fn requirement_error(req: &Requirement, raw: &str, id: &str, site: &Site) -> Cor
  * ============================================================ */
 
 /// 播放。
-pub fn player_content(
-    desc: &Descriptor,
-    cfg: &TvConfig,
-    site: &Site,
-    id: &str,
-) -> Result<Value> {
+pub fn player_content(desc: &Descriptor, cfg: &TvConfig, site: &Site, id: &str) -> Result<Value> {
     let rt = Runtime::new(desc, cfg, site)?;
     let ep: &PlaySpec = &desc.endpoints.play;
     let token = id.trim();
@@ -1122,7 +1258,11 @@ pub fn player_content(
             continue;
         }
         if !rule.platforms.is_empty() {
-            match rule.platforms.iter().find(|p| token.contains(p.contains.as_str())) {
+            match rule
+                .platforms
+                .iter()
+                .find(|p| token.contains(p.contains.as_str()))
+            {
                 Some(platform) => vars.set("platform.referer", &platform.referer),
                 None => continue,
             }
@@ -1132,7 +1272,12 @@ pub fn player_content(
             None => value::render(ep.url.as_deref().unwrap_or("{id}"), &vars),
         };
         let header = render_map(&rule.header, &vars);
-        chosen = Some((url, rule.parse.unwrap_or(ep.parse), rule.jx.unwrap_or(ep.jx), header));
+        chosen = Some((
+            url,
+            rule.parse.unwrap_or(ep.parse),
+            rule.jx.unwrap_or(ep.jx),
+            header,
+        ));
         break;
     }
     let (url, parse, jx, header) = match chosen {
@@ -1204,11 +1349,18 @@ mod tests {
     }
 
     fn site(api: &str, ext: &str) -> Site {
-        Site { api: api.to_string(), ext: Some(Value::String(ext.to_string())), ..Default::default() }
+        Site {
+            api: api.to_string(),
+            ext: Some(Value::String(ext.to_string())),
+            ..Default::default()
+        }
     }
 
     fn cfg() -> TvConfig {
-        TvConfig { http: Rules::default(), ..Default::default() }
+        TvConfig {
+            http: Rules::default(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -1254,12 +1406,18 @@ mod tests {
         vars.set("page", "3");
         let ep = &d.endpoints.list;
         let url = rt.url_for(req_view!(ep), &vars);
-        assert_eq!(url, "https://override.example/l/p3?type=%E7%94%B5%E5%BD%B1%201&p=3");
+        assert_eq!(
+            url,
+            "https://override.example/l/p3?type=%E7%94%B5%E5%BD%B1%201&p=3"
+        );
         let ep = &d.endpoints.detail;
         vars.set("id", "http://abs.example/x");
         assert_eq!(rt.url_for(req_view!(ep), &vars), "http://abs.example/x");
         vars.set("id", "42");
-        assert_eq!(rt.url_for(req_view!(ep), &vars), "https://override.example/d/42");
+        assert_eq!(
+            rt.url_for(req_view!(ep), &vars),
+            "https://override.example/d/42"
+        );
     }
 
     #[test]

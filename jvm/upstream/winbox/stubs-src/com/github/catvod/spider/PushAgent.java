@@ -56,6 +56,21 @@ public class PushAgent extends Spider {
 
     public static String Token = "";
 
+    /** 兼容占位：桌面没有推送注册中心；返回空表，不伪造推送结果。 */
+    public static HashMap<String, String> DJ() {
+        return new HashMap<String, String>();
+    }
+
+    /** 兼容占位：原版用于拼推送/直链参数；桌面无对应服务，返回空串。 */
+    public String H(Integer a, Integer b, String c) {
+        return "";
+    }
+
+    /** 兼容占位：原版 7 参直链解析；桌面走 playerContent 的嗅探分支。 */
+    public String I(String a, String b, String c, String d, String e, String f, String g) {
+        return "";
+    }
+
     @Override
     public void init(Context context, String extend) {
         super.init(context, extend);

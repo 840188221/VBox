@@ -39,7 +39,11 @@ pub fn trim_html_string_with(html: &str, repl: &str) -> String {
         }
     }
     let collapsed = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    collapsed.replace("&nbsp;", "").replace("&emsp;", "").trim().to_string()
+    collapsed
+        .replace("&nbsp;", "")
+        .replace("&emsp;", "")
+        .trim()
+        .to_string()
 }
 
 /// `HtmlNodeHlper.isPairedHtmlTag(html, pos)`：是否为需要闭合的普通标签。
@@ -215,7 +219,11 @@ pub fn find_sub_string(html: &str, from: usize, spec: Option<&Value>, fallback: 
     };
     let stop = after + rel2;
     let from2 = (after + left).min(stop);
-    let stop2 = if right >= 0 { (stop + right as usize).min(html.len()) } else { stop };
+    let stop2 = if right >= 0 {
+        (stop + right as usize).min(html.len())
+    } else {
+        stop
+    };
     trim_html_string(&html[from2..stop2])
 }
 
@@ -334,12 +342,13 @@ pub fn load_rule(ext: &str, fetched_rule: Option<&str>) -> Result<RuleDoc, Strin
         return Err("ext 为空".to_string());
     }
     let mut rule = match ext_kind(ext) {
-        ExtKind::JsonRule => {
-            serde_json::from_str::<Value>(ext).map_err(|e| format!("ext 不是合法 JSON 规则: {e}"))?
-        }
+        ExtKind::JsonRule => serde_json::from_str::<Value>(ext)
+            .map_err(|e| format!("ext 不是合法 JSON 规则: {e}"))?,
         ExtKind::RuleUrl => {
-            let text = fetched_rule.ok_or_else(|| "ext 为规则地址，但未取到规则文档".to_string())?;
-            serde_json::from_str::<Value>(text).map_err(|e| format!("规则文档不是合法 JSON: {e}"))?
+            let text =
+                fetched_rule.ok_or_else(|| "ext 为规则地址，但未取到规则文档".to_string())?;
+            serde_json::from_str::<Value>(text)
+                .map_err(|e| format!("规则文档不是合法 JSON: {e}"))?
         }
         ExtKind::SiteUrl => {
             // readRuleFromByUrl 基类实现返回 "{}"；homeUrl 来自 ext 本身。
@@ -358,7 +367,10 @@ pub fn load_rule(ext: &str, fetched_rule: Option<&str>) -> Result<RuleDoc, Strin
     };
 
     // 1) 把 "a.b" 扁平键折叠成嵌套对象（Java 的 rK 同名循环）。
-    let flat_keys: Vec<String> = rule.as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    let flat_keys: Vec<String> = rule
+        .as_object()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
     for key in flat_keys {
         let parts: Vec<&str> = key.split('.').collect();
         if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
@@ -380,9 +392,16 @@ pub fn load_rule(ext: &str, fetched_rule: Option<&str>) -> Result<RuleDoc, Strin
 
     // 2) header / ua。
     if rule.get("header").and_then(|v| v.as_object()).is_none() {
-        rule.as_object_mut().unwrap().insert("header".to_string(), Value::Object(Map::new()));
+        rule.as_object_mut()
+            .unwrap()
+            .insert("header".to_string(), Value::Object(Map::new()));
     }
-    if rule.get("ua").and_then(|v| v.as_str()).map(|ua| ua.eq_ignore_ascii_case("android")).unwrap_or(false) {
+    if rule
+        .get("ua")
+        .and_then(|v| v.as_str())
+        .map(|ua| ua.eq_ignore_ascii_case("android"))
+        .unwrap_or(false)
+    {
         rule.as_object_mut()
             .unwrap()
             .get_mut("header")
@@ -400,18 +419,35 @@ pub fn load_rule(ext: &str, fetched_rule: Option<&str>) -> Result<RuleDoc, Strin
     // 3) list / detail / playlist 占位对象。
     for key in ["list", "detail", "playlist"] {
         if rule.get(key).and_then(|v| v.as_object()).is_none() {
-            rule.as_object_mut().unwrap().insert(key.to_string(), Value::Object(Map::new()));
+            rule.as_object_mut()
+                .unwrap()
+                .insert(key.to_string(), Value::Object(Map::new()));
         }
     }
 
     // 4) homeUrl 裁剪 + list.url 默认值。
-    let mut home_url = rule.get("homeUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let mut home_url = rule
+        .get("homeUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     if home_url.contains("{cateId}") {
         let path = url_path(&home_url);
-        let cut = if path.is_empty() { home_url.len() } else { home_url.find(&path).unwrap_or(home_url.len()) };
+        let cut = if path.is_empty() {
+            home_url.len()
+        } else {
+            home_url.find(&path).unwrap_or(home_url.len())
+        };
         let base = home_url[..cut].to_string();
-        rule.as_object_mut().unwrap().insert("homeUrl".to_string(), Value::String(base.clone()));
-        let list = rule.as_object_mut().unwrap().get_mut("list").and_then(|v| v.as_object_mut()).unwrap();
+        rule.as_object_mut()
+            .unwrap()
+            .insert("homeUrl".to_string(), Value::String(base.clone()));
+        let list = rule
+            .as_object_mut()
+            .unwrap()
+            .get_mut("list")
+            .and_then(|v| v.as_object_mut())
+            .unwrap();
         if !list.contains_key("url") {
             list.insert("url".to_string(), Value::String(home_url.clone()));
         }
@@ -435,10 +471,20 @@ pub fn load_rule(ext: &str, fetched_rule: Option<&str>) -> Result<RuleDoc, Strin
         .get("play")
         .and_then(|v| v.get("keywords"))
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
         .unwrap_or_default();
 
-    Ok(RuleDoc { rule, rule_text, home_url, separators, keywords })
+    Ok(RuleDoc {
+        rule,
+        rule_text,
+        home_url,
+        separators,
+        keywords,
+    })
 }
 
 /// `addHttpPrefix(url)`：相对地址拼 `homeUrl`，绝对地址原样返回。
@@ -471,7 +517,10 @@ mod tests {
         let img = html.find("<img").unwrap();
         assert_eq!(node_string(html, img), r#"<img src="x"/>"#);
         let div = html.find("<div").unwrap();
-        assert_eq!(node_string(html, div), r#"<div class="a"><img src="x"/><a href="u">标题</a></div>"#);
+        assert_eq!(
+            node_string(html, div),
+            r#"<div class="a"><img src="x"/><a href="u">标题</a></div>"#
+        );
         assert_eq!(node_string(html, 1), "");
     }
 
@@ -486,7 +535,10 @@ mod tests {
 
     #[test]
     fn trim_html_string_strips_tags_and_collapses_space() {
-        assert_eq!(trim_html_string("  标题 \r\n <span>第1集</span>&nbsp;"), "标题 第1集");
+        assert_eq!(
+            trim_html_string("  标题 \r\n <span>第1集</span>&nbsp;"),
+            "标题 第1集"
+        );
         assert_eq!(trim_html_string_with("<b>甲</b><i>乙</i>", " "), "甲 乙");
     }
 
@@ -502,8 +554,14 @@ mod tests {
     #[test]
     fn get_region_honours_start_and_end_markers() {
         let html = "<x>前置</x><list>a<b/>c</list><y/>";
-        assert_eq!(get_region(html, &json!({"region": ["<list>"]})), "<list>a<b/>c</list><y/>");
-        assert_eq!(get_region(html, &json!({"region": ["<list>", "</list>"]})), "<list>a<b/>c");
+        assert_eq!(
+            get_region(html, &json!({"region": ["<list>"]})),
+            "<list>a<b/>c</list><y/>"
+        );
+        assert_eq!(
+            get_region(html, &json!({"region": ["<list>", "</list>"]})),
+            "<list>a<b/>c"
+        );
         assert_eq!(get_region(html, &json!({"region": ["不存在"]})), html);
         assert_eq!(get_region(html, &json!({})), html);
     }
@@ -513,8 +571,14 @@ mod tests {
         let html = r#"<a href="http://s/1.html" title="第1集">"#;
         let spec = json!(["href=\"", "\""]);
         assert_eq!(find_sub_string(html, 0, Some(&spec), ""), "http://s/1.html");
-        assert_eq!(find_sub_string(html, 0, Some(&json!(["title=\"", "\""])), ""), "第1集");
-        assert_eq!(find_sub_string(html, 0, Some(&json!(["缺", "\""])), "回退"), "回退");
+        assert_eq!(
+            find_sub_string(html, 0, Some(&json!(["title=\"", "\""])), ""),
+            "第1集"
+        );
+        assert_eq!(
+            find_sub_string(html, 0, Some(&json!(["缺", "\""])), "回退"),
+            "回退"
+        );
         assert_eq!(find_sub_string(html, 0, None, "回退"), "回退");
     }
 
@@ -564,7 +628,10 @@ mod tests {
         assert_eq!(doc.home_url, "http://example.com");
         assert_eq!(doc.separators, "/.");
         assert_eq!(doc.keywords, vec!["m3u8", "mp4"]);
-        assert!(doc.rule["header"]["User-Agent"].as_str().unwrap().contains("baiduboxapp"));
+        assert!(doc.rule["header"]["User-Agent"]
+            .as_str()
+            .unwrap()
+            .contains("baiduboxapp"));
     }
 
     #[test]
@@ -572,7 +639,10 @@ mod tests {
         let ext = r#"{"homeUrl": "http://site.com/type/{cateId}-{catePg}.html"}"#;
         let doc = load_rule(ext, None).unwrap();
         assert_eq!(doc.home_url, "http://site.com");
-        assert_eq!(doc.rule["list"]["url"], "http://site.com/type/{cateId}-{catePg}.html");
+        assert_eq!(
+            doc.rule["list"]["url"],
+            "http://site.com/type/{cateId}-{catePg}.html"
+        );
     }
 
     #[test]
@@ -595,13 +665,19 @@ mod tests {
         let rule = json!({"homeUrl": "http://site.com"});
         assert_eq!(add_http_prefix(&rule, "/a.jpg"), "http://site.com/a.jpg");
         assert_eq!(add_http_prefix(&rule, "b.jpg"), "http://site.com/b.jpg");
-        assert_eq!(add_http_prefix(&rule, "https://cdn/x.jpg"), "https://cdn/x.jpg");
+        assert_eq!(
+            add_http_prefix(&rule, "https://cdn/x.jpg"),
+            "https://cdn/x.jpg"
+        );
         assert_eq!(add_http_prefix(&rule, ""), "");
     }
 
     #[test]
     fn get_child_nodes_splits_top_level() {
         let html = r#"<div><li>a</li><li>b</li></div>"#;
-        assert_eq!(get_child_nodes(html), vec!["<li>a</li>", "<li>b</li>", "</div>"]);
+        assert_eq!(
+            get_child_nodes(html),
+            vec!["<li>a</li>", "<li>b</li>", "</div>"]
+        );
     }
 }

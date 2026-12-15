@@ -367,14 +367,18 @@ public class SpiderHost {
       if ("__warm__".equals(method)) {
         String err = "";
         String errCode = null;
+        tvbox.compat.CompatMissing.beginCall();
+        List<String> missing = new ArrayList<String>();
         try {
           Object sp = SpiderPool.acquire(env, cls, args);
           SpiderPool.release(cls, args, sp, false);
         } catch (Throwable t0) {
           err = errData(t0);
           errCode = classify(t0);
+        } finally {
+          missing = tvbox.compat.CompatMissing.endCall();
         }
-        writeEnvelope(realOut, gson, reqId, err.isEmpty(), err, errCode);
+        writeEnvelope(realOut, gson, reqId, err.isEmpty(), err, errCode, missing);
         continue;
       }
       // UI 事件桥：__ui__/__uiClear__/__uiInput__ 不创建蜘蛛实例（配置中心交互走这里，避免每步都付 init 成本）；
@@ -398,6 +402,8 @@ public class SpiderHost {
           String errCode = null;
           Object sp = null;
           long tCall = System.currentTimeMillis();
+          List<String> missing = new ArrayList<String>();
+          tvbox.compat.CompatMissing.beginCall();
           try {
             sp = SpiderPool.acquire(env, fCls, fArgs);
             data = dispatchMethod(sp, fMethod, fArgs);
@@ -409,6 +415,8 @@ public class SpiderHost {
             StackTraceElement[] st = cause.getStackTrace();
             for (int i = 0; i < Math.min(4, st.length); i++) System.err.println("    at " + st[i]);
           } finally {
+            // 本次调用命中过的兼容层替代值（成功也可能非空 → 降级结果）。
+            missing = tvbox.compat.CompatMissing.endCall();
             // 复用实例（异常时丢弃：可能已被打断到不可用状态，下次重建更稳）
             if (sp != null) SpiderPool.release(fCls, fArgs, sp, !ok);
           }
@@ -416,7 +424,7 @@ public class SpiderHost {
           System.err.println("[jvm-call] " + fMethod + " " + (ok ? "ok" : "fail")
               + " " + (System.currentTimeMillis() - tCall) + "ms"
               + (fArgs.length > 0 ? " ext=" + fArgs[0] : ""));
-          writeEnvelope(realOut, gson, fId, ok, data, errCode);
+          writeEnvelope(realOut, gson, fId, ok, data, errCode, missing);
         }
       });
     }
@@ -503,6 +511,15 @@ public class SpiderHost {
   private static String classify(Throwable t) {
     Throwable c = unwrap(t);
     if (c instanceof ClassNotFoundException) return "class_not_found";
+    // 链接期错误：类加载成功但方法/字段不存在（兼容层签名的缺口）。
+    if (c instanceof NoSuchMethodError || c instanceof AbstractMethodError) return "method_missing";
+    if (c instanceof NoSuchFieldError) return "field_missing";
+    if (c instanceof UnsatisfiedLinkError) return "native_missing";
+    // 严格模式下缺口替代值会抛 UnsupportedOperationException：归到缺方法，不能混进 spider_threw。
+    if (c instanceof UnsupportedOperationException
+        && String.valueOf(c.getMessage()).startsWith("compat missing: ")) {
+      return "method_missing";
+    }
     if (c instanceof NoSuchMethodException) return "method_missing";
     if (c instanceof InstantiationException || c instanceof ExceptionInInitializerError) return "init_failed";
     if (c instanceof OutOfMemoryError) return "crashed";
@@ -520,6 +537,12 @@ public class SpiderHost {
   /** 带稳定错误码的单行信封：Rust 侧按 err.code 映射 catvod.host.* 子码（见计划附录 B）。 */
   private static void writeEnvelope(PrintStream realOut, com.google.gson.Gson gson, String id, boolean ok,
                                     String data, String errCode) {
+    writeEnvelope(realOut, gson, id, ok, data, errCode, null);
+  }
+
+  /** 带兼容层替代值列表的信封：`missing` 非空即表示本次结果是降级结果（不是完整实现）。 */
+  private static void writeEnvelope(PrintStream realOut, com.google.gson.Gson gson, String id, boolean ok,
+                                    String data, String errCode, List<String> missing) {
     LinkedHashMap<String, Object> out = new LinkedHashMap<String, Object>();
     out.put("id", id);
     out.put("ok", ok);
@@ -529,6 +552,10 @@ public class SpiderHost {
       err.put("code", errCode);
       err.put("detail", data == null ? "" : data);
       out.put("err", err);
+    }
+    if (missing != null && !missing.isEmpty()) {
+      out.put("missing", missing);
+      if (ok) out.put("compat", "degraded");
     }
     if (hostProxyPort > 0) out.put("pp", hostProxyPort); // 宿主代理实际端口（jar 自解链改写用）
     String s = gson.toJson(out);

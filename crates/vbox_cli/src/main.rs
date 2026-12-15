@@ -152,6 +152,38 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// `jvm-surface`：依赖面审计（DEX 里引用了哪些库/API；也可作为 B 线判定工具）
+    #[command(name = "jvm-surface")]
+    JvmSurface {
+        /// jar / dex / 目录（目录递归收集 .jar/.dex）
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// 以 JSON 输出
+        #[arg(long)]
+        json: bool,
+    },
+    /// `jvm-baseline`：真实订阅的 jar 站点基线（只记 jar md5 与结果，不落 URL/配置内容）
+    #[command(name = "jvm-baseline")]
+    JvmBaseline {
+        /// 订阅配置地址或本地路径（多仓会按线路展开）
+        #[arg(long)]
+        config: String,
+        /// 最多测多少只唯一 jar
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+        /// 多仓最多展开多少条线路
+        #[arg(long, default_value_t = 5)]
+        max_lines: usize,
+        /// 单站超时（秒，5–60）
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+        /// 以 JSON 输出
+        #[arg(long)]
+        json: bool,
+        /// 写入 JSON 文件
+        #[arg(long)]
+        out: Option<String>,
+    },
     /// `jvm-prepare`：订阅准备（下载 → dex→jar 转换 → 安装加固壳载荷 → 宿主预热）。
     ///
     /// 与 App 在配置加载/切换线路后触发的后台任务是同一流程，用来验证「第一次搜索不再付一次性成本」。
@@ -327,22 +359,75 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Cmd::JvmConvert { jar, json } => {
             jvm_convert(&jar, json)?;
         }
-        Cmd::JvmSoak { jars, apis, runs, json } => {
+        Cmd::JvmSoak {
+            jars,
+            apis,
+            runs,
+            json,
+        } => {
             jvm_soak(&jars, &apis, runs, json)?;
         }
         Cmd::JvmPool { json } => {
             jvm_pool(json)?;
         }
-        Cmd::JvmShell { jar, payload, class, fingerprint, json } => {
-            jvm_shell(&jar, payload.as_deref(), class.as_deref(), fingerprint, json)?;
+        Cmd::JvmShell {
+            jar,
+            payload,
+            class,
+            fingerprint,
+            json,
+        } => {
+            jvm_shell(
+                &jar,
+                payload.as_deref(),
+                class.as_deref(),
+                fingerprint,
+                json,
+            )?;
+        }
+        Cmd::JvmSurface { paths, json } => {
+            jvm_surface(&paths, json)?;
+        }
+        Cmd::JvmBaseline {
+            config,
+            limit,
+            max_lines,
+            timeout,
+            json,
+            out,
+        } => {
+            jvm_baseline(&config, limit, max_lines, timeout, json, out.as_deref())?;
         }
         Cmd::JvmPrepare { config, json } => {
             jvm_prepare(&config, json)?;
         }
-        Cmd::JvmCall { jars, class, method, ext, filter, page, extend, ids, keyword, flag, vid, vip_flags, timeout, warm } => {
-            jvm_call(jvm_call_args(jars, class, method, ext, filter, page, extend, ids, keyword, flag, vid, vip_flags, timeout, warm))?;
+        Cmd::JvmCall {
+            jars,
+            class,
+            method,
+            ext,
+            filter,
+            page,
+            extend,
+            ids,
+            keyword,
+            flag,
+            vid,
+            vip_flags,
+            timeout,
+            warm,
+        } => {
+            jvm_call(jvm_call_args(
+                jars, class, method, ext, filter, page, extend, ids, keyword, flag, vid, vip_flags,
+                timeout, warm,
+            ))?;
         }
-        Cmd::JvmScript { jars, class, file, timeout } => {
+        Cmd::JvmScript {
+            jars,
+            class,
+            file,
+            timeout,
+        } => {
             jvm_script(&jars, &class, &file, timeout)?;
         }
     }
@@ -366,7 +451,11 @@ fn jvm_prepare(config: &str, json: bool) -> Result<(), Box<dyn std::error::Error
         report.jars.iter().filter(|j| j.cached).count(),
         report.jars.iter().map(|j| j.sites).sum::<usize>(),
         started.elapsed().as_millis(),
-        if report.skipped { "（已有任务在跑，本次跳过）" } else { "" }
+        if report.skipped {
+            "（已有任务在跑，本次跳过）"
+        } else {
+            ""
+        }
     );
     for item in &report.jars {
         println!(
@@ -374,11 +463,26 @@ fn jvm_prepare(config: &str, json: bool) -> Result<(), Box<dyn std::error::Error
             if item.ok { "OK  " } else { "FAIL" },
             item.jar,
             item.sites,
-            if item.cached { "转换缓存命中" } else { "已转换" },
+            if item.cached {
+                "转换缓存命中"
+            } else {
+                "已转换"
+            },
             item.elapsed_ms,
-            if item.payload.is_some() { "  payload=已安装" } else { "" },
-            if item.product.is_empty() { String::new() } else { format!("  product={}", item.product) },
-            item.error.as_ref().map(|e| format!("  error={e}")).unwrap_or_default()
+            if item.payload.is_some() {
+                "  payload=已安装"
+            } else {
+                ""
+            },
+            if item.product.is_empty() {
+                String::new()
+            } else {
+                format!("  product={}", item.product)
+            },
+            item.error
+                .as_ref()
+                .map(|e| format!("  error={e}"))
+                .unwrap_or_default()
         );
     }
     if let Some(err) = prepare_failure(&report) {
@@ -390,16 +494,17 @@ fn jvm_prepare(config: &str, json: bool) -> Result<(), Box<dyn std::error::Error
 
 fn prepare_failure(report: &vbox_core::spider::catvod::jvm::PrepareReport) -> Option<String> {
     report.error.clone().or_else(|| {
-        report
-            .jars
-            .iter()
-            .find(|item| !item.ok)
-            .map(|item| item.error.clone().unwrap_or_else(|| format!("{} 准备失败", item.jar)))
+        report.jars.iter().find(|item| !item.ok).map(|item| {
+            item.error
+                .clone()
+                .unwrap_or_else(|| format!("{} 准备失败", item.jar))
+        })
     })
 }
 
 fn jvm_convert(jar: &str, json: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let rt = vbox_jvm::Runtime::locate().ok_or("没有找到 JVM 运行时（先 npm run build:jvm && npm run fetch:jre）")?;
+    let rt = vbox_jvm::Runtime::locate()
+        .ok_or("没有找到 JVM 运行时（先 npm run build:jvm && npm run fetch:jre）")?;
     let opts = vbox_jvm::DexOptions {
         cache_dir: vbox_jvm::DexOptions::default_cache(),
         timeout: std::time::Duration::from_secs(900),
@@ -424,7 +529,10 @@ fn jvm_convert(jar: &str, json: bool) -> Result<(), Box<dyn std::error::Error>> 
                 p.total_classes,
                 p.elapsed_ms,
                 p.ok,
-                p.error.as_ref().map(|e| format!("，错误：{e}")).unwrap_or_default()
+                p.error
+                    .as_ref()
+                    .map(|e| format!("，错误：{e}"))
+                    .unwrap_or_default()
             );
         }
     }
@@ -530,7 +638,15 @@ fn jvm_soak(
         for r in &rounds {
             println!(
                 "#{:<3} {:<8} {:>6} ms  {}  {}",
-                r["round"], r["site"], r["ms"], if r["ok"].as_bool().unwrap_or(false) { "ok" } else { "FAIL" }, r["detail"]
+                r["round"],
+                r["site"],
+                r["ms"],
+                if r["ok"].as_bool().unwrap_or(false) {
+                    "ok"
+                } else {
+                    "FAIL"
+                },
+                r["detail"]
             );
         }
         println!(
@@ -584,13 +700,27 @@ fn jvm_pool(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         });
         println!("{}", serde_json::to_string_pretty(&value)?);
     } else {
-        println!("JVM 车道：{}（模式 {:?}）", if jvm::available() { "就绪" } else { "不可用" }, jvm::mode());
+        println!(
+            "JVM 车道：{}（模式 {:?}）",
+            if jvm::available() {
+                "就绪"
+            } else {
+                "不可用"
+            },
+            jvm::mode()
+        );
         println!(
             "宿主池：{}/{}（spawn {}，命中 {}，回收 {}，淘汰 {}）",
             stats.hosts, stats.max_hosts, stats.spawns, stats.hits, stats.reaped, stats.evicted
         );
-        println!("调用：{}（失败 {}）；播放会话：{}", stats.calls, stats.failures, sessions);
-        println!("调用：{}（失败 {}）；播放会话：{}", stats.calls, stats.failures, sessions);
+        println!(
+            "调用：{}（失败 {}）；播放会话：{}",
+            stats.calls, stats.failures, sessions
+        );
+        println!(
+            "调用：{}（失败 {}）；播放会话：{}",
+            stats.calls, stats.failures, sessions
+        );
         let missing = vbox_jvm::missing_classes();
         if missing.is_empty() {
             println!("缺类诊断：暂无（尚未出现 class_not_found）");
@@ -606,6 +736,262 @@ fn jvm_pool(json: bool) -> Result<(), Box<dyn std::error::Error>> {
 
 /// `jvm-ping`：定位运行时 → 跑 N 次 `SpiderHost --probe` → 打印装配与冷启动耗时。
 /// `jvm-shell`：加固壳载荷诊断。
+fn jvm_baseline(
+    config: &str,
+    limit: usize,
+    max_lines: usize,
+    timeout: u64,
+    json: bool,
+    out: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::collections::{BTreeMap, HashSet};
+    use std::time::Instant;
+
+    fn missing_snapshot() -> BTreeMap<String, u64> {
+        vbox_jvm::missing_primitives()
+            .into_iter()
+            .map(|p| (p.key, p.hits))
+            .collect()
+    }
+
+    fn new_missing(before: &BTreeMap<String, u64>) -> Option<String> {
+        vbox_jvm::missing_primitives()
+            .into_iter()
+            .find(|p| {
+                p.kind == vbox_jvm::PrimitiveKind::Method
+                    && p.hits > before.get(&p.key).copied().unwrap_or(0)
+            })
+            .map(|p| p.key)
+    }
+
+    fn error_code(err: &vbox_core::error::CoreError) -> String {
+        let text = err.to_string();
+        text.find("catvod.")
+            .map(|i| {
+                text[i..]
+                    .split(|c: char| {
+                        !(c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+                    })
+                    .next()
+                    .unwrap_or("catvod.unknown")
+                    .to_string()
+            })
+            .unwrap_or_else(|| "core".to_string())
+    }
+
+    let root = load_config(config)?;
+    let mut configs = Vec::new();
+    if !root.urls.is_empty() {
+        for line in root.urls.iter().take(max_lines) {
+            if let Ok(cfg) = load_config(&line.url) {
+                configs.push(cfg);
+            }
+        }
+        if configs.is_empty() {
+            configs.push(root);
+        }
+    } else {
+        configs.push(root);
+    }
+
+    let mut seen_jars: HashSet<String> = HashSet::new();
+    let mut seen_failed: HashSet<String> = HashSet::new();
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    let started = Instant::now();
+
+    'outer: for cfg in &configs {
+        for raw_site in &cfg.sites {
+            if rows.len() >= limit {
+                break 'outer;
+            }
+            if raw_site.kind != 3 || raw_site.jar.trim().is_empty() {
+                continue;
+            }
+            if !vbox_core::spider::catvod::jvm::can_handle(raw_site) {
+                continue;
+            }
+            let mut site = raw_site.clone();
+            site.timeout = timeout.clamp(5, 60) as i32;
+
+            let t0 = Instant::now();
+            let desc = vbox_core::spider::catvod::jvm::describe(cfg, &site);
+            let md5 = desc
+                .get("md5")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if md5.is_empty() {
+                // 加载失败：同一 jar 地址只记一次，避免重复失败刷屏。
+                if !seen_failed.insert(site.jar.clone()) {
+                    continue;
+                }
+            } else if !seen_jars.insert(md5.clone()) {
+                continue;
+            }
+
+            let before = missing_snapshot();
+            let mut categories = 0usize;
+            let mut videos = 0usize;
+            let mut error: Option<String> = None;
+
+            match list_categories(cfg, &site.key) {
+                Ok(cats) => {
+                    categories = cats.len();
+                    if let Some(first) = cats.first() {
+                        match list_videos(cfg, &site.key, &first.type_id, 1) {
+                            Ok(items) => videos = items.len(),
+                            Err(e) => error = Some(error_code(&e)),
+                        }
+                    }
+                }
+                Err(e) => error = Some(error_code(&e)),
+            }
+
+            rows.push(serde_json::json!({
+                "api": site.api,
+                "jarMd5": if md5.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(md5) },
+                "ok": error.is_none(),
+                "categories": categories,
+                "videos": videos,
+                "error": error,
+                "firstMissingPrimitive": new_missing(&before),
+                "elapsedMs": t0.elapsed().as_millis() as u64,
+            }));
+        }
+    }
+
+    vbox_core::spider::catvod::jvm::shutdown_all();
+
+    let ok = rows
+        .iter()
+        .filter(|r| r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false))
+        .count();
+    let doc = serde_json::json!({
+        "schema": 1,
+        "generatedAt": "2026-12-10",
+        "jvmRev": vbox_jvm::Runtime::locate()
+            .and_then(|rt| rt.manifest().ok())
+            .map(|m| m.rev),
+        "elapsedMs": started.elapsed().as_millis() as u64,
+        "total": rows.len(),
+        "ok": ok,
+        "failed": rows.len().saturating_sub(ok),
+        "rows": rows,
+    });
+
+    if let Some(path) = out {
+        std::fs::write(path, serde_json::to_string_pretty(&doc)?)?;
+        eprintln!("基线已写入 {path}");
+    }
+    if json || out.is_some() {
+        println!("{}", serde_json::to_string_pretty(&doc)?);
+        return Ok(());
+    }
+
+    println!(
+        "基线：{} 只 jar / 成功 {} / 失败 {}，耗时 {:.1} s",
+        doc["total"],
+        ok,
+        doc["failed"],
+        started.elapsed().as_secs_f64()
+    );
+    println!(
+        "{:<28} {:<10} {:>3} {:>5}  {:<34} {}",
+        "api", "jarMd5", "分类", "视频", "错误码", "首个缺口"
+    );
+    for row in doc["rows"].as_array().into_iter().flatten() {
+        let s = |k: &str| row.get(k).and_then(|v| v.as_str()).unwrap_or("-");
+        println!(
+            "{:<28} {:<10} {:>3} {:>5}  {:<34} {}",
+            s("api"),
+            s("jarMd5").chars().take(8).collect::<String>(),
+            row.get("categories").and_then(|v| v.as_u64()).unwrap_or(0),
+            row.get("videos").and_then(|v| v.as_u64()).unwrap_or(0),
+            s("error"),
+            s("firstMissingPrimitive"),
+        );
+    }
+    Ok(())
+}
+
+fn jvm_surface(paths: &[String], json: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut reports = Vec::new();
+    for p in paths {
+        reports.extend(vbox_jvm::audit_path(std::path::Path::new(p))?);
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&reports)?);
+        return Ok(());
+    }
+    if reports.is_empty() {
+        println!("没有找到 .jar / .dex 文件");
+        return Ok(());
+    }
+    let mut jre_base = 0usize;
+    for r in &reports {
+        println!(
+            "== {}  {:.1} KB  dex={}  类={}  类型引用={}",
+            std::path::Path::new(&r.jar)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&r.jar),
+            r.bytes as f64 / 1024.0,
+            r.dex_count,
+            r.classes,
+            r.type_refs
+        );
+        if r.dex_count == 0 {
+            println!("   （没有 DEX：可能已经是 dex2jar 产物）");
+        }
+        if !r.ok {
+            for d in &r.dex {
+                for problem in &d.problems {
+                    println!("   ! {problem}");
+                }
+            }
+        }
+        if !r.refs.is_empty() {
+            let mut refs: Vec<_> = r.refs.iter().collect();
+            refs.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+            println!(
+                "   {}",
+                refs.iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join("  ")
+            );
+        }
+        if !r.native_libs.is_empty() {
+            println!("   native: {}", r.native_libs.join(", "));
+        }
+        if let Some(shell) = &r.shell {
+            if shell != "none" {
+                println!("   壳指纹: {shell}");
+            }
+        }
+        let needs = r.needs_jre_base();
+        if needs {
+            jre_base += 1;
+        }
+        println!(
+            "   需要 JRE 底座（SSL/加密/反射/okhttp/gson）: {}",
+            if needs { "是" } else { "否" }
+        );
+    }
+    println!();
+    println!(
+        "合计 {} 只：{} 只引用 JRE 底座（{:.0}%）——比例越高，越不建议另起 DEX-only 运行时。",
+        reports.len(),
+        jre_base,
+        if reports.is_empty() {
+            0.0
+        } else {
+            jre_base as f64 * 100.0 / reports.len() as f64
+        }
+    );
+    Ok(())
+}
+
 fn jvm_shell(
     jar: &str,
     payload_jar: Option<&str>,
@@ -667,7 +1053,10 @@ fn jvm_shell(
                 println!("  - {}", x.display());
             }
         }
-        None => println!("resolved : 无\n提示     : {}", vbox_jvm::unsupported_hint(&sha)),
+        None => println!(
+            "resolved : 无\n提示     : {}",
+            vbox_jvm::unsupported_hint(&sha)
+        ),
     }
     Ok(())
 }
@@ -720,7 +1109,11 @@ fn jvm_ping(runs: u32, json: bool, root: Option<&str>) -> Result<(), Box<dyn std
         println!(
             "class 版本: {} {}  stubs: {}  宿主: {}",
             probe.class_version,
-            if probe.class_version == 61 { "✓" } else { "✗ 期望 61" },
+            if probe.class_version == 61 {
+                "✓"
+            } else {
+                "✗ 期望 61"
+            },
             if probe.stubs { "✓" } else { "✗" },
             probe.host_jar
         );
@@ -778,7 +1171,22 @@ fn jvm_call_args(
     timeout: u64,
     warm: bool,
 ) -> JvmCallArgs {
-    JvmCallArgs { jars, class, method, ext, filter, page, extend, ids, keyword, flag, vid, vip_flags, timeout, warm }
+    JvmCallArgs {
+        jars,
+        class,
+        method,
+        ext,
+        filter,
+        page,
+        extend,
+        ids,
+        keyword,
+        flag,
+        vid,
+        vip_flags,
+        timeout,
+        warm,
+    }
 }
 
 /// `jvm-call`：拉起常驻宿主 → （可选预热）→ 调用一个方法 → 打印结果。
@@ -795,7 +1203,8 @@ fn jvm_call(a: JvmCallArgs) -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = vbox_jvm::HostOptions::new(jars).with_timeout(Duration::from_secs(a.timeout));
     // 诊断/调优逃生门（与 vbox_core 车道保持同一套环境变量）
     if let Ok(v) = std::env::var("VBOX_JVM_ARGS") {
-        opts.extra_jvm_args.extend(v.split_whitespace().map(|s| s.to_string()));
+        opts.extra_jvm_args
+            .extend(v.split_whitespace().map(|s| s.to_string()));
     }
     if let Ok(v) = std::env::var("VBOX_JVM_HEAP_MB") {
         if let Ok(mb) = v.trim().parse::<u32>() {
@@ -808,8 +1217,18 @@ fn jvm_call(a: JvmCallArgs) -> Result<(), Box<dyn std::error::Error>> {
     if a.warm {
         host.warm(&a.class, &a.ext, Duration::from_secs(a.timeout))?;
     }
-    let ids: Vec<String> = a.ids.split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
-    let vips: Vec<String> = a.vip_flags.split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+    let ids: Vec<String> = a
+        .ids
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    let vips: Vec<String> = a
+        .vip_flags
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
     let call = match a.method.as_str() {
         "homeContent" => vbox_jvm::Call::home_content(a.class.clone(), &a.ext),
         "categoryContent" => {
@@ -817,10 +1236,20 @@ fn jvm_call(a: JvmCallArgs) -> Result<(), Box<dyn std::error::Error>> {
         }
         "detailContent" => vbox_jvm::Call::detail_content(a.class.clone(), &a.ext, &ids),
         "searchContent" => vbox_jvm::Call::search_content(a.class.clone(), &a.ext, &a.keyword, "1"),
-        "playerContent" => vbox_jvm::Call::player_content(a.class.clone(), &a.ext, &a.flag, &a.vid, &vips),
-        "liveContent" => vbox_jvm::Call::new(a.class.clone(), "liveContent", vec![a.ext.clone(), a.vid.clone()]),
+        "playerContent" => {
+            vbox_jvm::Call::player_content(a.class.clone(), &a.ext, &a.flag, &a.vid, &vips)
+        }
+        "liveContent" => vbox_jvm::Call::new(
+            a.class.clone(),
+            "liveContent",
+            vec![a.ext.clone(), a.vid.clone()],
+        ),
         // action(String)：配置中心/网盘登录等交互入口（args = [ext, action]）
-        "action" => vbox_jvm::Call::new(a.class.clone(), "action", vec![a.ext.clone(), a.vid.clone()]),
+        "action" => vbox_jvm::Call::new(
+            a.class.clone(),
+            "action",
+            vec![a.ext.clone(), a.vid.clone()],
+        ),
         // 桌面 UI 事件桥（android.app.UiEvents）：同一宿主内先 action 再取事件再回填；跨进程不保留
         "__ui__" => vbox_jvm::Call::new(a.class.clone(), "__ui__", vec![a.ext.clone()]),
         "__uiClear__" => vbox_jvm::Call::new(a.class.clone(), "__uiClear__", vec![a.ext.clone()]),
@@ -850,12 +1279,22 @@ fn jvm_call(a: JvmCallArgs) -> Result<(), Box<dyn std::error::Error>> {
         println!("已自动安装内层载荷：{}", inner.display());
     }
     println!("宿主启动: {} ms（pp={:?}）", startup_ms, host.pp());
-    println!("调用: {} {} → {} ms, ok={}", a.class, a.method, reply.elapsed.as_millis(), reply.ok);
+    println!(
+        "调用: {} {} → {} ms, ok={}",
+        a.class,
+        a.method,
+        reply.elapsed.as_millis(),
+        reply.ok
+    );
     if std::env::var("VBOX_RAW").is_ok() {
         println!("{}", reply.data);
     } else if reply.data.chars().count() > 4000 {
         let head: String = reply.data.chars().take(4000).collect();
-        println!("{}…（共 {} 字符，已截断）", head, reply.data.chars().count());
+        println!(
+            "{}…（共 {} 字符，已截断）",
+            head,
+            reply.data.chars().count()
+        );
     } else {
         println!("{}", reply.data);
     }
@@ -891,7 +1330,8 @@ fn jvm_script(
     let jar_paths: Vec<std::path::PathBuf> = jars.iter().map(std::path::PathBuf::from).collect();
     let mut opts = vbox_jvm::HostOptions::new(jar_paths).with_timeout(Duration::from_secs(timeout));
     if let Ok(v) = std::env::var("VBOX_JVM_ARGS") {
-        opts.extra_jvm_args.extend(v.split_whitespace().map(|s| s.to_string()));
+        opts.extra_jvm_args
+            .extend(v.split_whitespace().map(|s| s.to_string()));
     }
     if let Ok(v) = std::env::var("VBOX_JVM_HEAP_MB") {
         if let Ok(mb) = v.trim().parse::<u32>() {
@@ -942,4 +1382,3 @@ fn jvm_script(
     host.shutdown(Duration::from_secs(5));
     Ok(())
 }
-

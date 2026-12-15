@@ -18,7 +18,6 @@ use crate::error::{CoreError, Result};
 
 use super::contract::{CatvodError, ErrorClass, JarSpec};
 
-
 /// 构造带 jar 字段原文的加载错误（错误文案里 `jar=` 必须能指回配置）。
 fn jar_error(
     class: ErrorClass,
@@ -106,7 +105,13 @@ fn fetch_jar(
         }
     }
     Err(last.unwrap_or_else(|| {
-        jar_error(ErrorClass::JarFetch, site, spec, "下载 jar 失败（重试耗尽）").into_core()
+        jar_error(
+            ErrorClass::JarFetch,
+            site,
+            spec,
+            "下载 jar 失败（重试耗尽）",
+        )
+        .into_core()
     }))
 }
 
@@ -176,7 +181,12 @@ impl JarStore {
     }
 
     /// 加载 jar。`client` 由调用方传入（沿用 VBox 的 UA/超时/代理配置）。
-    pub fn load(&self, raw: &str, site: &crate::model::Site, client: &reqwest::blocking::Client) -> Result<LoadedJar> {
+    pub fn load(
+        &self,
+        raw: &str,
+        site: &crate::model::Site,
+        client: &reqwest::blocking::Client,
+    ) -> Result<LoadedJar> {
         let spec = JarSpec::parse(raw)?.ok_or_else(|| {
             CatvodError::new(ErrorClass::JarLayout, site, "jar 字段为空").into_core()
         })?;
@@ -190,7 +200,11 @@ impl JarStore {
         client: &reqwest::blocking::Client,
     ) -> Result<LoadedJar> {
         if spec.is_assets() {
-            return Err(jar_error(ErrorClass::JarLayout, site, spec, format!("assets:// 在桌面端无对应资源包: {}", spec.url),
+            return Err(jar_error(
+                ErrorClass::JarLayout,
+                site,
+                spec,
+                format!("assets:// 在桌面端无对应资源包: {}", spec.url),
             )
             .into_core());
         }
@@ -211,7 +225,11 @@ impl JarStore {
         if spec.is_remote() {
             return self.load_remote(spec, site, client);
         }
-        Err(jar_error(ErrorClass::JarLayout, site, spec, format!("无法识别的 jar 地址: {}", spec.url),
+        Err(jar_error(
+            ErrorClass::JarLayout,
+            site,
+            spec,
+            format!("无法识别的 jar 地址: {}", spec.url),
         )
         .into_core())
     }
@@ -228,33 +246,52 @@ impl JarStore {
     ) -> Result<LoadedJar> {
         // 本地 jar 与远程共用同一个上限：仅供参考的 file:// 也不能无界读入内存。
         let meta = std::fs::metadata(path).map_err(|e| {
-            jar_error(ErrorClass::JarFetch, site, spec, format!("读取本地 jar 失败 {}: {e}", path.display()),
+            jar_error(
+                ErrorClass::JarFetch,
+                site,
+                spec,
+                format!("读取本地 jar 失败 {}: {e}", path.display()),
             )
             .into_core()
         })?;
         if meta.len() > self.max_bytes {
-            return Err(jar_error(ErrorClass::JarLayout, site, spec, format!("jar 超过上限 {} 字节: {}", self.max_bytes, path.display()),
+            return Err(jar_error(
+                ErrorClass::JarLayout,
+                site,
+                spec,
+                format!("jar 超过上限 {} 字节: {}", self.max_bytes, path.display()),
             )
             .into_core());
         }
         let bytes = std::fs::read(path).map_err(|e| {
-            jar_error(ErrorClass::JarFetch, site, spec, format!("读取本地 jar 失败 {}: {e}", path.display()),
+            jar_error(
+                ErrorClass::JarFetch,
+                site,
+                spec,
+                format!("读取本地 jar 失败 {}: {e}", path.display()),
             )
             .into_core()
         })?;
         if bytes.len() as u64 > self.max_bytes {
-            return Err(jar_error(ErrorClass::JarLayout, site, spec, format!("jar 超过上限 {} 字节: {}", self.max_bytes, path.display()),
+            return Err(jar_error(
+                ErrorClass::JarLayout,
+                site,
+                spec,
+                format!("jar 超过上限 {} 字节: {}", self.max_bytes, path.display()),
             )
             .into_core());
         }
-        let (bytes, stripped) = normalize_zip_bytes(bytes, spec.disguised).map_err(|detail| {
-            jar_error(ErrorClass::JarLayout, site, spec, detail).into_core()
-        })?;
+        let (bytes, stripped) = normalize_zip_bytes(bytes, spec.disguised)
+            .map_err(|detail| jar_error(ErrorClass::JarLayout, site, spec, detail).into_core())?;
         let digest = md5::compute(&bytes);
         let actual = format!("{digest:x}");
         if let Some(expected) = &spec.md5 {
             if &actual != expected {
-                return Err(jar_error(ErrorClass::JarIntegrity, site, spec, format!("md5 不符: 期望 {expected}, 实际 {actual}"),
+                return Err(jar_error(
+                    ErrorClass::JarIntegrity,
+                    site,
+                    spec,
+                    format!("md5 不符: 期望 {expected}, 实际 {actual}"),
                 )
                 .into_core());
             }
@@ -322,7 +359,11 @@ impl JarStore {
         client: &reqwest::blocking::Client,
     ) -> Result<LoadedJar> {
         std::fs::create_dir_all(&self.root).map_err(|e| {
-            jar_error(ErrorClass::JarFetch, site, spec, format!("创建 jar 缓存目录失败 {}: {e}", self.root.display()),
+            jar_error(
+                ErrorClass::JarFetch,
+                site,
+                spec,
+                format!("创建 jar 缓存目录失败 {}: {e}", self.root.display()),
             )
             .into_core()
         })?;
@@ -334,18 +375,25 @@ impl JarStore {
             .read_to_end(&mut buf)
             .map_err(CoreError::Io)?;
         if buf.len() as u64 > self.max_bytes {
-            return Err(jar_error(ErrorClass::JarLayout, site, spec, format!("jar 超过上限 {} 字节: {}", self.max_bytes, spec.url),
+            return Err(jar_error(
+                ErrorClass::JarLayout,
+                site,
+                spec,
+                format!("jar 超过上限 {} 字节: {}", self.max_bytes, spec.url),
             )
             .into_core());
         }
-        let (bytes, stripped) = normalize_zip_bytes(buf, spec.disguised).map_err(|detail| {
-            jar_error(ErrorClass::JarLayout, site, spec, detail).into_core()
-        })?;
+        let (bytes, stripped) = normalize_zip_bytes(buf, spec.disguised)
+            .map_err(|detail| jar_error(ErrorClass::JarLayout, site, spec, detail).into_core())?;
         let digest = md5::compute(&bytes);
         let actual = format!("{digest:x}");
         if let Some(expected) = &spec.md5 {
             if &actual != expected {
-                return Err(jar_error(ErrorClass::JarIntegrity, site, spec, format!("md5 不符: 期望 {expected}, 实际 {actual}（{}）", spec.url),
+                return Err(jar_error(
+                    ErrorClass::JarIntegrity,
+                    site,
+                    spec,
+                    format!("md5 不符: 期望 {expected}, 实际 {actual}（{}）", spec.url),
                 )
                 .into_core());
             }
@@ -358,7 +406,11 @@ impl JarStore {
         if let Err(err) = std::fs::write(&tmp, &bytes) {
             // 部分写入（磁盘满/权限）会留下残缺 .part；必须清理，避免长期堆积。
             let _ = std::fs::remove_file(&tmp);
-            return Err(jar_error(ErrorClass::JarFetch, site, spec, format!("写入 jar 缓存失败 {}: {err}", tmp.display()),
+            return Err(jar_error(
+                ErrorClass::JarFetch,
+                site,
+                spec,
+                format!("写入 jar 缓存失败 {}: {err}", tmp.display()),
             )
             .into_core());
         }
@@ -368,7 +420,11 @@ impl JarStore {
             if let Some(cached) = read_cached(&path, spec, self.ttl, self.max_bytes) {
                 return Ok(cached);
             }
-            return Err(jar_error(ErrorClass::JarFetch, site, spec, format!("重命名 jar 缓存失败 {}: {err}", path.display()),
+            return Err(jar_error(
+                ErrorClass::JarFetch,
+                site,
+                spec,
+                format!("重命名 jar 缓存失败 {}: {err}", path.display()),
             )
             .into_core());
         }
@@ -453,7 +509,10 @@ fn read_bounded(cache: &Path, max_bytes: u64) -> Option<Vec<u8>> {
 }
 
 /// 校验并（必要时）裁剪伪装前缀，返回 (字节, 裁剪长度)。
-fn normalize_zip_bytes(mut bytes: Vec<u8>, disguised: bool) -> std::result::Result<(Vec<u8>, usize), String> {
+fn normalize_zip_bytes(
+    mut bytes: Vec<u8>,
+    disguised: bool,
+) -> std::result::Result<(Vec<u8>, usize), String> {
     if bytes.len() >= 4 && &bytes[..4] == ZIP_MAGIC {
         return Ok((bytes, 0));
     }
@@ -461,10 +520,7 @@ fn normalize_zip_bytes(mut bytes: Vec<u8>, disguised: bool) -> std::result::Resu
         return Err("jar 不是 zip（缺少 PK\\x03\\x04 头）".to_string());
     }
     let limit = bytes.len().min(DISGUISE_SCAN_LIMIT);
-    if let Some(pos) = bytes[..limit]
-        .windows(4)
-        .position(|w| w == ZIP_MAGIC)
-    {
+    if let Some(pos) = bytes[..limit].windows(4).position(|w| w == ZIP_MAGIC) {
         let stripped = bytes.split_off(pos);
         bytes = stripped;
         return Ok((bytes, pos));

@@ -397,7 +397,11 @@ impl XunleiDrive {
         let title = data
             .get("title")
             .and_then(Value::as_str)
-            .or_else(|| data.get("share").and_then(|s| s.get("title")).and_then(Value::as_str))
+            .or_else(|| {
+                data.get("share")
+                    .and_then(|s| s.get("title"))
+                    .and_then(Value::as_str)
+            })
             .unwrap_or_default()
             .to_string();
         let pass_code_token = data
@@ -463,19 +467,17 @@ impl XunleiDrive {
         let mut out = SharePage::default();
         let mut page_token = String::new();
         for _ in 0..MAX_PAGES {
-            let page = self.share_page(
-                share_id,
-                &token.pass_code_token,
-                parent_id,
-                &page_token,
-            )?;
+            let page = self.share_page(share_id, &token.pass_code_token, parent_id, &page_token)?;
             out.files.extend(page.files);
             if page.next_page_token.is_empty() {
                 break;
             }
             page_token = page.next_page_token;
         }
-        Ok((token.title, out.files.into_iter().map(|f| f.into_entry()).collect()))
+        Ok((
+            token.title,
+            out.files.into_iter().map(|f| f.into_entry()).collect(),
+        ))
     }
 
     /// 分享内单文件信息（端点 3），含直链。
@@ -602,7 +604,11 @@ fn parse_login(data: &Value) -> Result<LoginTokens> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        sub: data.get("sub").and_then(Value::as_str).unwrap_or_default().to_string(),
+        sub: data
+            .get("sub")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
@@ -661,9 +667,8 @@ mod tests {
                     .find(|(p, _)| *p == path)
                     .map(|(_, b)| *b)
                     .unwrap_or("{}");
-                let resp = Response::from_string(body).with_header(
-                    Header::from_bytes("Content-Type", "application/json").unwrap(),
-                );
+                let resp = Response::from_string(body)
+                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
                 let _ = req.respond(resp);
             }
         });
@@ -691,8 +696,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(extract_direct_url(&v).as_deref(), Some("https://a/1.mp4"));
-        let m: Value =
-            serde_json::from_str(r#"[{"link":{"url":"https://b/2.m3u8"}}]"#).unwrap();
+        let m: Value = serde_json::from_str(r#"[{"link":{"url":"https://b/2.m3u8"}}]"#).unwrap();
         assert_eq!(extract_direct_url(&m).as_deref(), Some("https://b/2.m3u8"));
         assert!(extract_direct_url(&serde_json::json!({"url":"ftp://x"})).is_none());
     }
@@ -739,7 +743,10 @@ mod tests {
 
     #[test]
     fn login_and_download_url_use_expected_endpoints() {
-        let base = serve(&[("/auth/signin", LOGIN_JSON), ("/share/file_info", INFO_JSON)]);
+        let base = serve(&[
+            ("/auth/signin", LOGIN_JSON),
+            ("/share/file_info", INFO_JSON),
+        ]);
         let client = client_for(&Rules::default()).unwrap();
         let drive = XunleiDrive::with_bases(
             client,
@@ -754,7 +761,9 @@ mod tests {
         assert_eq!(tokens.access_token, "at");
         assert_eq!(tokens.refresh_token, "rt");
         assert_eq!(tokens.expires_in, 7200);
-        let url = drive.download_url("abc123", "4x9t", "pct123", "f1").unwrap();
+        let url = drive
+            .download_url("abc123", "4x9t", "pct123", "f1")
+            .unwrap();
         assert_eq!(url, "https://cdn.test/1.mp4");
     }
 

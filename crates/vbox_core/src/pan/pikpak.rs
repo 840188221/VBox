@@ -13,8 +13,7 @@
 use crate::error::Result;
 use crate::model::Rules;
 use crate::pan::xunlei::{
-    LoginTokens, ShareRef, XunleiDrive, PIKPAK_CLIENT_ID, PIKPAK_CLIENT_SECRET,
-    PIKPAK_SHARE_WEB,
+    LoginTokens, ShareRef, XunleiDrive, PIKPAK_CLIENT_ID, PIKPAK_CLIENT_SECRET, PIKPAK_SHARE_WEB,
 };
 use crate::pan::PanEntry;
 use serde_json::Value;
@@ -114,9 +113,9 @@ impl PikPakClient {
 
     /// 浏览分享链接（`https://mypikpak.com/s/{id}?pwd=xxxx`）。
     pub fn browse(&self, raw: &str) -> Result<(ShareRef, String, Vec<PanEntry>)> {
-        let link = crate::pan::xunlei::parse_share(raw).ok_or_else(|| crate::error::CoreError::Config(
-            format!("PikPak 分享链接无法解析: {raw}"),
-        ))?;
+        let link = crate::pan::xunlei::parse_share(raw).ok_or_else(|| {
+            crate::error::CoreError::Config(format!("PikPak 分享链接无法解析: {raw}"))
+        })?;
         let (title, files) = self.share_files(&link.share_id, &link.passcode, "")?;
         Ok((link, title, files))
     }
@@ -149,9 +148,8 @@ mod tests {
                     .find(|(p, _)| *p == path)
                     .map(|(_, b)| *b)
                     .unwrap_or("{}");
-                let resp = Response::from_string(body).with_header(
-                    Header::from_bytes("Content-Type", "application/json").unwrap(),
-                );
+                let resp = Response::from_string(body)
+                    .with_header(Header::from_bytes("Content-Type", "application/json").unwrap());
                 let _ = req.respond(resp);
             }
         });
@@ -166,19 +164,12 @@ mod tests {
             ("/share/detail", DETAIL_JSON),
         ]);
         let client = client_for(&Rules::default()).unwrap();
-        let mut c = PikPakClient::with_base(
-            client,
-            "",
-            &format!("{base}/"),
-            &format!("{base}/"),
-        );
+        let mut c = PikPakClient::with_base(client, "", &format!("{base}/"), &format!("{base}/"));
         assert!(!c.has_token());
         let tokens = c.login("u", "p").unwrap();
         assert_eq!(tokens.access_token, "at");
         assert!(c.has_token());
-        let (link, title, files) = c
-            .browse("https://mypikpak.com/s/xyz987?pwd=1a2b")
-            .unwrap();
+        let (link, title, files) = c.browse("https://mypikpak.com/s/xyz987?pwd=1a2b").unwrap();
         assert_eq!(link.share_id, "xyz987");
         assert_eq!(title, "PikPak 分享");
         assert_eq!(files.len(), 1);

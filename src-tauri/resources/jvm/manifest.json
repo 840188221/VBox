@@ -1,16 +1,23 @@
 {
-  "rev": "8de70e31198f",
-  "builtAt": "2026-12-01T01:24:38.859Z",
+  "rev": "6584a0d99caf",
+  "builtAt": "2026-12-10T15:58:36.144Z",
   "release": 17,
   "javac": "javac 21.0.13",
   "stubs": {
-    "bytes": 406501,
-    "sha256": "d59936e011e3dfa9517bd6f9ce5f2faa580a810f785675bce0bd41b6b4b8a236",
-    "classes": 347
+    "bytes": 423376,
+    "sha256": "134b69c497cfe3fb60bcb3830343c5dc800c19e65d28a113368d966324c5fc71",
+    "classes": 362
+  },
+  "gapStubs": {
+    "bytes": 434687,
+    "sha256": "029a1a8bf2b85c9c1794ababc4ef44607d6a1ef4067793636a7ba08264df9c07",
+    "added": 259,
+    "skipped": 2,
+    "patchedClasses": 36
   },
   "host": {
-    "bytes": 29487,
-    "sha256": "247139805ec8bdf80e7cbb0ddc5f389417a20a7664d289700ffff1575cd85a46",
+    "bytes": 30071,
+    "sha256": "b7211cedf2652056ab1cbf41e5313d21fd6737d11aed39249f977b2500ae9240",
     "classes": 9
   },
   "libs": [
@@ -91,13 +98,18 @@
     }
   ],
   "tools": {
-    "bytes": 20731,
-    "sha256": "686bee1594c64498e14aed2559bca3727d5d0425c47c2aca87921f09241af51d",
-    "classes": 13
+    "bytes": 48733,
+    "sha256": "d9586959555d1d8cc7bbc8a835d68de6e3bac6377dfb8b973271f5a634a36c47",
+    "classes": 33,
+    "gapTools": [
+      "ClassIndex.java",
+      "GapScan.java",
+      "GapStubs.java"
+    ]
   },
   "nativeBridge": {
     "bytes": 101142,
-    "sha256": "13ea8e7eb5ea1514149f6da4b0e264204a8504a23cc0dbc9ca536cf7284c05ca",
+    "sha256": "da9d0bfdeeba39e516130453b265606d1483685063146e26d4c1ad658d2aabbb",
     "classes": 42,
     "unidbg": [
       {
@@ -164,7 +176,7 @@
   },
   "shellShim": {
     "bytes": 6170,
-    "sha256": "92bff5ef0689087635c08b1b88aa6f1a46ef9a8ab50803c3c7332e3a0e7d0528",
+    "sha256": "0604a2af490255a54f78e7b44882e715278adaafdd0d594009f8a8db213d8c93",
     "classes": 1
   }
 }

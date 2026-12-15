@@ -20,6 +20,12 @@ pub struct Envelope {
     /// 失败原因（宿主的稳定错误码 + 明细，见计划附录 B）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub err: Option<ProtoErr>,
+    /// 本次调用命中过的兼容层替代值（gap stub 回报的原语键）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+    /// `degraded` 表示本次结果是替代值拼出来的（不是完整实现）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compat: Option<String>,
 }
 
 /// 宿主失败信封里的 `err` 对象。

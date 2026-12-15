@@ -39,6 +39,19 @@ public class Application extends Context {
 
     /** 组件回调接口（桌面端无组件生命周期；只在 jar 确实引用时才需要，当前壳未用到，故不补） */
 
+    /** API 23+：assist data 回调；类型存在即可，桌面不触发。 */
+    public interface OnProvideAssistDataListener {
+        void onProvideAssistData(Activity activity, android.os.Bundle data);
+    }
+
+    public void registerOnProvideAssistDataListener(OnProvideAssistDataListener listener) {
+        // no-op
+    }
+
+    public void unregisterOnProvideAssistDataListener(OnProvideAssistDataListener listener) {
+        // no-op
+    }
+
     public void registerActivityLifecycleCallbacks(ActivityLifecycleCallbacks callback) {
         // no-op：桌面端不产生 Activity 生命周期事件
     }

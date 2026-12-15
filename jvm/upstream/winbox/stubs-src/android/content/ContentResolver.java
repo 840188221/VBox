@@ -62,4 +62,24 @@ public class ContentResolver {
     public java.io.FileDescriptor openFileDescriptor(android.net.Uri uri, String mode) {
         return null;
     }
+
+    /** AOSP 3 参版本：`file://` 真实打开；content:// 无 provider → null。 */
+    public android.os.ParcelFileDescriptor openFileDescriptor(
+            android.net.Uri uri, String mode, android.os.CancellationSignal cancellationSignal)
+            throws java.io.FileNotFoundException {
+        if (uri == null) return null;
+        String scheme = uri.getScheme();
+        if (scheme == null || "file".equalsIgnoreCase(scheme)) {
+            String path = uri.getPath();
+            if (path == null || path.isEmpty()) return null;
+            path = android.net.Uri.decode(path);
+            if (path.length() > 2 && path.charAt(0) == '/' && path.charAt(2) == ':') {
+                // Windows 盘符路径：file:/E:/x → E:/x
+                path = path.substring(1);
+            }
+            return android.os.ParcelFileDescriptor.open(
+                    new java.io.File(path), android.os.ParcelFileDescriptor.parseMode(mode));
+        }
+        return null;
+    }
 }

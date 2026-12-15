@@ -233,7 +233,10 @@ pub fn list_categories(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>> {
     let api = site.api.trim();
     if api.is_empty() {
         return if preset.is_empty() {
-            Err(CoreError::Config(format!("站点「{}」的 api 为空", site.name)))
+            Err(CoreError::Config(format!(
+                "站点「{}」的 api 为空",
+                site.name
+            )))
         } else {
             Ok(preset.clone())
         };
@@ -244,11 +247,10 @@ pub fn list_categories(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>> {
     let mut api_categories: Vec<Category> = Vec::new();
     let mut last_err: Option<CoreError> = None;
 
-    match request_cms(&client, api, &headers, cfg)
-        .and_then(|resp| {
-            ensure_code_ok(&resp)?;
-            Ok(resp.class)
-        }) {
+    match request_cms(&client, api, &headers, cfg).and_then(|resp| {
+        ensure_code_ok(&resp)?;
+        Ok(resp.class)
+    }) {
         Ok(class) if !class.is_empty() => {
             api_categories = class
                 .into_iter()
@@ -287,12 +289,14 @@ pub fn list_categories(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>> {
             }
             return Ok(preset.clone());
         }
-        return Err(last_err.unwrap_or_else(|| {
-            CoreError::Config(format!("分类接口未返回 class（api={api}）"))
-        }));
+        return Err(last_err
+            .unwrap_or_else(|| CoreError::Config(format!("分类接口未返回 class（api={api}）"))));
     }
 
-    Ok(crate::sources::merge_preset_categories(preset, api_categories))
+    Ok(crate::sources::merge_preset_categories(
+        preset,
+        api_categories,
+    ))
 }
 
 /// 取某个分类的一页列表
@@ -353,7 +357,7 @@ fn to_items(list: Vec<CmsVideo>) -> Vec<VideoItem> {
                 name,
                 cover: cover_of(&v),
                 remark: v.vod_remarks,
-            
+
                 action: None,
                 tag: None,
             })
@@ -625,7 +629,10 @@ mod tests {
         assert_eq!(groups[0].group, "hhyun");
         assert_eq!(groups[0].items.len(), 1);
         assert_eq!(groups[0].items[0].title, "全集完结");
-        assert_eq!(groups[0].items[0].url, "https://play.hhuus.com/play/bYEQJMOb");
+        assert_eq!(
+            groups[0].items[0].url,
+            "https://play.hhuus.com/play/bYEQJMOb"
+        );
         assert_eq!(groups[1].group, "hhm3u8");
         assert_eq!(groups[1].items.len(), 1);
         assert_eq!(

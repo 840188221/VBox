@@ -424,7 +424,6 @@ fn read_pipe_capped<R: std::io::Read + Send + 'static>(
     })
 }
 
-
 fn staging_dir(base: &Path) -> PathBuf {
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -683,15 +682,13 @@ fn localize_module(
         // drpy2 引擎把同目录依赖写成裸文件名（如 `import cheerio from"cheerio.min.js"`），
         // Node 的 ESM 解析器会把它当作 npm 包名而报 ERR_MODULE_NOT_FOUND。
         // 这类「带 js/mjs/cjs 扩展名的裸说明符」应按引擎所在 URL 的同级文件解析。
-        let bare_module = !is_url
-            && !is_relative
-            && {
-                let clean = spec.split(['?', '#']).next().unwrap_or(&spec);
-                matches!(
-                    Path::new(clean).extension().and_then(|e| e.to_str()),
-                    Some(ext) if matches!(ext.to_ascii_lowercase().as_str(), "js" | "mjs" | "cjs")
-                )
-            };
+        let bare_module = !is_url && !is_relative && {
+            let clean = spec.split(['?', '#']).next().unwrap_or(&spec);
+            matches!(
+                Path::new(clean).extension().and_then(|e| e.to_str()),
+                Some(ext) if matches!(ext.to_ascii_lowercase().as_str(), "js" | "mjs" | "cjs")
+            )
+        };
         if !is_url && !is_relative && !bare_module {
             continue; // 真正的裸包名（如 cheerio、node:fs）交给 Node 自身解析
         }
@@ -867,7 +864,10 @@ mod tests {
     fn rewrites_imports_to_local_paths() {
         let mut mapping = std::collections::HashMap::new();
         mapping.insert("./a.js".to_string(), "a.js".to_string());
-        mapping.insert("https://cdn.example.com/lib/b.js".to_string(), "dep_12345678.js".to_string());
+        mapping.insert(
+            "https://cdn.example.com/lib/b.js".to_string(),
+            "dep_12345678.js".to_string(),
+        );
         let text = r#"import x from "./a.js";import "https://cdn.example.com/lib/b.js";const c = require('./c.js');"#;
         let out = rewrite_specifiers(text, &mapping);
         assert!(out.contains(r#"from "./a.js""#));
@@ -878,9 +878,15 @@ mod tests {
     #[test]
     fn local_name_falls_back_to_hash_for_unsafe_names() {
         let used = std::collections::HashSet::new();
-        assert_eq!(local_name("https://x.com/lib/cheerio.min.js", &used), "cheerio.min.js");
+        assert_eq!(
+            local_name("https://x.com/lib/cheerio.min.js", &used),
+            "cheerio.min.js"
+        );
         let chinese = local_name("https://x.com/lib/模板.js", &used);
-        assert!(chinese.starts_with("dep_") && chinese.ends_with(".js"), "{chinese}");
+        assert!(
+            chinese.starts_with("dep_") && chinese.ends_with(".js"),
+            "{chinese}"
+        );
         let mut used2 = std::collections::HashSet::new();
         used2.insert("cheerio.min.js".to_string());
         assert!(local_name("https://y.com/cheerio.min.js", &used2).starts_with("dep_"));
@@ -888,9 +894,13 @@ mod tests {
 
     #[test]
     fn parse_reply_ignores_json_logs_after_protocol_line() {
-        let out = "{\"ok\":true,\"result\":{\"class\":[]}}\n{\"level\":\"info\",\"msg\":\"done\"}\n";
+        let out =
+            "{\"ok\":true,\"result\":{\"class\":[]}}\n{\"level\":\"info\",\"msg\":\"done\"}\n";
         let v = parse_reply(out, "home", "").unwrap();
-        assert_eq!(v.get("class").and_then(Json::as_array).map(Vec::len), Some(0));
+        assert_eq!(
+            v.get("class").and_then(Json::as_array).map(Vec::len),
+            Some(0)
+        );
     }
 
     #[test]
@@ -910,7 +920,12 @@ mod tests {
 
     #[test]
     fn parse_reply_normalizes_stringified_result() {
-        let v = parse_reply("{\"ok\":true,\"result\":\"{\\\"list\\\":[]}\"}", "search", "").unwrap();
+        let v = parse_reply(
+            "{\"ok\":true,\"result\":\"{\\\"list\\\":[]}\"}",
+            "search",
+            "",
+        )
+        .unwrap();
         assert!(v.get("list").and_then(Json::as_array).is_some());
     }
 
@@ -930,10 +945,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!(
-            "vbox-node-{name}-{}-{stamp}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(format!("vbox-node-{name}-{}-{stamp}", std::process::id()))
     }
 
     fn write_complete_generation(dir: &Path, host: &str) {
@@ -1173,5 +1185,4 @@ mod tests {
         // 服务端只应收到一次请求；超限时客户端在读完 limit+1 后立即返回。
         handle.join().unwrap();
     }
-
 }

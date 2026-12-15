@@ -19,8 +19,8 @@ pub mod descriptor;
 pub mod jvm;
 pub mod loader;
 pub mod normalize;
-pub mod xpath_rule;
 pub mod xbiu_rule;
+pub mod xpath_rule;
 
 pub use contract::{CatvodError, ErrorClass, JarSpec};
 pub use loader::{JarStore, LoadedJar};

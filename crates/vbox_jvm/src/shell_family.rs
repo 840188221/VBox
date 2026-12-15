@@ -56,7 +56,11 @@ impl ShellFingerprint {
             self.family,
             libs,
             sfx,
-            if self.needs_native_crypto { "是" } else { "否" }
+            if self.needs_native_crypto {
+                "是"
+            } else {
+                "否"
+            }
         )
     }
 }
@@ -95,7 +99,11 @@ pub fn fingerprint(path: &Path) -> Result<ShellFingerprint> {
             continue;
         }
         let raw = &bytes[e.data_off..end];
-        let part = if e.method == 0 { raw.to_vec() } else { inflate(raw).unwrap_or_default() };
+        let part = if e.method == 0 {
+            raw.to_vec()
+        } else {
+            inflate(raw).unwrap_or_default()
+        };
         scanned += part.len();
         hay.extend_from_slice(&part);
     }
@@ -149,9 +157,14 @@ pub fn fingerprint(path: &Path) -> Result<ShellFingerprint> {
     let shell = family != "plain";
     let mut notes = Vec::new();
     if shell {
-        notes.push("可用 shell-shim 纯 Java 快路径（约定类 com.github.catvod.spider.DexNative）".to_string());
+        notes.push(
+            "可用 shell-shim 纯 Java 快路径（约定类 com.github.catvod.spider.DexNative）"
+                .to_string(),
+        );
         if mycrypto {
-            notes.push("检测到 MyCrypto：若其方法是 native，则业务配置无法在纯 Java 下解密".to_string());
+            notes.push(
+                "检测到 MyCrypto：若其方法是 native，则业务配置无法在纯 Java 下解密".to_string(),
+            );
         }
         if native_libs.is_empty() {
             notes.push("未见 assets/*.so；native 解密库可能从别处加载或已内联".to_string());
@@ -252,7 +265,11 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
 
         let plain = base.join("plain.jar");
-        make_zip(&plain, b"dex\n035\0com/github/catvod/spider/Foo", "assets/whatever.txt");
+        make_zip(
+            &plain,
+            b"dex\n035\0com/github/catvod/spider/Foo",
+            "assets/whatever.txt",
+        );
         let fp = fingerprint(&plain).unwrap();
         assert_eq!(fp.family, "plain");
         assert!(!fp.shell);

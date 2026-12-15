@@ -1432,12 +1432,32 @@ pub fn jvm_status() -> serde_json::Value {
             "failures": pool.failures,
             "sessions": jvm::session_count(),
         },
-        // 缺类诊断：运行期累计的 ClassNotFoundException 汇总（补兼容层类时按热度从上往下加）。
+        // 缺失原语诊断：类 / 方法 / 字段 / native 四类，按命中次数取前 20。
+        // 补兼容层时按热度从上往下加；成功但走了替代值（降级）的 jar 也会出现在这里。
         "missingClasses": vbox_jvm::missing_classes()
             .into_iter()
             .take(20)
             .map(|m| serde_json::json!({ "class": m.class, "hits": m.hits }))
             .collect::<Vec<_>>(),
+        "missingPrimitives": vbox_jvm::missing_primitives()
+            .into_iter()
+            .take(20)
+            .map(|m| serde_json::json!({
+                "kind": m.kind.as_str(),
+                "key": m.key,
+                "hits": m.hits,
+                "sample": m.sample,
+            }))
+            .collect::<Vec<_>>(),
+        "compat": {
+            "counts": vbox_jvm::primitive_counts(),
+            "degradedJars": vbox_jvm::telemetry::degraded_jars(),
+        },
+        // 兼容层缺口 jar（可选）：生成过就能看到大小；没有则说明还没补方法。
+        "gapStubs": runtime.as_ref().map(|r| {
+            let path = r.stubs_gap_jar();
+            serde_json::json!({ "path": path.display().to_string(), "present": path.is_file() })
+        }),
 
         // JRE 自愈（C 项）：告诉前端 java 是从哪来的、版本多少；缺失时前端给修复指引。
         "javaSource": runtime

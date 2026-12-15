@@ -271,11 +271,11 @@ impl LoginFlow for QuarkLogin {
         match status {
             50004002 => return Ok(LoginOutcome::Expired),
             50004003 => {
-                return Ok(LoginOutcome::Failure("夸克登录失败，请重新扫码".to_string()))
+                return Ok(LoginOutcome::Failure(
+                    "夸克登录失败，请重新扫码".to_string(),
+                ))
             }
-            50004004 => {
-                return Ok(LoginOutcome::Failure("夸克二维码已被取消".to_string()))
-            }
+            50004004 => return Ok(LoginOutcome::Failure("夸克二维码已被取消".to_string())),
             _ => {}
         }
         if value.get("message").and_then(Value::as_str) != Some("ok") {
@@ -499,7 +499,11 @@ mod tests {
                 "expired" => assert_eq!(outcome, LoginOutcome::Expired),
                 other => match outcome {
                     LoginOutcome::Failure(msg) => assert!(
-                        msg.contains(if other == "failed" { "失败" } else { "取消" }),
+                        msg.contains(if other == "failed" {
+                            "失败"
+                        } else {
+                            "取消"
+                        }),
                         "{msg}"
                     ),
                     other => panic!("期望 Failure，实际 {other:?}"),

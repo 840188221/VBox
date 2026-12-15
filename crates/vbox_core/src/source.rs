@@ -34,8 +34,14 @@ pub fn list_videos(cfg: &TvConfig, site_key: &str, cat: &str, page: u32) -> Resu
     match site.kind {
         1 => mapped(site, crate::sources::cms::list_videos(cfg, site, cat, page)),
         0 => mapped(site, crate::sources::xml::list_videos(cfg, site, cat, page)),
-        3 => mapped(site, crate::sources::spider::list_videos(cfg, site, cat, page)),
-        4 => mapped(site, crate::sources::remote::list_videos(cfg, site, cat, page)),
+        3 => mapped(
+            site,
+            crate::sources::spider::list_videos(cfg, site, cat, page),
+        ),
+        4 => mapped(
+            site,
+            crate::sources::remote::list_videos(cfg, site, cat, page),
+        ),
         k => Err(CoreError::Config(format!("不支持的源类型 type={}", k))),
     }
 }
@@ -129,16 +135,19 @@ pub fn get_play_with_progress(
             "调用 spider 获取播放信息",
             Some(shorten(&site.api, 180)),
         );
-        let json = mapped(site, crate::sources::spider::player_content(cfg, site, flag, id_or_url, &cfg.flags))
-            .map_err(|e| {
-                progress.emit_detail(
-                    "request",
-                    "fail",
-                    "spider 获取播放信息失败",
-                    Some(e.to_string()),
-                );
-                e
-            })?;
+        let json = mapped(
+            site,
+            crate::sources::spider::player_content(cfg, site, flag, id_or_url, &cfg.flags),
+        )
+        .map_err(|e| {
+            progress.emit_detail(
+                "request",
+                "fail",
+                "spider 获取播放信息失败",
+                Some(e.to_string()),
+            );
+            e
+        })?;
         progress.emit("request", "ok", "spider 已返回播放信息");
         return play_result_from_spider_json(cfg, site, &json, parse_name, default_parse, progress);
     }
@@ -151,7 +160,11 @@ pub fn get_play_with_progress(
             "请求远程 spider 接口",
             Some(shorten(&site.api, 180)),
         );
-        let json = mapped(site, crate::sources::remote::get_play(cfg, site, flag, id_or_url)).map_err(|e| {
+        let json = mapped(
+            site,
+            crate::sources::remote::get_play(cfg, site, flag, id_or_url),
+        )
+        .map_err(|e| {
             progress.emit_detail(
                 "request",
                 "fail",
@@ -323,10 +336,17 @@ fn play_result_from_spider_json(
     if let Some(raw) = json.as_str() {
         let raw = raw.trim();
         if raw.is_empty() {
-            return Err(CoreError::Config("spider playerContent 返回空字符串".into()));
+            return Err(CoreError::Config(
+                "spider playerContent 返回空字符串".into(),
+            ));
         }
         if let Some(hint) = unsupported_play_token(raw) {
-            progress.emit_detail("prepare", "fail", "播放地址不是可用的直链", Some(hint.clone()));
+            progress.emit_detail(
+                "prepare",
+                "fail",
+                "播放地址不是可用的直链",
+                Some(hint.clone()),
+            );
             return Err(CoreError::Config(hint));
         }
         return Ok(PlayResult {
@@ -338,7 +358,12 @@ fn play_result_from_spider_json(
         if let Some(raw) = arr.iter().find_map(|v| v.as_str()).map(str::trim) {
             if !raw.is_empty() {
                 if let Some(hint) = unsupported_play_token(raw) {
-                    progress.emit_detail("prepare", "fail", "播放地址不是可用的直链", Some(hint.clone()));
+                    progress.emit_detail(
+                        "prepare",
+                        "fail",
+                        "播放地址不是可用的直链",
+                        Some(hint.clone()),
+                    );
                     return Err(CoreError::Config(hint));
                 }
                 return Ok(PlayResult {
@@ -404,7 +429,12 @@ fn play_result_from_spider_json(
     // 已知前缀要先于 playUrl 拼接判断，否则令牌被拼成 https://... 后会漏检。
     if is_known_native_token(&raw) {
         if let Some(hint) = unsupported_play_token(&raw) {
-            progress.emit_detail("prepare", "fail", "播放地址不是可用的直链", Some(hint.clone()));
+            progress.emit_detail(
+                "prepare",
+                "fail",
+                "播放地址不是可用的直链",
+                Some(hint.clone()),
+            );
             return Err(CoreError::Config(hint));
         }
     }
@@ -415,7 +445,12 @@ fn play_result_from_spider_json(
     };
     if !parse_flag && !jx && !is_transport_url(&direct) {
         if let Some(hint) = unsupported_play_token(&direct) {
-            progress.emit_detail("prepare", "fail", "播放地址不是可用的直链", Some(hint.clone()));
+            progress.emit_detail(
+                "prepare",
+                "fail",
+                "播放地址不是可用的直链",
+                Some(hint.clone()),
+            );
             return Err(CoreError::Config(hint));
         }
     }

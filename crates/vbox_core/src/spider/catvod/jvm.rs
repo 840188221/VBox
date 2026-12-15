@@ -87,14 +87,21 @@ pub fn can_handle(site: &Site) -> bool {
 fn class_of(site: &Site) -> Option<String> {
     let api = site.api.trim();
     let suffix = api.strip_prefix("csp_")?;
-    if suffix.is_empty() || !suffix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if suffix.is_empty()
+        || !suffix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
         return None;
     }
     Some(format!("com.github.catvod.spider.{suffix}"))
 }
 
 fn env_u64(key: &str, default: u64) -> u64 {
-    std::env::var(key).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
 }
 
 /// 依次尝试多个环境变量名（新名字优先），用于兼容旧变量名。
@@ -120,16 +127,17 @@ fn host_pool() -> &'static Arc<Pool<HostProcess>> {
 }
 
 fn map_err(site: &Site, err: JvmError) -> CatvodError {
-    // 缺类诊断：class_not_found 的类名记入全局清单，设置页/诊断命令汇总展示。
+    // 缺原语诊断：类 / 方法 / 字段 / native 记入全局清单，设置页/诊断命令汇总展示。
     if let JvmError::Spider { code, detail } = &err {
-        vbox_jvm::note_missing_class(code, detail);
+        let _ = vbox_jvm::note_missing_primitive(code, detail);
     }
     let class = match &err {
         JvmError::Spider { code, .. } => match code.as_str() {
             "class_not_found" => ErrorClass::JvmClassNotFound,
             "init_failed" => ErrorClass::JvmInitFailed,
-            "method_missing" => ErrorClass::JvmMethodMissing,
+            "method_missing" | "field_missing" => ErrorClass::JvmMethodMissing,
             "bad_args" => ErrorClass::JvmBadArgs,
+            "native_missing" => ErrorClass::JvmShellUnsupported,
             "crashed" => ErrorClass::JvmCrashed,
             _ => ErrorClass::JvmSpiderThrew,
         },
@@ -197,7 +205,11 @@ fn load_jar(cfg: &TvConfig, site: &Site) -> Result<LoadedJar, CatvodError> {
 
 /// 浏览类调用的超时：站点 timeout（0 视为默认 15s）再加 5s 余量，上限 30s。
 fn browse_timeout(site: &Site) -> Duration {
-    let secs = if site.timeout == 0 { 15 } else { site.timeout.min(25) };
+    let secs = if site.timeout == 0 {
+        15
+    } else {
+        site.timeout.min(25)
+    };
     Duration::from_secs(secs as u64 + 5).min(BROWSE_TIMEOUT)
 }
 
@@ -205,7 +217,9 @@ fn browse_timeout(site: &Site) -> Duration {
 /// 加固壳载荷：按 jar 的 sha256 在 `<dex 缓存>/payloads/<sha>/index.json` 里找。
 fn payload_shims(jar: &Path, class: &str) -> Vec<PathBuf> {
     let cache = vbox_jvm::DexOptions::default_cache();
-    let Ok(sha) = vbox_jvm::sha256_file(jar) else { return Vec::new() };
+    let Ok(sha) = vbox_jvm::sha256_file(jar) else {
+        return Vec::new();
+    };
     let Some(payload) = vbox_jvm::resolve_payload(&cache, &sha, Some(class)) else {
         return Vec::new();
     };
@@ -237,11 +251,16 @@ fn spawn_host(jar: &Path, class: &str, ext: &str) -> Result<HostProcess, JvmErro
         }
     }
     if let Ok(v) = std::env::var("VBOX_JVM_ARGS") {
-        opts.extra_jvm_args.extend(v.split_whitespace().map(|s| s.to_string()));
+        opts.extra_jvm_args
+            .extend(v.split_whitespace().map(|s| s.to_string()));
     }
     let shims = payload_shims(jar, class);
     if !shims.is_empty() {
-        tracing::info!(jar = jar.display().to_string(), shims = shims.len(), "加固壳载荷已挂载");
+        tracing::info!(
+            jar = jar.display().to_string(),
+            shims = shims.len(),
+            "加固壳载荷已挂载"
+        );
         opts = opts.with_shims(shims);
     }
     // 启动耗时拆解（`VBOX_JVM_TRACE_START=1` 时打印）：回答「是不是每次都在重新转换 jar」。
@@ -332,7 +351,11 @@ fn host_for(
             // 14 个站点起全体 catvod.host.crashed 就是这条路径）。
             // 压力兜底：回收比阈值更老的会话（多数是早已停播的）后再重试一次。
             let ttl = Duration::from_secs(
-                env_u64("VBOX_JVM_SESSION_PRESSURE_SECS", DEFAULT_SESSION_PRESSURE_SECS).max(1),
+                env_u64(
+                    "VBOX_JVM_SESSION_PRESSURE_SECS",
+                    DEFAULT_SESSION_PRESSURE_SECS,
+                )
+                .max(1),
             );
             let released = reap_sessions(ttl);
             if released > 0 {
@@ -357,9 +380,14 @@ fn host_for(
 
 /// 一次调用（含崩溃重试一次）。
 fn invoke(cfg: &TvConfig, site: &Site, call: &Call, play: bool) -> Result<Value, CatvodError> {
-    let class = class_of(site)
-        .ok_or_else(|| CatvodError::new(ErrorClass::JvmClassNotFound, site, "无法从 api 推断入口类"))?;
-    let timeout = if play { PLAY_TIMEOUT } else { browse_timeout(site) };
+    let class = class_of(site).ok_or_else(|| {
+        CatvodError::new(ErrorClass::JvmClassNotFound, site, "无法从 api 推断入口类")
+    })?;
+    let timeout = if play {
+        PLAY_TIMEOUT
+    } else {
+        browse_timeout(site)
+    };
 
     let mut last: Option<JvmError> = None;
     for attempt in 0..2 {
@@ -367,12 +395,30 @@ fn invoke(cfg: &TvConfig, site: &Site, call: &Call, play: bool) -> Result<Value,
         let outcome = slot.with(|process| process.call(call, timeout));
         match outcome {
             Ok(reply) => {
+                if reply.ok && !reply.missing.is_empty() {
+                    eprintln!(
+                        "[jvm] {} {} degraded：{} 个兼容层替代值（{}）",
+                        site.key,
+                        call.method,
+                        reply.missing.len(),
+                        reply
+                            .missing
+                            .iter()
+                            .take(3)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
                 host_pool().record_call(reply.ok);
                 // 加固壳首次解密成功后：把 Java 侧导出的内层载荷自动安装成 payload。
                 // 只有「载荷能走纯 Java shim（不含 native）」时才淘汰旧宿主，下一次请求
                 // 才会真正改走 shim 快路径。载荷含 native 时淘汰后仍要重新启 unidbg 原生桥，
                 // 反而丢掉已经热好的宿主 —— 实测「搜索后点详情」要等 1 分钟的主要来源。
-                if let Some(payload) = (!play).then(|| slot.with(|process| process.harvest_payload())).flatten() {
+                if let Some(payload) = (!play)
+                    .then(|| slot.with(|process| process.harvest_payload()))
+                    .flatten()
+                {
                     drop(lease);
                     if !vbox_jvm::shell::payload_needs_native(&payload) {
                         host_pool().evict(&key);
@@ -397,7 +443,8 @@ fn invoke(cfg: &TvConfig, site: &Site, call: &Call, play: bool) -> Result<Value,
                 host_pool().record_call(false);
                 // 详情/播放是用户直接等待的请求：超时后再自动重试一次只会把 1 次 30s
                 // 拖成 2 次（60s），且第二次通常还是同一个慢站。让用户手动刷新更可控。
-                let user_visible_slow = call.method == "detailContent" || call.method == "playerContent";
+                let user_visible_slow =
+                    call.method == "detailContent" || call.method == "playerContent";
                 let retryable = match &err {
                     JvmError::Timeout { .. } => !user_visible_slow,
                     JvmError::Exit { .. } | JvmError::Protocol { .. } => true,
@@ -405,10 +452,7 @@ fn invoke(cfg: &TvConfig, site: &Site, call: &Call, play: bool) -> Result<Value,
                 };
                 // 进程退出/协议错 = 宿主已经不可用，必须淘汰重建；超时只放弃本次调用，
                 // **不整体淘汰**（池默认按 jar 共享，一个慢站不能连累同 jar 的其它站点）。
-                let must_evict = matches!(
-                    &err,
-                    JvmError::Exit { .. } | JvmError::Protocol { .. }
-                );
+                let must_evict = matches!(&err, JvmError::Exit { .. } | JvmError::Protocol { .. });
                 // 先归还租约再淘汰，避免把正在使用的宿主拔掉。
                 drop(lease);
                 if attempt == 0 && retryable {
@@ -458,9 +502,15 @@ pub fn release_session(site: &Site, id: &str) -> bool {
 
 /// 停掉某站点的全部会话。
 pub fn release_site_sessions(site_key: &str) -> usize {
-    let Ok(mut map) = sessions().lock() else { return 0 };
+    let Ok(mut map) = sessions().lock() else {
+        return 0;
+    };
     let prefix = format!("{site_key}#");
-    let keys: Vec<String> = map.keys().filter(|k| k.starts_with(&prefix)).cloned().collect();
+    let keys: Vec<String> = map
+        .keys()
+        .filter(|k| k.starts_with(&prefix))
+        .cloned()
+        .collect();
     for key in &keys {
         map.remove(key);
     }
@@ -493,7 +543,11 @@ pub fn prewarm(cfg: &TvConfig) -> Result<Vec<String>, CatvodError> {
     // 先按 jar 去重选出候选（不下载、不启 JVM），保持配置顺序输出。
     let mut candidates: Vec<&Site> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for site in cfg.sites.iter().filter(|site| site.searchable() && can_handle(site)) {
+    for site in cfg
+        .sites
+        .iter()
+        .filter(|site| site.searchable() && can_handle(site))
+    {
         if candidates.len() >= target {
             break;
         }
@@ -530,7 +584,9 @@ pub fn prewarm(cfg: &TvConfig) -> Result<Vec<String>, CatvodError> {
                 let Some(site) = queue.lock().map(|mut q| q.next()).unwrap_or(None) else {
                     break;
                 };
-                let Some(class) = class_of(site) else { continue };
+                let Some(class) = class_of(site) else {
+                    continue;
+                };
                 let t0 = Instant::now();
                 match host_for(cfg, site, &class) {
                     Ok((slot, lease, _key)) => {
@@ -541,7 +597,11 @@ pub fn prewarm(cfg: &TvConfig) -> Result<Vec<String>, CatvodError> {
                                 "[jvm-prewarm] {} 就绪：{} ms（载荷{}）",
                                 site.key,
                                 t0.elapsed().as_millis(),
-                                if harvested { "已安装" } else { "复用/无需" }
+                                if harvested {
+                                    "已安装"
+                                } else {
+                                    "复用/无需"
+                                }
                             );
                         }
                         tracing::info!(
@@ -745,7 +805,11 @@ pub fn prepare_progress() -> PrepareSnapshot {
         total: st.jars.len(),
         sites: st.jars.iter().map(|j| j.sites).sum(),
         finished: st.jars.iter().filter(|j| j.done).count(),
-        converted: st.jars.iter().filter(|j| j.done && j.ok && !j.cached).count(),
+        converted: st
+            .jars
+            .iter()
+            .filter(|j| j.done && j.ok && !j.cached)
+            .count(),
         reused: st.jars.iter().filter(|j| j.cached).count(),
         elapsed_ms: if st.running {
             now.saturating_sub(st.started_ms) as u64
@@ -763,7 +827,10 @@ impl Drop for PrepareGuard {
     fn drop(&mut self) {
         PREPARE_BUSY.store(false, Ordering::SeqCst);
         // 异常退出（panic/提前 return）也要让前端停止轮询。
-        prepare_state().lock().unwrap_or_else(|e| e.into_inner()).running = false;
+        prepare_state()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .running = false;
     }
 }
 
@@ -824,7 +891,9 @@ fn warm_jar(
 ) -> (bool, Option<String>, Option<String>) {
     let mut last_error: Option<String> = None;
     for site in sites {
-        let Some(class) = class_of(site) else { continue };
+        let Some(class) = class_of(site) else {
+            continue;
+        };
         let mut heals = 0u8;
         loop {
             match host_for(cfg, site, &class) {
@@ -839,7 +908,9 @@ fn warm_jar(
                 Err(err) => {
                     // 已安装载荷/运行时产物可能是坏变体（同 jar 不同次解密出的内层 dex 不一样）：
                     // 只在「载荷/原生桥」类失败时重置，最多三次（第二次起顺手清运行时转换缓存）。
-                    if heals < 3 && payload_looks_broken(&err) && !jar_sha.is_empty()
+                    if heals < 3
+                        && payload_looks_broken(&err)
+                        && !jar_sha.is_empty()
                         && reset_jar_caches(dex_cache, jar_sha, heals >= 1)
                     {
                         heals += 1;
@@ -992,7 +1063,9 @@ pub fn prepare(cfg: &TvConfig) -> PrepareReport {
 
 /// 回收空闲超过 `max_idle` 的会话。
 pub fn reap_sessions(max_idle: Duration) -> usize {
-    let Ok(mut map) = sessions().lock() else { return 0 };
+    let Ok(mut map) = sessions().lock() else {
+        return 0;
+    };
     let now = Instant::now();
     let keys: Vec<String> = map
         .iter()
@@ -1024,7 +1097,12 @@ pub fn list_categories(cfg: &TvConfig, site: &Site) -> Result<Vec<Category>, Cat
     Ok(cats)
 }
 
-pub fn list_videos(cfg: &TvConfig, site: &Site, cat: &str, page: u32) -> Result<Vec<VideoItem>, CatvodError> {
+pub fn list_videos(
+    cfg: &TvConfig,
+    site: &Site,
+    cat: &str,
+    page: u32,
+) -> Result<Vec<VideoItem>, CatvodError> {
     let class = class_of(site).unwrap_or_default();
     let ext = site.ext_string();
     let call = Call::category_content(class, &ext, cat, &page.to_string(), "");
@@ -1053,7 +1131,12 @@ pub fn get_detail(cfg: &TvConfig, site: &Site, id: &str) -> Result<VideoDetail, 
         .map_err(|e| CatvodError::new(ErrorClass::Parse, site, e.to_string()))
 }
 
-pub fn search(cfg: &TvConfig, site: &Site, keyword: &str, quick: bool) -> Result<Vec<VideoItem>, CatvodError> {
+pub fn search(
+    cfg: &TvConfig,
+    site: &Site,
+    keyword: &str,
+    quick: bool,
+) -> Result<Vec<VideoItem>, CatvodError> {
     let class = class_of(site).unwrap_or_default();
     let ext = site.ext_string();
     let call = Call::search_content(class, &ext, keyword, if quick { "1" } else { "" });
@@ -1076,7 +1159,8 @@ pub fn action(cfg: &TvConfig, site: &Site, action: &str) -> Result<Option<String
     let mut last: Option<JvmError> = None;
     for attempt in 0..2 {
         let (slot, lease, key) = host_for(cfg, site, &class)?;
-        match slot.with(|process| process.call(&call, timeout)) {
+        let outcome = slot.with(|process| process.call(&call, timeout));
+        match outcome {
             Ok(reply) => {
                 host_pool().record_call(reply.ok);
                 drop(lease);
@@ -1102,10 +1186,7 @@ pub fn action(cfg: &TvConfig, site: &Site, action: &str) -> Result<Option<String
                     err,
                     JvmError::Timeout { .. } | JvmError::Exit { .. } | JvmError::Protocol { .. }
                 );
-                let must_evict = matches!(
-                    err,
-                    JvmError::Exit { .. } | JvmError::Protocol { .. }
-                );
+                let must_evict = matches!(err, JvmError::Exit { .. } | JvmError::Protocol { .. });
                 drop(lease);
                 if attempt == 0 && retryable {
                     if must_evict {
@@ -1168,11 +1249,7 @@ impl UiHost {
 /// 把站点绑定到池宿主，作为配置中心 UI 会话（站点带 jar + `csp_Xxx` 才有意义）。
 pub fn open_ui_host(cfg: &TvConfig, site: &Site) -> Result<UiHost, CatvodError> {
     let class = class_of(site).ok_or_else(|| {
-        CatvodError::new(
-            ErrorClass::JvmClassNotFound,
-            site,
-            "无法从 api 推断入口类",
-        )
+        CatvodError::new(ErrorClass::JvmClassNotFound, site, "无法从 api 推断入口类")
     })?;
     let ext = site.ext_string();
     let (slot, lease, _key) = host_for(cfg, site, &class)?;
@@ -1289,9 +1366,12 @@ pub fn describe(cfg: &TvConfig, site: &Site) -> Value {
     if can_handle(site) {
         if let Ok(loaded) = load_jar(cfg, site) {
             let key = PoolKey::new(loaded.path.display().to_string(), &site.ext_string());
-            out["cached"] = Value::Bool(true);
+            out["cached"] = Value::Bool(loaded.from_cache);
             out["path"] = Value::String(loaded.path.display().to_string());
             out["key"] = Value::String(format!("{}#{}", key.jar, key.ext_hash));
+            // 基线只记 md5/sha 与结果，不落 jar URL（describe 的 jar 字段由调用方决定是否展示）。
+            out["md5"] = Value::String(loaded.md5.clone());
+            out["bytes"] = Value::Number(loaded.bytes.into());
         }
     }
     out
@@ -1301,9 +1381,17 @@ pub fn describe(cfg: &TvConfig, site: &Site) -> Value {
 mod tests {
     use super::*;
 
-    /// 全局清单是进程级单例，两个断言必须放在同一个测试里，否则并行测试会互相污染。
+    /// 全局清单是进程级单例；涉及诊断计数的用例串行执行，否则并行测试会互相清空。
+    fn diag_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
-    fn diag_records_only_class_not_found() {
+    fn diag_records_primitives_from_linkage_errors() {
+        let _guard = diag_guard();
         vbox_jvm::diag::reset();
         let site = Site::default();
 
@@ -1314,22 +1402,34 @@ mod tests {
         let mapped = map_err(&site, missing);
         assert_eq!(mapped.class, ErrorClass::JvmClassNotFound);
 
+        // 旧宿主/第三方包装把链接错误归到 spider_threw 时也要兜住（详情里能解析）。
         let other = JvmError::Spider {
             code: "spider_threw".to_string(),
             detail: "java.lang.ClassNotFoundException: ignored.Cls".to_string(),
         };
         let _ = map_err(&site, other);
 
-        let rows = vbox_jvm::missing_classes();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].class, "android.util.SomeMissingThing");
-        assert_eq!(rows[0].hits, 1);
+        let method = JvmError::Spider {
+            code: "method_missing".to_string(),
+            detail: "java.lang.NoSuchMethodError: android.os.Handler.foo()V".to_string(),
+        };
+        let mapped = map_err(&site, method);
+        assert_eq!(mapped.class, ErrorClass::JvmMethodMissing);
+
+        let rows = vbox_jvm::missing_primitives();
+        assert!(rows.iter().any(|r| r.kind == vbox_jvm::PrimitiveKind::Class
+            && r.key == "android.util.SomeMissingThing"));
+        assert!(rows
+            .iter()
+            .any(|r| r.kind == vbox_jvm::PrimitiveKind::Method
+                && r.key == "android.os.Handler.foo()V"));
         vbox_jvm::diag::reset();
     }
 
     /// 加固壳的 shim 失败（native 方法缺实现、System.load 解不了加密 so）统一归 shell_unsupported。
     #[test]
     fn unsatisfied_link_maps_to_shell_unsupported() {
+        let _guard = diag_guard();
         let site = Site::default();
         let cases = [
             (

@@ -148,7 +148,7 @@ fn parse_video_list(value: &Value) -> Vec<VideoItem> {
                 name,
                 cover: str_field(item, "vod_pic"),
                 remark: str_field(item, "vod_remarks"),
-            
+
                 action: None,
                 tag: None,
             })
@@ -214,20 +214,11 @@ fn parse_episodes(item: &Value) -> Vec<EpisodeGroup> {
                 .map(|arr| {
                     arr.iter()
                         .filter_map(|ep| {
-                            let title = ep
-                                .get("title")
-                                .map(|v| v.text())
-                                .unwrap_or_default();
+                            let title = ep.get("title").map(|v| v.text()).unwrap_or_default();
                             // drpy 的集数 url 既可能是字符串，也可能是数字 id；
                             // 只认 as_str 会把数字 id 静默丢掉，整组变空。
-                            let url = ep
-                                .get("url")
-                                .map(|v| v.text())
-                                .filter(|s| !s.is_empty())?;
-                            Some(Episode {
-                                title,
-                                url,
-                            })
+                            let url = ep.get("url").map(|v| v.text()).filter(|s| !s.is_empty())?;
+                            Some(Episode { title, url })
                         })
                         .collect()
                 })

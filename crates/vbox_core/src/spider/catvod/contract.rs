@@ -5,7 +5,6 @@
 //! - [`ErrorClass`]：失败分类（所有未覆盖路径必须可读、可分类）
 //! - [`JarSpec`]：站点 `jar` 字段的解析结果（`;md5;` 校验、`img+` 伪装）
 
-
 use crate::error::{CoreError, Result};
 use crate::model::Site;
 
@@ -302,7 +301,8 @@ impl ErrorClass {
             ErrorClass::PanCookieRequired => "网盘需要登录 Cookie",
             ErrorClass::LiveFetch => "直播源加载失败",
             ErrorClass::PlayParse => "解析播放地址失败",
-            ErrorClass::AuxFetch => "EPG/字幕加载失败",        }
+            ErrorClass::AuxFetch => "EPG/字幕加载失败",
+        }
     }
 
     /// 面向用户的建议动作。
@@ -323,11 +323,15 @@ impl ErrorClass {
             ErrorClass::NetworkTimeout => "稍后重试或换镜像",
             ErrorClass::NetworkTls => "检查系统时间/证书，或换镜像",
             ErrorClass::PanShareUnavailable => "换一个分享链接/线路，或联系分享者更新",
-            ErrorClass::PanCookieRequired => "在「云盘 → 右上角账号管理」登录，或在站点 ext 中配置对应网盘的 Cookie 后重试",
+            ErrorClass::PanCookieRequired => {
+                "在「云盘 → 右上角账号管理」登录，或在站点 ext 中配置对应网盘的 Cookie 后重试"
+            }
             ErrorClass::LiveFetch => "检查订阅地址/格式与网络后重试",
             ErrorClass::PlayParse => "换解析器/换线路，或检查解析器配置",
             ErrorClass::AuxFetch => "检查地址与网络后重试",
-            ErrorClass::JvmClassNotFound => "换用其他站点，或在设置里更新订阅（该 jar 可能已改类名）",
+            ErrorClass::JvmClassNotFound => {
+                "换用其他站点，或在设置里更新订阅（该 jar 可能已改类名）"
+            }
             ErrorClass::JvmInitFailed => "检查站点 ext 配置；仍失败则换用其他站点",
             ErrorClass::JvmMethodMissing => "该站点不支持此操作，换用其他站点",
             ErrorClass::JvmBadArgs => "检查站点配置后重试，或换用其他站点",
@@ -384,7 +388,10 @@ impl ErrorClass {
 pub fn describe_error(message: &str) -> Option<ErrorText> {
     let class = ErrorClass::detect(message)?;
     let code = class.code();
-    let rest = message.split_once(code).map(|(_, after)| after).unwrap_or("");
+    let rest = message
+        .split_once(code)
+        .map(|(_, after)| after)
+        .unwrap_or("");
     let detail = rest
         .trim_start_matches([':', '：', ' ', '\t', '-', '—'])
         .trim()
@@ -425,7 +432,6 @@ impl CatvodError {
             detail: detail.into(),
         }
     }
-
 
     /// 附带触发错误的 jar 字段原文（loader 层使用）。
     pub fn with_jar(mut self, jar: impl Into<String>) -> Self {
@@ -553,9 +559,10 @@ mod tests {
 
     #[test]
     fn jar_spec_strips_md5_and_img_prefix() {
-        let spec = JarSpec::parse("img+http://a.example/x.jar;md5;ABCDEF0123456789ABCDEF0123456789")
-            .unwrap()
-            .unwrap();
+        let spec =
+            JarSpec::parse("img+http://a.example/x.jar;md5;ABCDEF0123456789ABCDEF0123456789")
+                .unwrap()
+                .unwrap();
         assert_eq!(spec.url, "http://a.example/x.jar");
         assert!(spec.disguised);
         assert_eq!(
@@ -569,8 +576,7 @@ mod tests {
     fn jar_spec_rejects_bad_md5() {
         // 旧行为把「;md5;notahash」留在 URL 里，最终表现为下游 404；
         // 新契约要求在解析阶段直接报配置错误（集成测试同时覆盖错误文案）。
-        let err = JarSpec::parse("http://a/x.jar;md5;notahash")
-            .expect_err("非法 md5 段必须报错");
+        let err = JarSpec::parse("http://a/x.jar;md5;notahash").expect_err("非法 md5 段必须报错");
         assert!(err.to_string().contains("md5 非法"), "{err}");
     }
 
@@ -614,12 +620,18 @@ mod tests {
             ErrorClass::classify_pan_error(&cookie),
             Some(ErrorClass::PanCookieRequired)
         );
-        let gone = CoreError::Api { code: 41006, msg: "分享不存在".into() };
+        let gone = CoreError::Api {
+            code: 41006,
+            msg: "分享不存在".into(),
+        };
         assert_eq!(
             ErrorClass::classify_pan_error(&gone),
             Some(ErrorClass::PanShareUnavailable)
         );
-        let other = CoreError::Api { code: 500, msg: "internal".into() };
+        let other = CoreError::Api {
+            code: 500,
+            msg: "internal".into(),
+        };
         assert_eq!(ErrorClass::classify_pan_error(&other), None);
     }
 
@@ -667,7 +679,11 @@ mod describe_tests {
             assert!(!c.action().trim().is_empty(), "{:?}", c);
             assert!(!c.hint().trim().is_empty(), "{:?}", c);
         }
-        assert_eq!(seen.len(), 30, "ErrorClass::ALL 的条目数应与 errorClass 全量表一致");
+        assert_eq!(
+            seen.len(),
+            30,
+            "ErrorClass::ALL 的条目数应与 errorClass 全量表一致"
+        );
     }
 
     #[test]

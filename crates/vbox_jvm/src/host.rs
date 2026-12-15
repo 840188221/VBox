@@ -85,14 +85,20 @@ mod kill_job {
 
     #[link(name = "kernel32")]
     extern "system" {
-        fn CreateJobObjectW(attributes: *mut core::ffi::c_void, name: *const u16) -> *mut core::ffi::c_void;
+        fn CreateJobObjectW(
+            attributes: *mut core::ffi::c_void,
+            name: *const u16,
+        ) -> *mut core::ffi::c_void;
         fn SetInformationJobObject(
             job: *mut core::ffi::c_void,
             class: i32,
             info: *mut core::ffi::c_void,
             len: u32,
         ) -> i32;
-        fn AssignProcessToJobObject(job: *mut core::ffi::c_void, process: *mut core::ffi::c_void) -> i32;
+        fn AssignProcessToJobObject(
+            job: *mut core::ffi::c_void,
+            process: *mut core::ffi::c_void,
+        ) -> i32;
     }
 
     fn create() -> Option<usize> {
@@ -128,7 +134,10 @@ mod kill_job {
     pub fn adopt(child: &Child) {
         let Some(job) = job() else { return };
         unsafe {
-            let _ = AssignProcessToJobObject(job as *mut core::ffi::c_void, child.as_raw_handle() as *mut core::ffi::c_void);
+            let _ = AssignProcessToJobObject(
+                job as *mut core::ffi::c_void,
+                child.as_raw_handle() as *mut core::ffi::c_void,
+            );
         }
     }
 }
@@ -137,7 +146,6 @@ mod kill_job {
 mod kill_job {
     pub fn adopt(_child: &std::process::Child) {}
 }
-
 
 /// 拉起宿主的参数。
 #[derive(Debug, Clone)]
@@ -162,7 +170,12 @@ impl HostOptions {
         // 冷启动（首次解密 / dex 转换 / 补资源）可能远慢于常规 10s：
         // 用环境变量放宽等待，避免 Rust 侧在 shell 转换阶段把宿主 kill 掉（表现为 exit -1 截断）。
         let start_timeout = match std::env::var("VBOX_JVM_START_TIMEOUT_SECS") {
-            Ok(v) => v.trim().parse::<u64>().ok().map(Duration::from_secs).unwrap_or(Duration::from_secs(300)),
+            Ok(v) => v
+                .trim()
+                .parse::<u64>()
+                .ok()
+                .map(Duration::from_secs)
+                .unwrap_or(Duration::from_secs(300)),
             Err(_) => Duration::from_secs(300),
         };
         HostOptions {
@@ -193,7 +206,6 @@ impl HostOptions {
         self.call_timeout = timeout;
         self
     }
-
 }
 
 /// 一次方法调用。`args[0]` 是 ext（`init` 消费），真实参数从下标 1 开始。
@@ -206,7 +218,11 @@ pub struct Call {
 
 impl Call {
     pub fn new(class: impl Into<String>, method: impl Into<String>, args: Vec<String>) -> Self {
-        Call { class: class.into(), method: method.into(), args }
+        Call {
+            class: class.into(),
+            method: method.into(),
+            args,
+        }
     }
 
     pub fn home_content(class: impl Into<String>, ext: &str) -> Self {
@@ -223,7 +239,12 @@ impl Call {
         Call::new(
             class,
             "categoryContent",
-            vec![ext.to_string(), filter.to_string(), page.to_string(), extend.to_string()],
+            vec![
+                ext.to_string(),
+                filter.to_string(),
+                page.to_string(),
+                extend.to_string(),
+            ],
         )
     }
 
@@ -232,7 +253,11 @@ impl Call {
     }
 
     pub fn search_content(class: impl Into<String>, ext: &str, keyword: &str, quick: &str) -> Self {
-        Call::new(class, "searchContent", vec![ext.to_string(), keyword.to_string(), quick.to_string()])
+        Call::new(
+            class,
+            "searchContent",
+            vec![ext.to_string(), keyword.to_string(), quick.to_string()],
+        )
     }
 
     /// 列表项按钮动作（TVBox `GridFragment`：`video.action != null` → `spider.action(action)`）。
@@ -278,16 +303,15 @@ pub struct Reply {
     pub elapsed: Duration,
     /// 宿主给出的稳定错误码（成功时为 `None`）。
     pub code: Option<String>,
+    /// 本次调用命中过的兼容层替代值（空 = 完整路径）。
+    pub missing: Vec<String>,
 }
 
 impl Reply {
     pub fn data_json(&self) -> Result<serde_json::Value> {
         if !self.ok {
             return Err(JvmError::Spider {
-                code: self
-                    .code
-                    .clone()
-                    .unwrap_or_else(|| "spider_threw".into()),
+                code: self.code.clone().unwrap_or_else(|| "spider_threw".into()),
                 detail: self.data.clone(),
             });
         }
@@ -413,7 +437,10 @@ fn pick_work_dir(preferred: &std::path::Path) -> std::io::Result<(PathBuf, PathB
         }
     }
     Err(last.unwrap_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::PermissionDenied, "没有可写的宿主工作目录")
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "没有可写的宿主工作目录",
+        )
     }))
 }
 
@@ -439,7 +466,9 @@ impl HostProcess {
     /// 拉起宿主并等 `__ping__` 通过（`setupEnv` 已完成）。
     pub fn spawn(rt: &Runtime, opts: &HostOptions) -> Result<HostProcess> {
         if opts.jars.is_empty() {
-            return Err(JvmError::Protocol { line: "HostOptions.jars 为空".into() });
+            return Err(JvmError::Protocol {
+                line: "HostOptions.jars 为空".into(),
+            });
         }
         rt.validate()?;
         // dex 样本先转成 class（按 sha256 缓存，二次进源零等待）。
@@ -502,7 +531,8 @@ impl HostProcess {
             shim_paths.push(rt.shell_shim_jar());
         }
         shim_paths.extend(opts.shims.iter().cloned());
-        let classpath = rt.classpath_with_shims(shim_paths.iter().map(|p| p.as_path()).collect())?;
+        let classpath =
+            rt.classpath_with_shims(shim_paths.iter().map(|p| p.as_path()).collect())?;
         let mut args = default_jvm_args(opts.heap_mb);
         args.extend(opts.extra_jvm_args.iter().cloned());
         args.push("-cp".into());
@@ -585,7 +615,10 @@ impl HostProcess {
         // 后端（dynarmic jar 不随包分发，缺类时桥会自己回退，但先钉住省一次异常探测）。
         args.insert(
             0,
-            format!("-Dtvbox.d2j.cache={}", work.join("runtime-dex").to_string_lossy()),
+            format!(
+                "-Dtvbox.d2j.cache={}",
+                work.join("runtime-dex").to_string_lossy()
+            ),
         );
         // 壳内的 dalvik.system.BaseDexClassLoader 需要「自带 dex2jar」才能转换解密出来的裸 dex。
         if let Some(java) = rt.java_bin().to_str() {
@@ -614,7 +647,10 @@ impl HostProcess {
             // 壳内层代码会 System.exit(0)（防调试/配置为空路径）；常驻宿主必须拦下来。
             args.insert(0, "-Dtvbox.blockExit=true".to_string());
             args.insert(0, "-Djava.security.manager=allow".to_string());
-            if std::env::var("VBOX_SHELL_SHIM_DEBUG").map(|v| v == "1").unwrap_or(false) {
+            if std::env::var("VBOX_SHELL_SHIM_DEBUG")
+                .map(|v| v == "1")
+                .unwrap_or(false)
+            {
                 args.insert(0, "-Dtvbox.shellShim.debug=true".to_string());
             }
         }
@@ -622,18 +658,27 @@ impl HostProcess {
         let _ = std::fs::create_dir_all(host_root.join("tmp"));
         args.insert(
             0,
-            format!("-Djava.io.tmpdir={}", host_root.join("tmp").to_string_lossy()),
+            format!(
+                "-Djava.io.tmpdir={}",
+                host_root.join("tmp").to_string_lossy()
+            ),
         );
         args.insert(
             0,
-            format!("-Dtvbox.native.work={}", host_root.join("native").to_string_lossy()),
+            format!(
+                "-Dtvbox.native.work={}",
+                host_root.join("native").to_string_lossy()
+            ),
         );
         // 加固壳 jar 内自带 ARM .so 时，SpiderHost 走「静态改写」路径（nativeJarOf →
         // prepareNativeBridge）；这条路径要求 tvbox.native.patch 指向可写目录，
         // 否则改写产物不生成、classpath 里没有覆盖目录 → 仍走原始 DexNative（加载 ARM .so 失败）。
         args.insert(
             0,
-            format!("-Dtvbox.native.patch={}", host_root.join("native-patch").to_string_lossy()),
+            format!(
+                "-Dtvbox.native.patch={}",
+                host_root.join("native-patch").to_string_lossy()
+            ),
         );
         // 加固壳首次解密成功后：Java 侧（BaseDexClassLoader）把内层 jar 导出到
         // `<work>/inner-payload-*.jar`，Rust 侧 `harvest_payload()` 自动安装成
@@ -651,10 +696,7 @@ impl HostProcess {
             Some(path)
         };
         if let Some(out) = payload_out.as_ref() {
-            args.insert(
-                0,
-                format!("-Dtvbox.payload.out={}", out.to_string_lossy()),
-            );
+            args.insert(0, format!("-Dtvbox.payload.out={}", out.to_string_lossy()));
         }
         if let Some(trusted) = trusted_payload.as_ref() {
             args.insert(
@@ -670,8 +712,16 @@ impl HostProcess {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "dynarmic".to_string());
         args.insert(0, format!("-Dtvbox.native.backend={backend}"));
-        if std::env::var("VBOX_JVM_DEBUG_CMD").map(|v| v == "1").unwrap_or(false) {
-            eprintln!("[jvm-debug] cwd={} java={} args={:?}", work.display(), rt.java_bin().display(), args);
+        if std::env::var("VBOX_JVM_DEBUG_CMD")
+            .map(|v| v == "1")
+            .unwrap_or(false)
+        {
+            eprintln!(
+                "[jvm-debug] cwd={} java={} args={:?}",
+                work.display(),
+                rt.java_bin().display(),
+                args
+            );
         }
         let java = rt.java_runtime()?.java;
         let java_display = java.display().to_string();
@@ -687,18 +737,20 @@ impl HostProcess {
             .map_err(|e| {
                 JvmError::Io(std::io::Error::new(
                     e.kind(),
-                    format!(
-                        "拉起 {} 失败（cwd={}）：{e}",
-                        java_display,
-                        work.display()
-                    ),
+                    format!("拉起 {} 失败（cwd={}）：{e}", java_display, work.display()),
                 ))
             })?;
         // 挂进「随 App 一起死」的作业对象（必须在 take(stdin) 之前，句柄仍可用）。
         kill_job::adopt(&child);
-        let stdin = child.stdin.take().ok_or_else(|| JvmError::Protocol { line: "stdin 未捕获".into() })?;
-        let stdout = child.stdout.take().ok_or_else(|| JvmError::Protocol { line: "stdout 未捕获".into() })?;
-        let stderr_pipe = child.stderr.take().ok_or_else(|| JvmError::Protocol { line: "stderr 未捕获".into() })?;
+        let stdin = child.stdin.take().ok_or_else(|| JvmError::Protocol {
+            line: "stdin 未捕获".into(),
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| JvmError::Protocol {
+            line: "stdout 未捕获".into(),
+        })?;
+        let stderr_pipe = child.stderr.take().ok_or_else(|| JvmError::Protocol {
+            line: "stderr 未捕获".into(),
+        })?;
 
         // 信封派发线程：宿主是 24 线程池，回信乱序；这里按 `id` 找到各自的等待者。
         // 顺序/串行假设一旦成立，多个站点就能共用同一个常驻宿主（冷启动只付一次）。
@@ -709,7 +761,9 @@ impl HostProcess {
         let dead_reader = Arc::clone(&dead);
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(|l| l.ok()) {
-                let Some(env) = crate::proto::parse_envelope(&line) else { continue };
+                let Some(env) = crate::proto::parse_envelope(&line) else {
+                    continue;
+                };
                 let Some(id) = env.id.clone() else { continue };
                 let waiter = pending_reader
                     .lock()
@@ -786,7 +840,9 @@ impl HostProcess {
         let req = serde_json::json!({"id": id, "className": "", "method": "__ping__", "args": []});
         let env = self.request(&id, &req.to_string(), timeout)?;
         if !env.ok {
-            return Err(JvmError::Protocol { line: format!("__ping__ 失败：{}", env.data) });
+            return Err(JvmError::Protocol {
+                line: format!("__ping__ 失败：{}", env.data),
+            });
         }
         if let Some(pp) = env.pp {
             self.pp.store(u32::from(pp), Ordering::Relaxed);
@@ -797,7 +853,8 @@ impl HostProcess {
     /// 预热：加载蜘蛛类并预建实例（`args[0]` = ext）。
     pub fn warm(&self, class: &str, ext: &str, timeout: Duration) -> Result<()> {
         let id = self.next_id_string();
-        let req = serde_json::json!({"id": id, "className": class, "method": "__warm__", "args": [ext]});
+        let req =
+            serde_json::json!({"id": id, "className": class, "method": "__warm__", "args": [ext]});
         let env = self.request(&id, &req.to_string(), timeout)?;
         if !env.ok {
             return Err(JvmError::Spider {
@@ -822,18 +879,27 @@ impl HostProcess {
             "method": call.method,
             "args": call.args,
         });
-        let env = self.request(&id, &req.to_string(), timeout)?;
+        let env = match self.request(&id, &req.to_string(), timeout) {
+            Ok(env) => env,
+            Err(err) => {
+                crate::telemetry::note_outcome(&self.jar_sha, false, None, &[]);
+                return Err(err);
+            }
+        };
         let elapsed = started.elapsed();
         if let Some(pp) = env.pp {
             self.pp.store(u32::from(pp), Ordering::Relaxed);
         }
         let code = env.err.as_ref().map(|e| e.code.clone());
+        // 兼容性结果在这里统一落账：CLI 与 vbox_core 都走 `call`，不会漏记降级/缺口。
+        crate::telemetry::note_outcome(&self.jar_sha, env.ok, code.as_deref(), &env.missing);
         Ok(Reply {
             ok: env.ok,
             data: env.data,
             pp: env.pp,
             elapsed,
             code,
+            missing: env.missing,
         })
     }
 
@@ -842,6 +908,11 @@ impl HostProcess {
             0 => None,
             port => Some(port as u16),
         }
+    }
+
+    /// 这只宿主的 jar 内容 sha256（空 = 启动时取不到）。
+    pub fn jar_sha(&self) -> &str {
+        &self.jar_sha
     }
 
     pub fn is_dead(&self) -> bool {
@@ -921,7 +992,9 @@ impl HostProcess {
     /// 读线程按 `id` 派发（宿主是线程池，回信顺序与请求顺序无关）。
     fn request(&self, id: &str, line: &str, timeout: Duration) -> Result<Envelope> {
         if self.is_dead() {
-            return Err(JvmError::Protocol { line: "宿主已标记死亡".into() });
+            return Err(JvmError::Protocol {
+                line: "宿主已标记死亡".into(),
+            });
         }
         let (tx, rx) = mpsc::channel();
         self.pending
@@ -938,7 +1011,10 @@ impl HostProcess {
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(id);
             self.dead.store(true, Ordering::SeqCst);
-            return Err(JvmError::Exit { code: -1, stderr: format!("stdin 写入失败：{err}") });
+            return Err(JvmError::Exit {
+                code: -1,
+                stderr: format!("stdin 写入失败：{err}"),
+            });
         }
         let deadline = Instant::now() + timeout;
         let env = loop {
@@ -1072,9 +1148,17 @@ mod tests {
         let opts = HostOptions::new(vec![PathBuf::from(jar)]).with_timeout(Duration::from_secs(20));
         let host = HostProcess::spawn(&rt, &opts).expect("拉起宿主失败");
         let reply = host
-            .call(&Call::home_content(class, &sample_ext()), Duration::from_secs(20))
+            .call(
+                &Call::home_content(class, &sample_ext()),
+                Duration::from_secs(20),
+            )
             .expect("调用失败");
-        assert!(reply.ok, "homeContent 失败：{}；stderr：{:?}", reply.data, host.stderr_tail(10));
+        assert!(
+            reply.ok,
+            "homeContent 失败：{}；stderr：{:?}",
+            reply.data,
+            host.stderr_tail(10)
+        );
         assert!(reply.data_json().is_ok(), "返回不是 JSON：{}", reply.data);
         host.shutdown(Duration::from_secs(5));
     }
@@ -1107,7 +1191,10 @@ mod tests {
             }));
         }
         for handle in handles {
-            let ok = handle.join().expect("并发线程 panic").expect("并发调用失败");
+            let ok = handle
+                .join()
+                .expect("并发线程 panic")
+                .expect("并发调用失败");
             assert!(ok, "并发 homeContent 返回失败");
         }
         host.quit(Duration::from_secs(5));

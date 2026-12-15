@@ -172,7 +172,10 @@ impl AliClient {
     /// POST JSON 并解析；Ali 错误为 `{code,message}` 且带 4xx 状态码。
     fn call(&self, path: &str, body: &Value, share_token: Option<&str>) -> Result<Value> {
         let url = format!("{}{path}", self.base);
-        let mut req = self.client.post(&url).header("Content-Type", "application/json");
+        let mut req = self
+            .client
+            .post(&url)
+            .header("Content-Type", "application/json");
         for (k, v) in self.headers(share_token) {
             req = req.header(k, v);
         }
@@ -316,12 +319,7 @@ impl AliClient {
     /// 分享文件下载直链（`get_share_link_download_url`）。
     ///
     /// 匿名请求可用；若服务端要求登录（401/403）且未配置 Cookie，返回明确的配置错误。
-    pub fn download_url(
-        &self,
-        share_id: &str,
-        file_id: &str,
-        share_token: &str,
-    ) -> Result<String> {
+    pub fn download_url(&self, share_id: &str, file_id: &str, share_token: &str) -> Result<String> {
         let v = match self.call(
             "v2/file/get_share_link_download_url",
             &json!({ "share_id": share_id, "file_id": file_id }),
@@ -379,7 +377,10 @@ pub fn pick_play_url(v: &Value) -> Option<String> {
         .and_then(|l| l.as_array())?;
     let mut urls: Vec<(&str, &str)> = Vec::new();
     for item in list {
-        let template = item.get("template_id").and_then(|t| t.as_str()).unwrap_or("");
+        let template = item
+            .get("template_id")
+            .and_then(|t| t.as_str())
+            .unwrap_or("");
         let url = item.get("url").and_then(|u| u.as_str()).unwrap_or("");
         if !url.is_empty() {
             urls.push((template, url));
@@ -407,7 +408,8 @@ mod tests {
     const LIST2_JSON: &str = r#"{"items":[
         {"file_id":"f2","file_name":"readme.txt","type":"file","size":8}
     ],"next_marker":""}"#;
-    const DOWNLOAD_JSON: &str = r#"{"url":"https://cdn.test/ali/file.mp4","expiration":"2026-11-11T20:00:00Z"}"#;
+    const DOWNLOAD_JSON: &str =
+        r#"{"url":"https://cdn.test/ali/file.mp4","expiration":"2026-11-11T20:00:00Z"}"#;
     const PLAY_JSON: &str = r#"{"video_preview_play_info":{"live_transcoding_task_list":[
         {"template_id":"LD","url":"https://cdn.test/ld.m3u8"},
         {"template_id":"FHD","url":"https://cdn.test/fhd.m3u8"},
@@ -438,12 +440,18 @@ mod tests {
     #[test]
     fn play_url_prefers_uhd() {
         let v: Value = serde_json::from_str(PLAY_JSON).unwrap();
-        assert_eq!(pick_play_url(&v).as_deref(), Some("https://cdn.test/uhd.m3u8"));
+        assert_eq!(
+            pick_play_url(&v).as_deref(),
+            Some("https://cdn.test/uhd.m3u8")
+        );
         let v2: Value = serde_json::from_str(
             r#"{"video_preview_play_info":{"live_transcoding_task_list":[{"template_id":"HD","url":"https://cdn.test/hd.m3u8"},{"template_id":"SD","url":"https://cdn.test/sd.m3u8"}]}}"#,
         )
         .unwrap();
-        assert_eq!(pick_play_url(&v2).as_deref(), Some("https://cdn.test/hd.m3u8"));
+        assert_eq!(
+            pick_play_url(&v2).as_deref(),
+            Some("https://cdn.test/hd.m3u8")
+        );
         assert_eq!(pick_play_url(&json!({})), None);
     }
 

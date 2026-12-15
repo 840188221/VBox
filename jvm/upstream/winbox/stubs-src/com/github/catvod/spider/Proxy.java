@@ -109,6 +109,16 @@ public final class Proxy {
         return "http://127.0.0.1:" + (hostPort > 0 ? hostPort : getPort());
     }
 
+    /** 兼容别名：本地代理根地址（桌面本机 = 唯一的 local）。 */
+    public static String localProxyUrl() {
+        return getUrl(true);
+    }
+
+    /** 兼容别名：反射代理入口（宿主 `/proxy` 路由）。 */
+    public static String getReflectionUrl() {
+        return getUrl(true) + "/proxy";
+    }
+
     /**
      * 生成站点播放地址：{@code <base>/proxy?do=<key>}。
      *

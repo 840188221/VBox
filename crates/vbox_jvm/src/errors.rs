@@ -22,10 +22,7 @@ pub enum JvmError {
     Protocol { line: String },
 
     #[error("蜘蛛失败（{code}）：{detail}")]
-    Spider {
-        code: String,
-        detail: String,
-    },
+    Spider { code: String, detail: String },
 
     #[error("dex 转 jar 失败：{detail}")]
     DexConvert { detail: String },

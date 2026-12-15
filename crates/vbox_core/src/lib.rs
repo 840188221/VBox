@@ -11,8 +11,8 @@
 // ---- 基础层 ----
 pub mod cloudplay; // 云盘分享 → 播放直链（W14 P3：搜索结果播放链路） // 云盘聚合搜索（W14：Telegram / PanSou 多源聚合）
 pub mod cloudsearch;
-pub mod danmaku; // 弹幕获取（B 站 / 通用）与 ASS 生成
 pub mod crypto; // 配置解密（2423 / ;pk; / Base64 包装）
+pub mod danmaku; // 弹幕获取（B 站 / 通用）与 ASS 生成
 pub mod drive; // 云盘只读管理（W14 P2：个人网盘列目录 / 下载直链）
 pub mod error; // 统一错误类型
 pub mod http; // 带 rules 的客户端

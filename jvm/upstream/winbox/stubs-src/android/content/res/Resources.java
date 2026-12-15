@@ -71,13 +71,16 @@ public class Resources {
 
     public android.util.DisplayMetrics getDisplayMetrics() { return new android.util.DisplayMetrics(); }
 
-    public float getDimension(int id) { return 0f; }
-
-    public int getDimensionPixelSize(int id) { return 0; }
+    public float getDimension(int id) { return 0f; }    public int getDimensionPixelSize(int id) { return 0; }
 
     public int getDimensionPixelOffset(int id) { return 0; }
 
     public int getColor(int id) { return 0; }
+
+    /** AOSP：按 density 选资源；桌面没有 density 资源，退化为 getDrawable。 */
+    public android.graphics.drawable.Drawable getDrawableForDensity(int id, int density, Theme theme) {
+        return getDrawable(id);
+    }
 
     public int getColor(int id, Theme theme) { return 0; }
 
