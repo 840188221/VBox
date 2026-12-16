@@ -14,6 +14,8 @@
   /* 标题掺 22% 主题色：只靠灰阶分不出"标题"和"正文"，色相能分出来 */
   color: var(--text-strong);
   letter-spacing: 0.1px;
+  text-decoration: none;
+  border-bottom: 0;
 }
 
 .settings-page .field-control {
@@ -28,7 +30,7 @@
 }
 
 .settings-page .switch-label {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-muted);
 }
 
@@ -66,6 +68,59 @@
 /* 分区头：统一底距；带右侧操作按钮的头（用 .section-head-text 包裹标题）自动切两端布局 */
 .settings-page .section-head {
   margin-bottom: var(--space-3);
+  border-bottom: 0;
+}
+
+.settings-page .section-heading {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* 分区标题旁的长说明入口：默认只显示「说明」按钮，点击查看完整解释 */
+.settings-page .help-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex: none;
+  line-height: 1;
+  /* 汉字字形在行框内视觉偏下约 1px，补偿后与标题文字同轴 */
+  transform: translateY(1px);
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.settings-page .help-button:hover {
+  background: var(--fill-1, var(--surface-2));
+  color: var(--accent);
+}
+
+.settings-page .help-button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.settings-help-popover .help-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--fs-meta);
+  line-height: 1.65;
+  color: var(--text-regular);
+}
+
+.settings-help-popover .help-content p {
+  margin: 0;
 }
 
 .settings-page .section-head:has(.section-head-text) {
@@ -85,8 +140,10 @@
 /* 分区尾注 */
 .settings-page .section-note {
   margin: var(--space-3) 0 0;
-  font-size: 12px;
-  color: var(--text-faint);
+  max-width: 60ch;
+  font-size: var(--fs-meta);
+  line-height: 1.65;
+  color: var(--text-muted);
 }
 
 /* 字段：标签 + 控件纵向排列，统一上下间距；
@@ -112,13 +169,151 @@
 
 .settings-page .field-hint {
   margin: var(--space-2) 0 0;
-  font-size: 11.5px;
-  color: var(--text-faint);
-  word-break: break-all;
+  max-width: 60ch;
+  font-size: var(--fs-meta);
+  line-height: 1.65;
+  color: var(--text-muted);
+  word-break: break-word;
 }
 
 .settings-page .field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: var(--space-3);
+}
+
+/* 设置页下拉框统一宽度：与云盘搜索的优先级下拉保持一致 */
+.settings-page .field-grid--fixed {
+  grid-template-columns: repeat(auto-fill, 240px);
+}
+
+/* —— 设置行：一行一个决定（名称 / 说明 / 控件），上下对齐便于扫读 —— */
+.settings-page .setting-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-page .setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-lighter);
+}
+
+.settings-page .setting-row:first-child {
+  padding-top: 0;
+}
+
+.settings-page .setting-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.settings-page .setting-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.settings-page .setting-row__label {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.settings-page .setting-row__hint {
+  margin: 0;
+  max-width: 60ch;
+  font-size: var(--fs-meta);
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.settings-page .setting-row__control {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  width: min(280px, 40%);
+}
+
+.settings-page .setting-row__control .el-select,
+.settings-page .setting-row__control .el-input-number,
+.settings-page .setting-row__control .el-input {
+  width: 100%;
+}
+
+/* 开关 / 单个按钮这类控件不需要占满一列 */
+.settings-page .setting-row--toggle .setting-row__control,
+.settings-page .setting-row--action .setting-row__control {
+  width: auto;
+}
+
+.settings-page .setting-row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.settings-page .setting-row--stacked .setting-row__control {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+@media (max-width: 720px) {
+  .settings-page .setting-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+
+  .settings-page .setting-row__control {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+/* —— 展开后的详情：键值两列，长链接换行而不是撑破 —— */
+.settings-page .detail-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.settings-page .detail-grid dt {
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+
+.settings-page .detail-grid dd {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  color: var(--text-regular);
+  overflow-wrap: anywhere;
+}
+
+/* 折叠区标题（高级 / 详情）——比卡片标题弱一档，但仍是可读的深色锚点 */
+.settings-page .detail-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-regular);
+}
+
+.settings-page .settings-empty {
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px dashed var(--edge);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+  text-align: center;
 }

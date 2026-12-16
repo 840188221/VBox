@@ -544,7 +544,7 @@ impl HostProcess {
         // 「Go 兼容服务」：aowu 这类 jar 的载荷会生成 http://127.0.0.1:2626/proxyurl/<token>，
         // Android 上由 jar 内 Go 管理器还原成真实 CDN 地址；桌面在 Rust 进程内起等价服务，
         // 把端口注入宿主，供 stubs 的 com.github.catvod.spider.Proxy 拼出可播放地址。
-        // 关闭方式：VBOX_PROXYURL_SERVICE=0（或设置页关闭）。
+        // 关闭方式：VBOX_PROXYURL_SERVICE=0。
         if crate::proxyurl::is_enabled() {
             let wanted = crate::proxyurl::default_port();
             match crate::proxyurl::ensure(wanted) {

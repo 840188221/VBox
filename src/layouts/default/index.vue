@@ -61,6 +61,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 <template>
   <div class="app-shell">
+    <!-- 背景层：视频洞只在这层挖，内容层（包括插件 iframe）不会被一起裁掉，
+         这样插件可以在 mpv 画面上叠加自己的 DOM UI。 -->
+    <div class="app-backdrop" aria-hidden="true" />
     <TitleBar />
     <div class="app-body">
       <SideNav />
@@ -95,17 +98,28 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 <style scoped>
 /* 外壳统一底色；内容区仅用更深的底色区分层级 */
-/* 播放时 .app-shell 用 evenodd clip-path 挖出播放器「视频洞」：
+/* 播放时 .app-backdrop / .app-content::before 用 evenodd clip-path 挖出播放器「视频洞」：
    - html/body/#app 透明（base.css），洞内不绘制任何内容 → 露出下层 libmpv 原生子窗口；
    - 洞外仍由 --shell-bg / --content-bg 正常绘制，窗口观感不变；
-   - 变量由 usePlayer 以 CSS 像素 / 视口坐标写入 documentElement，默认 0（无洞）。 */
+   - 变量由 usePlayer 以 CSS 像素 / 视口坐标写入 documentElement，默认 0（无洞）；
+   - 洞不再裁整个 .app-shell：侧栏/内容/插件 iframe 都绘制在背景层之上，
+     视频区域里的插件 DOM（信息流文案、点赞等）可以正常叠加。 */
 .app-shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100vh;
   width: 100vw;
   overflow: hidden;
+  background: transparent;
+}
+.app-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
   background: var(--shell-bg);
+  transition: var(--transition-color);
   clip-path: polygon(
     evenodd,
     0 0,
@@ -123,11 +137,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .app-body {
+  position: relative;
+  z-index: 1;
   flex: 1;
   display: flex;
   min-height: 0;
   overflow: hidden;
-  background: var(--shell-bg);
+  background: transparent;
 }
 
 .app-main {
@@ -137,7 +153,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--shell-bg);
+  background: transparent;
   transition: var(--transition-color);
 }
 
@@ -146,9 +162,36 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   min-height: 0;
   position: relative;
   overflow: hidden;
-  background: var(--content-bg);
+  isolation: isolate;
+  background: transparent;
   border-top-left-radius: var(--radius-lg);
   border-bottom-left-radius: var(--radius-lg);
   transition: var(--transition-color);
+}
+.app-content::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--content-bg);
+  border-radius: inherit;
+  transition: var(--transition-color);
+  clip-path: polygon(
+    evenodd,
+    0 0,
+    100% 0,
+    100% 100%,
+    0 100%,
+    0 0,
+    var(--vbox-hole-content-x, 0px) var(--vbox-hole-content-y, 0px),
+    var(--vbox-hole-content-x, 0px)
+      calc(var(--vbox-hole-content-y, 0px) + var(--vbox-hole-content-h, 0px)),
+    calc(var(--vbox-hole-content-x, 0px) + var(--vbox-hole-content-w, 0px))
+      calc(var(--vbox-hole-content-y, 0px) + var(--vbox-hole-content-h, 0px)),
+    calc(var(--vbox-hole-content-x, 0px) + var(--vbox-hole-content-w, 0px))
+      var(--vbox-hole-content-y, 0px),
+    var(--vbox-hole-content-x, 0px) var(--vbox-hole-content-y, 0px)
+  );
 }
 </style>

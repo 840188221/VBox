@@ -180,6 +180,10 @@ onMounted(() => {
                 class="health-error-toggle"
                 @click="toggleError(item)"
               >
+                <SolarIcon
+                  :name="expandedErrors.has(itemKey(item)) ? 'alt-arrow-up' : 'alt-arrow-down'"
+                  :size="12"
+                />
                 {{ expandedErrors.has(itemKey(item)) ? '收起' : '展开全部' }}
               </button>
             </div>
@@ -313,9 +317,9 @@ onMounted(() => {
 }
 
 .health-stat-hint {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .health-daily-list {
@@ -448,6 +452,7 @@ onMounted(() => {
 /* 记录多时限制高度在内部滚动：标题与「全部重置」保持可见，页面不被撑得很长 */
 .health-scroll {
   padding-right: var(--space-2);
+  margin-top: -10px;
 }
 
 .health-list {
@@ -456,7 +461,6 @@ onMounted(() => {
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--border-lighter);
 }
 
 .health-row {
@@ -490,8 +494,8 @@ onMounted(() => {
 
 .health-kind {
   flex-shrink: 0;
-  font-size: 11px;
-  color: var(--text-faint);
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .health-name {
@@ -503,7 +507,7 @@ onMounted(() => {
 .health-badge {
   flex-shrink: 0;
   padding: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -517,7 +521,7 @@ onMounted(() => {
 
 .health-meta {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -535,7 +539,7 @@ onMounted(() => {
 
 .health-error {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   color: var(--danger);
   white-space: pre-wrap;
@@ -558,11 +562,14 @@ onMounted(() => {
 }
 
 .health-error-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-top: 2px;
   padding: 0;
   border: 0;
   background: none;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--accent);
   cursor: pointer;
 }

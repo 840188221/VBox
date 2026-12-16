@@ -1,5 +1,6 @@
 // VBox 桌面端 Tauri 应用主体
 mod app_update;
+mod app_plugins;
 mod capture;
 mod commands;
 mod commands_cloud;
@@ -10,7 +11,6 @@ mod embedded_tools;
 mod enhance;
 mod favorites;
 mod ffmpeg_prefs;
-mod go_service;
 mod history;
 mod hls_proxy;
 mod hls_util;
@@ -292,9 +292,18 @@ pub fn run() {
                 download_store.cache_dir().join("hls"),
                 playback_cache.clone(),
             ));
+            // 应用型插件：<app_data_dir>/extensions/<id>/（静态 HTML 站点 + plugin.json），
+            // 数据目录 extensions-data/，启用状态与安装来源 extensions.json。
+            // 先创建 store 并把它会话表句柄交给本地服务，之后再将 store 托管进 Tauri。
+            let ext_store = app_plugins::ExtStore::new(&data_dir);
+            let ext_runtime = ext_store.runtime();
 
             // 本地 /file、/proxy、/hls 服务（等价 TVBox 9978 的最小集合 + HLS 代理）
-            match local_server::start(data_dir.join("clan"), hls_proxy.clone()) {
+            match local_server::start_with_plugins(
+                data_dir.join("clan"),
+                hls_proxy.clone(),
+                ext_runtime,
+            ) {
                 Ok(server) => {
                     if let Ok(mut slot) = state.local_base.lock() {
                         *slot = Some(server.base_url.clone());
@@ -336,16 +345,11 @@ pub fn run() {
             // 之后和用户插件一样扫描、校验、启用、选预设。
             let _ = plugins::install_bundled_plugin(app.handle());
 
-            // 搜索设置：<app_data_dir>/search.json（跨源搜索线程数），
-            // 缺失或损坏时回退默认值（8 线程）。
-            app.manage(search_prefs::SearchPrefsStore::new(&data_dir));
+            app.manage(ext_store);
 
-            // Go 兼容服务：<app_data_dir>/go-service.json（启用开关 / 端口），
-            // 启动时把配置应用到 vbox_jvm 的进程内 proxyurl 服务（替代 aowu jar 内的
-            // GoManager/MyProxy；无需安装 Go 工具链）。
-            let go_service_store = go_service::GoServiceStore::new(&data_dir);
-            go_service_store.init();
-            app.manage(go_service_store);
+            // 搜索设置：<app_data_dir>/search.json（跨源搜索线程数），
+            // 缺失或损坏时回退默认值（12 线程）。
+            app.manage(search_prefs::SearchPrefsStore::new(&data_dir));
 
             // 源健康度：<app_data_dir>/source_health.db（站点/线路连续失败计数，
             // 供前端变灰、禁用与自动切源）。
@@ -451,11 +455,6 @@ pub fn run() {
             commands::jvm_clear_cache,
             commands::jvm_convert_progress,
             commands::jvm_prepare_progress,
-            // Go 兼容服务（桌面替代 jar 内 GoManager/MyProxy 的本地 proxyurl 服务）
-            go_service::go_service_status,
-            go_service::go_service_set_enabled,
-            go_service::go_service_set_port,
-            go_service::go_service_restart,
             commands::telemetry_status,
             commands::telemetry_export,
             commands::telemetry_issue_url,
@@ -533,6 +532,28 @@ pub fn run() {
             plugins::plugin_set_preset,
             plugins::plugin_open_dir,
             plugins::plugin_open_url,
+            app_plugins::ext_overview,
+            app_plugins::ext_cancel,
+            app_plugins::ext_pick_package,
+            app_plugins::ext_inspect_archive,
+            app_plugins::ext_download,
+            app_plugins::ext_commit,
+            app_plugins::ext_set_enabled,
+            app_plugins::ext_uninstall,
+            app_plugins::ext_open_dir,
+            app_plugins::ext_session_open,
+            app_plugins::ext_session_close,
+            app_plugins::ext_dev_overview,
+            app_plugins::ext_dev_pick,
+            app_plugins::ext_dev_open,
+            app_plugins::ext_dev_refresh,
+            app_plugins::ext_dev_close,
+            app_plugins::ext_net_request,
+            app_plugins::ext_storage_get,
+            app_plugins::ext_storage_set,
+            app_plugins::ext_storage_remove,
+            app_plugins::ext_storage_clear,
+            app_plugins::ext_storage_keys,
             player::player_set_audio_track,
             player::player_set_subtitle_track,
             player::player_add_subtitle,
@@ -546,6 +567,7 @@ pub fn run() {
             player::player_set_chrome_overlay,
             player::player_drag_window,
             player::player_state,
+            player::player_capture_frame,
             player_host::player_stage_state,
             player_host::player_window_set_mode,
             player_host::player_window_settle,

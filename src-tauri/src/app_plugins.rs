@@ -1,0 +1,2594 @@
+// 应用型插件：包校验、本地/网络导入、启停、卸载与总览。
+//
+// 与原有滤镜资源包（plugins.rs）相互独立：
+// - 包目录：<app_data_dir>/extensions/<id>/
+// - 数据目录：<app_data_dir>/extensions-data/<id>/
+// - 状态文件：<app_data_dir>/extensions.json
+//
+// 规范见 docs/plugins/spec.md。本模块只负责“安装与管理”，插件页面的 iframe/SDK
+// 运行时在后续阶段接入。
+
+use base64::Engine as _;
+use semver::{Version, VersionReq};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager, State};
+use url::Url;
+
+pub const SDK_VERSION: &str = "1.0.0";
+
+const ROOT_NAME: &str = "extensions";
+const DATA_ROOT_NAME: &str = "extensions-data";
+const STATE_NAME: &str = "extensions.json";
+const STATE_VERSION: u32 = 1;
+
+const MAX_PACKAGE_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_ENTRIES: usize = 5000;
+const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
+const MAX_ICON_BYTES: u64 = 1024 * 1024;
+const MAX_NAV_ITEMS: usize = 8;
+const MAX_NET_HOSTS: usize = 100;
+
+const PERMISSIONS: &[&str] = &["net", "media", "player", "download", "filters", "storage", "auth"];
+
+/// 明确不允许出现在插件包里的可执行文件 / 原生库 / 安装脚本后缀。
+const BLOCKED_EXTENSIONS: &[&str] = &[
+    "exe", "dll", "so", "dylib", "node", "msi", "msp", "com", "scr", "cpl", "msc", "bat", "cmd",
+    "ps1", "psm1", "psd1", "sh", "bash", "zsh", "fish", "vbs", "vbe", "jse", "ws", "wsf", "wsh",
+    "hta", "lnk", "reg", "jar", "class", "app", "dmg", "pkg", "deb", "rpm", "apk", "ipa", "bin",
+    "elf", "sys", "drv",
+];
+
+/* ---------------- 清单与输出结构 ---------------- */
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ExtManifest {
+    #[serde(default)]
+    manifest_version: u32,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    sdk: String,
+    #[serde(default)]
+    entry: String,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    author: Option<ExtAuthor>,
+    #[serde(default)]
+    homepage: Option<String>,
+    #[serde(default)]
+    license: Option<String>,
+    #[serde(default)]
+    permissions: Vec<String>,
+    #[serde(default)]
+    net: Vec<String>,
+    #[serde(default)]
+    contributes: ExtContributes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ExtAuthor {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ExtContributes {
+    #[serde(default)]
+    nav: Vec<ExtNav>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtNav {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    page: String,
+    #[serde(default = "default_nav_order")]
+    order: i64,
+}
+
+fn default_nav_order() -> i64 {
+    100
+}
+
+impl Default for ExtNav {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            icon: None,
+            page: String::new(),
+            order: default_nav_order(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtDetails {
+    id: String,
+    name: String,
+    version: String,
+    sdk: String,
+    entry: String,
+    /// 图标已转成 data URL（data:image/png;base64,...）。
+    icon: Option<String>,
+    description: String,
+    author: String,
+    author_url: String,
+    homepage: String,
+    license: String,
+    permissions: Vec<String>,
+    net: Vec<String>,
+    nav: Vec<ExtNav>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtPluginInfo {
+    #[serde(flatten)]
+    details: ExtDetails,
+    enabled: bool,
+    installed_at: u64,
+    /// "local" 或安装来源 URL。
+    source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtPreview {
+    /// 提交 / 取消这次导入时使用的临时令牌。
+    token: String,
+    #[serde(flatten)]
+    details: ExtDetails,
+    size: u64,
+    is_update: bool,
+    is_downgrade: bool,
+    old_version: Option<String>,
+    /// 相对已安装版本的“新增”权限（全新安装时为空，页面应展示全部 permissions）。
+    added_permissions: Vec<String>,
+    /// 相对已安装版本的新增主机白名单（全新安装时为空）。
+    added_net: Vec<String>,
+    source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtOverview {
+    root: String,
+    data_root: String,
+    sdk_version: String,
+    /// 启动时设置了 VBOX_DISABLE_APP_PLUGINS=1（安全模式）。
+    disabled: bool,
+    last_error: String,
+    plugins: Vec<ExtPluginInfo>,
+}
+
+/* ---------------- 持久化状态 ---------------- */
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtState {
+    #[serde(default = "state_version")]
+    version: u32,
+    #[serde(default)]
+    plugins: HashMap<String, ExtStateEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtStateEntry {
+    #[serde(default = "default_true")]
+    enabled: bool,
+    #[serde(default)]
+    installed_at: u64,
+    #[serde(default)]
+    source: String,
+}
+
+fn state_version() -> u32 {
+    STATE_VERSION
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for ExtState {
+    fn default() -> Self {
+        Self {
+            version: STATE_VERSION,
+            plugins: HashMap::new(),
+        }
+    }
+}
+
+impl ExtState {
+    fn load(path: &Path) -> Self {
+        let Ok(text) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let mut state: Self = serde_json::from_str(&text).unwrap_or_default();
+        if state.version != STATE_VERSION {
+            state = Self::default();
+        }
+        state
+    }
+
+    fn save(&self, path: &Path) -> Result<(), String> {
+        let data = serde_json::to_string_pretty(self)
+            .map_err(|err| format!("序列化应用插件状态失败: {err}"))?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, data)
+            .map_err(|err| format!("写入应用插件状态失败({}): {err}", tmp.display()))?;
+        match fs::rename(&tmp, path) {
+            Ok(()) => Ok(()),
+            Err(first) => {
+                if fs::remove_file(path).is_ok() && fs::rename(&tmp, path).is_ok() {
+                    return Ok(());
+                }
+                let _ = fs::remove_file(&tmp);
+                Err(format!("保存应用插件状态失败: {first}"))
+            }
+        }
+    }
+}
+
+/* ---------------- 存储 ---------------- */
+
+pub struct ExtStore {
+    root: PathBuf,
+    data_root: PathBuf,
+    state_path: PathBuf,
+    state: Mutex<ExtState>,
+    /// 导入令牌 -> 来源（本地 / URL）。确认安装时写入状态。
+    sources: Mutex<HashMap<String, String>>,
+    runtime: Arc<ExtRuntime>,
+}
+
+impl ExtStore {
+    pub fn new(data_dir: &Path) -> Self {
+        let root = data_dir.join(ROOT_NAME);
+        let data_root = data_dir.join(DATA_ROOT_NAME);
+        let _ = fs::create_dir_all(&root);
+        let _ = fs::create_dir_all(&data_root);
+        let state_path = data_dir.join(STATE_NAME);
+        let state = ExtState::load(&state_path);
+        let store = Self {
+            root,
+            data_root,
+            state_path,
+            state: Mutex::new(state),
+            sources: Mutex::new(HashMap::new()),
+            runtime: Arc::new(ExtRuntime::new()),
+        };
+        store.cleanup_staging();
+        store
+    }
+
+    /// 本地 HTTP 服务与运行时命令共享的会话表。
+    pub fn runtime(&self) -> Arc<ExtRuntime> {
+        Arc::clone(&self.runtime)
+    }
+
+    fn safe_mode() -> bool {
+        std::env::var("VBOX_DISABLE_APP_PLUGINS")
+            .map(|value| value == "1")
+            .unwrap_or(false)
+    }
+
+    /// 启动时清理上次异常退出遗留的临时目录/文件，以及卸载残留的回收站目录。
+    fn cleanup_staging(&self) {
+        for dir in [&self.root, &self.data_root] {
+            let Ok(entries) = fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if name.starts_with(".staging-")
+                    || name.starts_with(".download-")
+                    || name.starts_with(".backup-")
+                    || name.starts_with(".trash-")
+                {
+                    let _ = remove_path(&entry.path());
+                }
+            }
+        }
+    }
+
+    pub fn overview(&self) -> ExtOverview {
+        let safe = Self::safe_mode();
+        let state = lock(&self.state).clone();
+        let (plugins, errors) = self.scan_plugins(&state, safe);
+        ExtOverview {
+            root: self.root.to_string_lossy().into_owned(),
+            data_root: self.data_root.to_string_lossy().into_owned(),
+            sdk_version: SDK_VERSION.to_string(),
+            disabled: safe,
+            last_error: errors.join("；"),
+            plugins,
+        }
+    }
+
+    fn scan_plugins(
+        &self,
+        state: &ExtState,
+        safe_mode: bool,
+    ) -> (Vec<ExtPluginInfo>, Vec<String>) {
+        let mut plugins = Vec::new();
+        let mut errors = Vec::new();
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(err) => {
+                errors.push(format!("读取应用插件目录失败: {err}"));
+                return (plugins, errors);
+            }
+        };
+        for entry in entries.flatten() {
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+            if dir_name.starts_with('.') {
+                continue;
+            }
+            let dir = entry.path();
+            // 不跟随目录符号链接，避免把外部目录当成已安装插件。
+            match fs::symlink_metadata(&dir) {
+                Ok(meta) if meta.is_dir() => {}
+                _ => continue,
+            }
+            match self.read_installed(&dir) {
+                Ok((manifest, details)) => {
+                    if manifest.id != dir_name {
+                        errors.push(format!(
+                            "插件目录 {dir_name} 与插件 id {} 不一致",
+                            manifest.id
+                        ));
+                        continue;
+                    }
+                    let saved = state.plugins.get(&manifest.id);
+                    let enabled = saved.map(|entry| entry.enabled).unwrap_or(true) && !safe_mode;
+                    plugins.push(ExtPluginInfo {
+                        details,
+                        enabled,
+                        installed_at: saved.map(|entry| entry.installed_at).unwrap_or(0),
+                        source: saved
+                            .map(|entry| entry.source.clone())
+                            .filter(|source| !source.is_empty())
+                            .unwrap_or_else(|| "local".to_string()),
+                    });
+                }
+                Err(err) => errors.push(format!("{dir_name}: {err}")),
+            }
+        }
+        plugins.sort_by(|a, b| a.details.id.cmp(&b.details.id));
+        (plugins, errors)
+    }
+
+    fn read_installed(&self, dir: &Path) -> Result<(ExtManifest, ExtDetails), String> {
+        let manifest = read_manifest_from_dir(dir)?;
+        let manifest = validate_and_normalize(manifest, Some(dir))?;
+        let details = details_from_manifest(&manifest, dir)?;
+        Ok((manifest, details))
+    }
+
+    fn staging_path(&self, token: &str) -> Result<PathBuf, String> {
+        if token.is_empty()
+            || token.len() > 64
+            || !token
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err("无效的导入令牌".to_string());
+        }
+        Ok(self.root.join(format!(".staging-{token}")))
+    }
+
+    /// 校验并解压本地 `.vboxpkg`，返回待确认的安装信息（不写入最终目录）。
+    pub fn import_local_package(&self, path: &Path) -> Result<ExtPreview, String> {
+        let is_pkg = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("vboxpkg"))
+            .unwrap_or(false);
+        if !is_pkg {
+            return Err("请选择 .vboxpkg 插件包".to_string());
+        }
+        self.stage_from_file(path, "local".to_string())
+    }
+
+    fn stage_from_file(&self, package_path: &Path, source: String) -> Result<ExtPreview, String> {
+        let meta = fs::metadata(package_path)
+            .map_err(|err| format!("读取插件包失败: {err}"))?;
+        if !meta.is_file() {
+            return Err("插件包不是文件".to_string());
+        }
+        if meta.len() > MAX_PACKAGE_BYTES {
+            return Err("插件包不能超过 50 MB".to_string());
+        }
+        let token = next_token();
+        let staging = self.root.join(format!(".staging-{token}"));
+        fs::create_dir_all(&staging).map_err(|err| format!("创建导入临时目录失败: {err}"))?;
+
+        let result = (|| -> Result<ExtPreview, String> {
+            let manifest = extract_package(package_path, &staging)?;
+            let details = details_from_manifest(&manifest, &staging)?;
+            self.build_preview(&manifest, details, meta.len(), token.clone(), source.clone())
+        })();
+
+        match result {
+            Ok(preview) => {
+                lock(&self.sources).insert(token, source);
+                Ok(preview)
+            }
+            Err(err) => {
+                let _ = remove_path(&staging);
+                Err(err)
+            }
+        }
+    }
+
+    fn build_preview(
+        &self,
+        manifest: &ExtManifest,
+        details: ExtDetails,
+        size: u64,
+        token: String,
+        source: String,
+    ) -> Result<ExtPreview, String> {
+        let target = self.root.join(&manifest.id);
+        let is_update = target.is_dir();
+        let old = if is_update {
+            read_manifest_from_dir(&target).ok()
+        } else {
+            None
+        };
+        let old_version = old.as_ref().map(|old| old.version.clone());
+        let is_downgrade = match &old {
+            Some(old) => match (Version::parse(&manifest.version), Version::parse(&old.version)) {
+                (Ok(new), Ok(old)) => new < old,
+                _ => false,
+            },
+            None => false,
+        };
+        let added_permissions = match &old {
+            Some(old) => manifest
+                .permissions
+                .iter()
+                .filter(|permission| !old.permissions.contains(permission))
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        let added_net = match &old {
+            Some(old) => {
+                let known: HashSet<String> = old
+                    .net
+                    .iter()
+                    .map(|host| host.to_ascii_lowercase())
+                    .collect();
+                manifest
+                    .net
+                    .iter()
+                    .filter(|host| !known.contains(&host.to_ascii_lowercase()))
+                    .cloned()
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        Ok(ExtPreview {
+            token,
+            details,
+            size,
+            is_update,
+            is_downgrade,
+            old_version,
+            added_permissions,
+            added_net,
+            source,
+        })
+    }
+
+    fn cancel_staging(&self, token: &str) -> Result<(), String> {
+        let staging = self.staging_path(token)?;
+        if staging.exists() {
+            remove_path(&staging).map_err(|err| format!("清理导入会话失败: {err}"))?;
+        }
+        lock(&self.sources).remove(token);
+        Ok(())
+    }
+
+    fn commit_staging(&self, token: &str) -> Result<(), String> {
+        let staging = self.staging_path(token)?;
+        if !staging.is_dir() {
+            return Err("导入会话已失效，请重新选择插件包".to_string());
+        }
+        let manifest = match read_manifest_from_dir(&staging)
+            .and_then(|manifest| validate_and_normalize(manifest, Some(&staging)))
+        {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                let _ = remove_path(&staging);
+                lock(&self.sources).remove(token);
+                return Err(err);
+            }
+        };
+
+        let target = self.root.join(&manifest.id);
+        let backup = self
+            .root
+            .join(format!(".backup-{}-{}", manifest.id, next_token()));
+        let had_existing = target.exists();
+        if had_existing {
+            if let Err(err) = fs::rename(&target, &backup) {
+                let _ = remove_path(&staging);
+                lock(&self.sources).remove(token);
+                return Err(format!("备份旧版本失败: {err}"));
+            }
+        }
+        if let Err(err) = fs::rename(&staging, &target) {
+            if had_existing {
+                let _ = fs::rename(&backup, &target);
+            }
+            let _ = remove_path(&staging);
+            lock(&self.sources).remove(token);
+            return Err(format!("安装插件失败: {err}"));
+        }
+
+        let installed_at = now_secs();
+        let source = lock(&self.sources)
+            .remove(token)
+            .unwrap_or_else(|| "local".to_string());
+        let save_result = {
+            let mut state = lock(&self.state);
+            let old_state = state.clone();
+            state.version = STATE_VERSION;
+            state.plugins.insert(
+                manifest.id.clone(),
+                ExtStateEntry {
+                    enabled: true,
+                    installed_at,
+                    source,
+                },
+            );
+            match state.save(&self.state_path) {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    *state = old_state;
+                    Err(err)
+                }
+            }
+        };
+        if let Err(err) = save_result {
+            let _ = remove_path(&target);
+            if had_existing {
+                let _ = fs::rename(&backup, &target);
+            }
+            return Err(err);
+        }
+        if had_existing {
+            let _ = remove_path(&backup);
+        }
+        self.runtime.revoke_installed(&manifest.id);
+        Ok(())
+    }
+
+    fn set_enabled(&self, id: &str, enabled: bool) -> Result<ExtOverview, String> {
+        validate_id(id)?;
+        let dir = self.root.join(id);
+        match fs::symlink_metadata(&dir) {
+            Ok(meta) if meta.is_dir() => {}
+            _ => return Err(format!("应用插件不存在: {id}")),
+        }
+        let manifest = read_manifest_from_dir(&dir)
+            .and_then(|manifest| validate_and_normalize(manifest, Some(&dir)))?;
+        if manifest.id != id {
+            return Err("插件目录与清单 id 不一致".to_string());
+        }
+        if enabled && Self::safe_mode() {
+            return Err(
+                "已开启应用插件安全模式（VBOX_DISABLE_APP_PLUGINS=1），本次启动不能启用插件"
+                    .to_string(),
+            );
+        }
+        {
+            let mut state = lock(&self.state);
+            let old_state = state.clone();
+            let entry = state
+                .plugins
+                .entry(id.to_string())
+                .or_insert_with(|| ExtStateEntry {
+                    enabled: true,
+                    installed_at: 0,
+                    source: "local".to_string(),
+                });
+            entry.enabled = enabled;
+            if let Err(err) = state.save(&self.state_path) {
+                *state = old_state;
+                return Err(err);
+            }
+        }
+        if !enabled {
+            self.runtime.revoke_installed(id);
+        }
+        Ok(self.overview())
+    }
+
+    fn uninstall(&self, id: &str) -> Result<ExtOverview, String> {
+        validate_id(id)?;
+        let target = self.root.join(id);
+        let data = self.data_root.join(id);
+        let has_target = target.exists();
+        let has_data = data.exists();
+        let in_state = lock(&self.state).plugins.contains_key(id);
+        if !has_target && !has_data && !in_state {
+            return Err(format!("应用插件不存在: {id}"));
+        }
+
+        let trash_token = next_token();
+        let target_trash = self.root.join(format!(".trash-{id}-{trash_token}"));
+        let data_trash = self.data_root.join(format!(".trash-{id}-{trash_token}"));
+        let mut moved_target = false;
+        let mut moved_data = false;
+        if has_target {
+            fs::rename(&target, &target_trash)
+                .map_err(|err| format!("移除插件目录失败: {err}"))?;
+            moved_target = true;
+        }
+        if has_data {
+            if let Err(err) = fs::rename(&data, &data_trash) {
+                if moved_target {
+                    let _ = fs::rename(&target_trash, &target);
+                }
+                return Err(format!("移除插件数据失败: {err}"));
+            }
+            moved_data = true;
+        }
+
+        let save_result = {
+            let mut state = lock(&self.state);
+            let old_state = state.clone();
+            state.plugins.remove(id);
+            let result = state.save(&self.state_path);
+            if result.is_err() {
+                *state = old_state;
+            }
+            result
+        };
+        if let Err(err) = save_result {
+            if moved_data {
+                let _ = fs::rename(&data_trash, &data);
+            }
+            if moved_target {
+                let _ = fs::rename(&target_trash, &target);
+            }
+            return Err(err);
+        }
+        if moved_target {
+            let _ = remove_path(&target_trash);
+        }
+        if moved_data {
+            let _ = remove_path(&data_trash);
+        }
+        self.runtime.revoke_installed(id);
+        Ok(self.overview())
+    }
+
+    fn download_and_stage(&self, url: &str, sha256: Option<&str>) -> Result<ExtPreview, String> {
+        let token = next_token();
+        let tmp = self.root.join(format!(".download-{token}.vboxpkg"));
+        let result = (|| -> Result<ExtPreview, String> {
+            download_to_file(url, sha256, &tmp)?;
+            self.stage_from_file(&tmp, url.to_string())
+        })();
+        let _ = fs::remove_file(&tmp);
+        result
+    }
+}
+
+/* ---------------- 运行时：会话、静态资源与能力桥 ---------------- */
+
+const DEV_KEY_PREFIX: &str = "dev-";
+const MAX_STORAGE_BYTES: usize = 1024 * 1024;
+const MAX_STORAGE_KEYS: usize = 200;
+const MAX_STORAGE_KEY_CHARS: usize = 128;
+const MAX_NET_BODY_BYTES: usize = 10 * 1024 * 1024;
+const MAX_NET_REDIRECTS: usize = 5;
+const SDK_SOURCE: &str = include_str!("plugin_sdk.js");
+
+fn coded_error(code: &str, message: impl Into<String>) -> String {
+    format!("{code}: {}", message.into())
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtSessionInfo {
+    session_id: String,
+    key: String,
+    plugin_id: String,
+    name: String,
+    version: String,
+    entry: String,
+    is_dev: bool,
+    permissions: Vec<String>,
+    net: Vec<String>,
+    contributes: ExtContributes,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtDevSessionInfo {
+    key: String,
+    root: String,
+    plugin_id: String,
+    name: String,
+    version: String,
+    entry: String,
+    permissions: Vec<String>,
+    net: Vec<String>,
+    contributes: ExtContributes,
+}
+
+#[derive(Debug, Clone)]
+struct RuntimeSession {
+    session_id: String,
+    key: String,
+    root: PathBuf,
+    manifest: ExtManifest,
+    is_dev: bool,
+}
+
+impl RuntimeSession {
+    fn info(&self) -> ExtSessionInfo {
+        ExtSessionInfo {
+            session_id: self.session_id.clone(),
+            key: self.key.clone(),
+            plugin_id: self.manifest.id.clone(),
+            name: self.manifest.name.clone(),
+            version: self.manifest.version.clone(),
+            entry: self.manifest.entry.clone(),
+            is_dev: self.is_dev,
+            permissions: self.manifest.permissions.clone(),
+            net: self.manifest.net.clone(),
+            contributes: self.manifest.contributes.clone(),
+        }
+    }
+
+    fn has_permission(&self, permission: &str) -> bool {
+        self.manifest
+            .permissions
+            .iter()
+            .any(|item| item == permission)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct DevPlugin {
+    key: String,
+    root: PathBuf,
+    manifest: ExtManifest,
+}
+
+impl DevPlugin {
+    fn info(&self) -> ExtDevSessionInfo {
+        ExtDevSessionInfo {
+            key: self.key.clone(),
+            root: self.root.to_string_lossy().into_owned(),
+            plugin_id: self.manifest.id.clone(),
+            name: self.manifest.name.clone(),
+            version: self.manifest.version.clone(),
+            entry: self.manifest.entry.clone(),
+            permissions: self.manifest.permissions.clone(),
+            net: self.manifest.net.clone(),
+            contributes: self.manifest.contributes.clone(),
+        }
+    }
+}
+
+pub struct ExtRuntime {
+    sessions: Mutex<HashMap<String, RuntimeSession>>,
+    dev: Mutex<HashMap<String, DevPlugin>>,
+    storage_lock: Mutex<()>,
+}
+
+impl ExtRuntime {
+    pub fn new() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+            dev: Mutex::new(HashMap::new()),
+            storage_lock: Mutex::new(()),
+        }
+    }
+
+    fn create_session(
+        &self,
+        key: String,
+        root: PathBuf,
+        manifest: ExtManifest,
+        is_dev: bool,
+    ) -> Result<ExtSessionInfo, String> {
+        let root = root
+            .canonicalize()
+            .map_err(|err| format!("无法解析插件目录 {}: {err}", root.display()))?;
+        if !root.is_dir() {
+            return Err("插件目录不存在".to_string());
+        }
+        let session_id = next_token();
+        let session = RuntimeSession {
+            session_id: session_id.clone(),
+            key: key.clone(),
+            root,
+            manifest,
+            is_dev,
+        };
+        let info = session.info();
+        {
+            let mut sessions = lock(&self.sessions);
+            sessions.retain(|_, existing| existing.key != key);
+            sessions.insert(session_id, session);
+        }
+        Ok(info)
+    }
+
+    fn session(&self, session_id: &str) -> Result<RuntimeSession, String> {
+        lock(&self.sessions)
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| coded_error("E_NOT_FOUND", "插件会话不存在或已关闭"))
+    }
+
+    pub fn close_session(&self, session_id: &str) {
+        lock(&self.sessions).remove(session_id);
+    }
+
+    fn remove_key(&self, key: &str) {
+        lock(&self.sessions).retain(|_, session| session.key != key);
+    }
+
+    /// 停用、卸载或更新已安装插件时，让它已经打开的页面立即失效。
+    pub fn revoke_installed(&self, plugin_id: &str) {
+        lock(&self.sessions)
+            .retain(|_, session| session.is_dev || session.manifest.id != plugin_id);
+    }
+
+    pub fn open_dev_session(&self, key: &str) -> Result<ExtSessionInfo, String> {
+        let dev = lock(&self.dev)
+            .get(key)
+            .cloned()
+            .ok_or_else(|| coded_error("E_NOT_FOUND", "开发插件不存在或已关闭"))?;
+        self.create_session(key.to_string(), dev.root, dev.manifest, true)
+    }
+
+    pub fn add_dev(&self, dir: &Path) -> Result<ExtDevSessionInfo, String> {
+        let root = dir
+            .canonicalize()
+            .map_err(|err| format!("无法读取插件目录 {}: {err}", dir.display()))?;
+        if !root.is_dir() {
+            return Err("选择的路径不是目录".to_string());
+        }
+        let manifest = read_manifest_from_dir(&root)
+            .and_then(|manifest| validate_and_normalize(manifest, Some(&root)))?;
+        let key = format!("{DEV_KEY_PREFIX}{}", next_token());
+        let dev = DevPlugin {
+            key: key.clone(),
+            root,
+            manifest,
+        };
+        let info = dev.info();
+        lock(&self.dev).insert(key, dev);
+        Ok(info)
+    }
+
+    pub fn dev_overview(&self) -> Vec<ExtDevSessionInfo> {
+        let mut list: Vec<ExtDevSessionInfo> = lock(&self.dev).values().map(DevPlugin::info).collect();
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        list
+    }
+
+    pub fn refresh_dev(&self, key: &str) -> Result<ExtDevSessionInfo, String> {
+        let root = lock(&self.dev)
+            .get(key)
+            .map(|dev| dev.root.clone())
+            .ok_or_else(|| "开发插件不存在".to_string())?;
+        let manifest = read_manifest_from_dir(&root)
+            .and_then(|manifest| validate_and_normalize(manifest, Some(&root)))?;
+        self.remove_key(key);
+        let mut devs = lock(&self.dev);
+        let entry = devs
+            .get_mut(key)
+            .ok_or_else(|| "开发插件不存在".to_string())?;
+        entry.manifest = manifest;
+        Ok(entry.info())
+    }
+
+    pub fn close_dev(&self, key: &str) -> Result<(), String> {
+        if lock(&self.dev).remove(key).is_none() {
+            return Err("开发插件不存在".to_string());
+        }
+        self.remove_key(key);
+        Ok(())
+    }
+
+    /// 读取插件包内的静态文件；HTML 入口会注入 boot 数据与 SDK。
+    pub fn serve(&self, session_id: &str, rel: &str) -> Result<(Vec<u8>, &'static str), String> {
+        let session = self.session(session_id)?;
+        let rel = if rel.is_empty() {
+            session.manifest.entry.clone()
+        } else {
+            rel.to_string()
+        };
+        validate_rel_path(&rel, "path")?;
+        let canonical = session
+            .root
+            .join(&rel)
+            .canonicalize()
+            .map_err(|_| "资源不存在".to_string())?;
+        if !canonical.starts_with(&session.root) {
+            return Err("禁止访问插件目录外的文件".to_string());
+        }
+        let meta = fs::metadata(&canonical).map_err(|_| "资源不存在".to_string())?;
+        if !meta.is_file() {
+            return Err("资源不存在".to_string());
+        }
+        if meta.len() > MAX_FILE_BYTES {
+            return Err("插件资源超过大小上限".to_string());
+        }
+        let mut bytes = fs::read(&canonical).map_err(|err| format!("读取插件资源失败: {err}"))?;
+        let mime = plugin_asset_mime(&rel);
+        let lower_rel = rel.to_ascii_lowercase();
+        if lower_rel.ends_with(".html") || lower_rel.ends_with(".htm") {
+            let boot = json!({
+                "sessionId": session.session_id,
+                "key": session.key,
+                "pluginId": session.manifest.id,
+                "name": session.manifest.name,
+                "version": session.manifest.version,
+                "sdkVersion": SDK_VERSION,
+                "hostVersion": env!("CARGO_PKG_VERSION"),
+                "isDev": session.is_dev,
+                "permissions": session.manifest.permissions,
+            });
+            let boot_text = boot
+                .to_string()
+                .replace('<', "\\u003c")
+                .replace('>', "\\u003e");
+            let injection = format!(
+                "<style id=\"vbox-plugin-base\">html,body{{background:transparent !important;}}</style><script>window.__VBOX_BOOT__={boot_text};</script><script>{SDK_SOURCE}</script>"
+            );
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let lower = text.to_ascii_lowercase();
+            let injected = if let Some(pos) = lower.find("</head>") {
+                format!("{}{}{}", &text[..pos], injection, &text[pos..])
+            } else if let Some(pos) = lower.find("<body") {
+                format!("{}{}{}", &text[..pos], injection, &text[pos..])
+            } else {
+                format!("{injection}{text}")
+            };
+            bytes = injected.into_bytes();
+        }
+        Ok((bytes, mime))
+    }
+
+    pub fn net_request(&self, session_id: &str, request: &Value) -> Result<Value, String> {
+        let session = self.session(session_id)?;
+        if !session.has_permission("net") {
+            return Err(coded_error("E_PERMISSION_DENIED", "插件未声明 net 权限"));
+        }
+        let raw_url = request
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if raw_url.is_empty() {
+            return Err(coded_error("E_INVALID_ARGUMENT", "缺少请求地址"));
+        }
+        let url = Url::parse(raw_url)
+            .map_err(|err| coded_error("E_INVALID_ARGUMENT", format!("请求地址无效: {err}")))?;
+        if url.scheme() != "http" && url.scheme() != "https" {
+            return Err(coded_error("E_NOT_ALLOWED", "只允许 http/https 请求"));
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(coded_error("E_NOT_ALLOWED", "请求地址不能包含用户名或密码"));
+        }
+        let method_text = request
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("GET")
+            .trim()
+            .to_ascii_uppercase();
+        let method = match method_text.as_str() {
+            "GET" => reqwest::Method::GET,
+            "POST" => reqwest::Method::POST,
+            "PUT" => reqwest::Method::PUT,
+            "PATCH" => reqwest::Method::PATCH,
+            "DELETE" => reqwest::Method::DELETE,
+            "HEAD" => reqwest::Method::HEAD,
+            _ => {
+                return Err(coded_error(
+                    "E_INVALID_ARGUMENT",
+                    format!("不支持的请求方法: {method_text}"),
+                ))
+            }
+        };
+        let timeout_ms = request
+            .get("timeoutMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(15_000)
+            .clamp(100, 60_000);
+        let body_encoding = request
+            .get("bodyEncoding")
+            .and_then(Value::as_str)
+            .unwrap_or("utf8");
+        let body = match request.get("body") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => {
+                if body_encoding == "base64" {
+                    Some(
+                        base64::engine::general_purpose::STANDARD
+                            .decode(text)
+                            .map_err(|_| {
+                                coded_error("E_INVALID_ARGUMENT", "请求体不是合法 base64")
+                            })?,
+                    )
+                } else {
+                    Some(text.as_bytes().to_vec())
+                }
+            }
+            Some(_) => {
+                return Err(coded_error(
+                    "E_INVALID_ARGUMENT",
+                    "请求体必须是字符串或空",
+                ))
+            }
+        };
+        let mut headers = reqwest::header::HeaderMap::new();
+        if let Some(map) = request.get("headers").and_then(Value::as_object) {
+            for (name, value) in map {
+                let lower = name.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "host"
+                        | "content-length"
+                        | "connection"
+                        | "transfer-encoding"
+                        | "upgrade"
+                        | "expect"
+                        | "proxy-connection"
+                ) {
+                    continue;
+                }
+                let Some(value) = value.as_str() else {
+                    return Err(coded_error(
+                        "E_INVALID_ARGUMENT",
+                        format!("请求头 {name} 的值必须是字符串"),
+                    ));
+                };
+                let header_name =
+                    reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
+                        coded_error("E_INVALID_ARGUMENT", format!("非法请求头名: {name}"))
+                    })?;
+                let header_value =
+                    reqwest::header::HeaderValue::from_str(value).map_err(|_| {
+                        coded_error("E_INVALID_ARGUMENT", format!("非法请求头值: {name}"))
+                    })?;
+                headers.insert(header_name, header_value);
+            }
+        }
+        let client = reqwest::blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_millis(timeout_ms))
+            .build()
+            .map_err(|err| coded_error("E_INTERNAL", format!("创建 HTTP 客户端失败: {err}")))?;
+        let mut current_url = url;
+        let mut current_method = method;
+        let mut current_body = body;
+        let mut redirects = 0usize;
+        loop {
+            if !net_host_allowed(&session.manifest.net, &current_url) {
+                return Err(coded_error(
+                    "E_NOT_ALLOWED",
+                    format!(
+                        "请求主机不在 net 白名单内: {}",
+                        current_url.host_str().unwrap_or("?")
+                    ),
+                ));
+            }
+            let mut builder = client
+                .request(current_method.clone(), current_url.clone())
+                .headers(headers.clone());
+            if method_allows_body(&current_method) {
+                if let Some(bytes) = &current_body {
+                    builder = builder.body(bytes.clone());
+                }
+            }
+            let response = builder.send().map_err(|err| {
+                let code = if err.is_timeout() {
+                    "E_TIMEOUT"
+                } else {
+                    "E_NETWORK"
+                };
+                coded_error(code, format!("网络请求失败: {err}"))
+            })?;
+            let status = response.status();
+            if status.is_redirection() {
+                if redirects >= MAX_NET_REDIRECTS {
+                    return Err(coded_error("E_NETWORK", "重定向次数过多"));
+                }
+                let Some(location) = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                else {
+                    return Err(coded_error("E_NETWORK", "重定向响应缺少 Location"));
+                };
+                let next = current_url
+                    .join(location)
+                    .map_err(|_| coded_error("E_NETWORK", "重定向地址无效"))?;
+                if next.scheme() != "http" && next.scheme() != "https" {
+                    return Err(coded_error(
+                        "E_NOT_ALLOWED",
+                        "重定向目标只允许 http/https",
+                    ));
+                }
+                let code = status.as_u16();
+                if code == 303
+                    || ((code == 301 || code == 302) && method_allows_body(&current_method))
+                {
+                    current_method = reqwest::Method::GET;
+                    current_body = None;
+                }
+                redirects += 1;
+                current_url = next;
+                continue;
+            }
+            let mut response_headers = serde_json::Map::new();
+            for (name, value) in response.headers() {
+                if name.as_str().eq_ignore_ascii_case("set-cookie") {
+                    continue;
+                }
+                if let Ok(text) = value.to_str() {
+                    response_headers.insert(name.as_str().to_string(), Value::String(text.to_string()));
+                }
+            }
+            if response
+                .content_length()
+                .map(|len| len as usize > MAX_NET_BODY_BYTES)
+                .unwrap_or(false)
+            {
+                return Err(coded_error("E_NETWORK", "响应体超过 10 MB 上限"));
+            }
+            let bytes = response.bytes().map_err(|err| {
+                let code = if err.is_timeout() {
+                    "E_TIMEOUT"
+                } else {
+                    "E_NETWORK"
+                };
+                coded_error(code, format!("读取响应失败: {err}"))
+            })?;
+            if bytes.len() > MAX_NET_BODY_BYTES {
+                return Err(coded_error("E_NETWORK", "响应体超过 10 MB 上限"));
+            }
+            return Ok(json!({
+                "status": status.as_u16(),
+                "statusText": status.canonical_reason().unwrap_or(""),
+                "headers": response_headers,
+                "bodyBase64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+                "url": current_url.to_string(),
+            }));
+        }
+    }
+}
+
+fn method_allows_body(method: &reqwest::Method) -> bool {
+    *method != reqwest::Method::GET && *method != reqwest::Method::HEAD
+}
+
+fn net_host_allowed(patterns: &[String], url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    patterns.iter().any(|pattern| {
+        if pattern == &host {
+            return true;
+        }
+        match pattern.strip_prefix('*') {
+            Some(suffix) => host.len() > suffix.len() && host.ends_with(suffix),
+            None => false,
+        }
+    })
+}
+
+fn plugin_asset_mime(rel: &str) -> &'static str {
+    let ext = rel
+        .rsplit('.')
+        .next()
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "wasm" => "application/wasm",
+        "txt" | "log" => "text/plain; charset=utf-8",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
+    }
+}
+
+fn validate_storage_key(key: &str) -> Result<(), String> {
+    if key.is_empty() {
+        return Err(coded_error("E_INVALID_ARGUMENT", "存储键不能为空"));
+    }
+    if key.chars().count() > MAX_STORAGE_KEY_CHARS {
+        return Err(coded_error(
+            "E_INVALID_ARGUMENT",
+            format!("存储键最多 {MAX_STORAGE_KEY_CHARS} 个字符"),
+        ));
+    }
+    if key.chars().any(|c| c.is_control()) {
+        return Err(coded_error("E_INVALID_ARGUMENT", "存储键不能包含控制字符"));
+    }
+    Ok(())
+}
+
+fn read_storage_file(path: &Path) -> Result<HashMap<String, Value>, String> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(err) => return Err(coded_error("E_INTERNAL", format!("读取插件存储失败: {err}"))),
+    };
+    if bytes.len() > MAX_STORAGE_BYTES {
+        return Err(coded_error("E_STORAGE_QUOTA", "插件存储超过 1 MB 上限"));
+    }
+    serde_json::from_slice::<HashMap<String, Value>>(&bytes)
+        .map_err(|err| coded_error("E_INTERNAL", format!("插件存储数据损坏: {err}")))
+}
+
+fn write_storage_file(path: &Path, data: &HashMap<String, Value>) -> Result<(), String> {
+    let text = serde_json::to_string(data)
+        .map_err(|err| coded_error("E_INTERNAL", format!("序列化插件存储失败: {err}")))?;
+    if text.len() > MAX_STORAGE_BYTES {
+        return Err(coded_error("E_STORAGE_QUOTA", "插件存储超过 1 MB 上限"));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| coded_error("E_INTERNAL", format!("创建插件数据目录失败: {err}")))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text)
+        .map_err(|err| coded_error("E_INTERNAL", format!("写入插件存储失败: {err}")))?;
+    match fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            if fs::remove_file(path).is_ok() && fs::rename(&tmp, path).is_ok() {
+                return Ok(());
+            }
+            let _ = fs::remove_file(&tmp);
+            Err(coded_error(
+                "E_INTERNAL",
+                format!("保存插件存储失败: {first}"),
+            ))
+        }
+    }
+}
+
+impl ExtStore {
+    pub fn open_session(&self, key: &str) -> Result<ExtSessionInfo, String> {
+        if Self::safe_mode() {
+            return Err(
+                "已开启应用插件安全模式（VBOX_DISABLE_APP_PLUGINS=1），不能打开插件页面"
+                    .to_string(),
+            );
+        }
+        if key.starts_with(DEV_KEY_PREFIX) {
+            return self.runtime.open_dev_session(key);
+        }
+        validate_id(key)?;
+        let dir = self.root.join(key);
+        match fs::symlink_metadata(&dir) {
+            Ok(meta) if meta.is_dir() => {}
+            _ => return Err(format!("应用插件不存在: {key}")),
+        }
+        let manifest = read_manifest_from_dir(&dir)
+            .and_then(|manifest| validate_and_normalize(manifest, Some(&dir)))?;
+        if manifest.id != key {
+            return Err("插件目录与清单 id 不一致".to_string());
+        }
+        let enabled = lock(&self.state)
+            .plugins
+            .get(key)
+            .map(|entry| entry.enabled)
+            .unwrap_or(true);
+        if !enabled {
+            return Err("插件已停用，请先在设置中启用".to_string());
+        }
+        self.runtime
+            .create_session(key.to_string(), dir, manifest, false)
+    }
+
+    fn runtime_session_with_permission(
+        &self,
+        session_id: &str,
+        permission: &str,
+    ) -> Result<RuntimeSession, String> {
+        let session = self.runtime.session(session_id)?;
+        if !session.has_permission(permission) {
+            return Err(coded_error(
+                "E_PERMISSION_DENIED",
+                format!("插件未声明 {permission} 权限"),
+            ));
+        }
+        Ok(session)
+    }
+
+    fn storage_path(&self, session: &RuntimeSession) -> PathBuf {
+        self.data_root
+            .join(&session.manifest.id)
+            .join("storage.json")
+    }
+
+    pub fn storage_get(&self, session_id: &str, key: &str) -> Result<Value, String> {
+        let session = self.runtime_session_with_permission(session_id, "storage")?;
+        validate_storage_key(key)?;
+        let _guard = lock(&self.runtime.storage_lock);
+        let data = read_storage_file(&self.storage_path(&session))?;
+        Ok(match data.get(key) {
+            Some(value) => json!({ "found": true, "value": value }),
+            None => json!({ "found": false }),
+        })
+    }
+
+    pub fn storage_set(&self, session_id: &str, key: &str, value: Value) -> Result<(), String> {
+        let session = self.runtime_session_with_permission(session_id, "storage")?;
+        validate_storage_key(key)?;
+        let _guard = lock(&self.runtime.storage_lock);
+        let path = self.storage_path(&session);
+        let mut data = read_storage_file(&path)?;
+        if !data.contains_key(key) && data.len() >= MAX_STORAGE_KEYS {
+            return Err(coded_error(
+                "E_STORAGE_QUOTA",
+                format!("存储键数量不能超过 {MAX_STORAGE_KEYS} 个"),
+            ));
+        }
+        data.insert(key.to_string(), value);
+        write_storage_file(&path, &data)
+    }
+
+    pub fn storage_remove(&self, session_id: &str, key: &str) -> Result<(), String> {
+        let session = self.runtime_session_with_permission(session_id, "storage")?;
+        validate_storage_key(key)?;
+        let _guard = lock(&self.runtime.storage_lock);
+        let path = self.storage_path(&session);
+        let mut data = read_storage_file(&path)?;
+        if data.remove(key).is_some() {
+            write_storage_file(&path, &data)?;
+        }
+        Ok(())
+    }
+
+    pub fn storage_clear(&self, session_id: &str) -> Result<(), String> {
+        let session = self.runtime_session_with_permission(session_id, "storage")?;
+        let _guard = lock(&self.runtime.storage_lock);
+        let path = self.storage_path(&session);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(coded_error(
+                "E_INTERNAL",
+                format!("清空插件存储失败: {err}"),
+            )),
+        }
+    }
+
+    pub fn storage_keys(&self, session_id: &str) -> Result<Vec<String>, String> {
+        let session = self.runtime_session_with_permission(session_id, "storage")?;
+        let _guard = lock(&self.runtime.storage_lock);
+        let data = read_storage_file(&self.storage_path(&session))?;
+        let mut keys: Vec<String> = data.into_keys().collect();
+        keys.sort();
+        Ok(keys)
+    }
+}
+
+/* ---------------- Tauri 命令 ---------------- */
+
+#[tauri::command]
+pub fn ext_overview(store: State<'_, ExtStore>) -> ExtOverview {
+    store.overview()
+}
+
+#[tauri::command]
+pub fn ext_cancel(store: State<'_, ExtStore>, token: String) -> Result<(), String> {
+    store.cancel_staging(&token)
+}
+
+/// 打开原生文件选择框并校验插件包（取消返回 None）。
+#[tauri::command]
+pub async fn ext_pick_package(app: AppHandle) -> Result<Option<ExtPreview>, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<ExtPreview>, String> {
+        let picked = rfd::FileDialog::new()
+            .set_title("导入 VBox 插件包")
+            .add_filter("VBox 插件包", &["vboxpkg"])
+            .pick_file();
+        let Some(path) = picked else {
+            return Ok(None);
+        };
+        let store = app.state::<ExtStore>();
+        store.import_local_package(&path).map(Some)
+    })
+    .await
+    .map_err(|err| format!("导入任务失败: {err}"))?
+}
+
+/// 通过路径导入（供拖拽 / 调试使用；前端仍应只把用户选择的文件传进来）。
+#[tauri::command]
+pub async fn ext_inspect_archive(app: AppHandle, path: String) -> Result<ExtPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<ExtStore>();
+        store.import_local_package(Path::new(&path))
+    })
+    .await
+    .map_err(|err| format!("导入任务失败: {err}"))?
+}
+
+/// 从 HTTPS 直链下载插件包并校验（可选 sha256），返回待确认信息。
+#[tauri::command]
+pub async fn ext_download(
+    app: AppHandle,
+    url: String,
+    sha256: Option<String>,
+) -> Result<ExtPreview, String> {
+    let url = url.trim().to_string();
+    let expected = normalize_sha256(sha256)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<ExtStore>();
+        store.download_and_stage(&url, expected.as_deref())
+    })
+    .await
+    .map_err(|err| format!("下载任务失败: {err}"))?
+}
+
+#[tauri::command]
+pub fn ext_commit(store: State<'_, ExtStore>, token: String) -> Result<ExtOverview, String> {
+    store.commit_staging(&token)?;
+    Ok(store.overview())
+}
+
+#[tauri::command]
+pub fn ext_set_enabled(
+    store: State<'_, ExtStore>,
+    id: String,
+    enabled: bool,
+) -> Result<ExtOverview, String> {
+    store.set_enabled(&id, enabled)
+}
+
+#[tauri::command]
+pub fn ext_uninstall(store: State<'_, ExtStore>, id: String) -> Result<ExtOverview, String> {
+    store.uninstall(&id)
+}
+
+#[tauri::command]
+pub fn ext_open_dir(app: AppHandle, store: State<'_, ExtStore>) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    fs::create_dir_all(&store.root).map_err(|err| format!("创建应用插件目录失败: {err}"))?;
+    app.opener()
+        .open_path(store.root.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|err| format!("打开应用插件目录失败: {err}"))
+}
+
+/* ---------------- 运行时命令 ---------------- */
+
+#[tauri::command]
+pub fn ext_session_open(
+    store: State<'_, ExtStore>,
+    key: String,
+) -> Result<ExtSessionInfo, String> {
+    store.open_session(&key)
+}
+
+#[tauri::command]
+pub fn ext_session_close(store: State<'_, ExtStore>, sid: String) -> Result<(), String> {
+    store.runtime().close_session(&sid);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ext_dev_overview(store: State<'_, ExtStore>) -> Vec<ExtDevSessionInfo> {
+    store.runtime().dev_overview()
+}
+
+/// 打开原生目录选择框，把本地目录登记为开发插件（不复制、不安装）。
+#[tauri::command]
+pub async fn ext_dev_pick(app: AppHandle) -> Result<Option<ExtDevSessionInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<ExtDevSessionInfo>, String> {
+        let picked = rfd::FileDialog::new()
+            .set_title("选择应用插件开发目录")
+            .pick_folder();
+        let Some(dir) = picked else {
+            return Ok(None);
+        };
+        let store = app.state::<ExtStore>();
+        store.runtime().add_dev(&dir).map(Some)
+    })
+    .await
+    .map_err(|err| format!("选择插件目录失败: {err}"))?
+}
+
+#[tauri::command]
+pub async fn ext_dev_open(app: AppHandle, path: String) -> Result<ExtDevSessionInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<ExtStore>();
+        store.runtime().add_dev(Path::new(&path))
+    })
+    .await
+    .map_err(|err| format!("打开开发插件失败: {err}"))?
+}
+
+/// 重新读取 manifest 并让旧页面会话失效，下次打开时拿到新清单。
+#[tauri::command]
+pub fn ext_dev_refresh(
+    store: State<'_, ExtStore>,
+    key: String,
+) -> Result<ExtDevSessionInfo, String> {
+    store.runtime().refresh_dev(&key)
+}
+
+#[tauri::command]
+pub fn ext_dev_close(store: State<'_, ExtStore>, key: String) -> Result<(), String> {
+    store.runtime().close_dev(&key)
+}
+
+#[tauri::command]
+pub async fn ext_net_request(
+    app: AppHandle,
+    sid: String,
+    request: Value,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<ExtStore>();
+        store.runtime().net_request(&sid, &request)
+    })
+    .await
+    .map_err(|err| format!("网络请求任务失败: {err}"))?
+}
+
+#[tauri::command]
+pub fn ext_storage_get(
+    store: State<'_, ExtStore>,
+    sid: String,
+    key: String,
+) -> Result<Value, String> {
+    store.storage_get(&sid, &key)
+}
+
+#[tauri::command]
+pub fn ext_storage_set(
+    store: State<'_, ExtStore>,
+    sid: String,
+    key: String,
+    value: Value,
+) -> Result<(), String> {
+    store.storage_set(&sid, &key, value)
+}
+
+#[tauri::command]
+pub fn ext_storage_remove(
+    store: State<'_, ExtStore>,
+    sid: String,
+    key: String,
+) -> Result<(), String> {
+    store.storage_remove(&sid, &key)
+}
+
+#[tauri::command]
+pub fn ext_storage_clear(store: State<'_, ExtStore>, sid: String) -> Result<(), String> {
+    store.storage_clear(&sid)
+}
+
+#[tauri::command]
+pub fn ext_storage_keys(store: State<'_, ExtStore>, sid: String) -> Result<Vec<String>, String> {
+    store.storage_keys(&sid)
+}
+
+/* ---------------- 校验 ---------------- */
+
+fn validate_and_normalize(
+    mut manifest: ExtManifest,
+    dir: Option<&Path>,
+) -> Result<ExtManifest, String> {
+    if manifest.manifest_version != 1 {
+        return Err("manifestVersion 必须为 1".to_string());
+    }
+    validate_id(&manifest.id)?;
+
+    if manifest.name.trim().is_empty()
+        || manifest.name.chars().count() > 24
+        || manifest.name.chars().any(|c| c.is_control())
+    {
+        return Err("name 必须为 1–24 个字符且不能包含控制字符".to_string());
+    }
+    manifest.name = manifest.name.trim().to_string();
+
+    let version = manifest.version.trim().to_string();
+    Version::parse(&version).map_err(|err| format!("version 不是合法语义化版本: {err}"))?;
+    manifest.version = version;
+
+    let sdk_req = VersionReq::parse(manifest.sdk.trim())
+        .map_err(|err| format!("sdk 不是合法语义化范围: {err}"))?;
+    let host_sdk = Version::parse(SDK_VERSION).expect("SDK_VERSION 必须合法");
+    if !sdk_req.matches(&host_sdk) {
+        return Err(format!(
+            "插件要求 SDK {}，当前宿主 SDK 为 {SDK_VERSION}",
+            manifest.sdk.trim()
+        ));
+    }
+    manifest.sdk = manifest.sdk.trim().to_string();
+
+    validate_rel_path(&manifest.entry, "entry")?;
+    if !manifest.entry.to_ascii_lowercase().ends_with(".html") {
+        return Err("entry 必须是 .html 文件".to_string());
+    }
+    if let Some(dir) = dir {
+        if !dir.join(&manifest.entry).is_file() {
+            return Err(format!("入口文件不存在: {}", manifest.entry));
+        }
+    }
+
+    if let Some(icon) = manifest.icon.clone() {
+        validate_rel_path(&icon, "icon")?;
+        if icon_mime(&icon).is_none() {
+            return Err("icon 只支持 PNG / WebP / JPG".to_string());
+        }
+        if let Some(dir) = dir {
+            let meta = fs::metadata(dir.join(&icon))
+                .map_err(|_| format!("图标文件不存在: {icon}"))?;
+            if !meta.is_file() {
+                return Err(format!("图标路径不是文件: {icon}"));
+            }
+            if meta.len() > MAX_ICON_BYTES {
+                return Err("图标文件不能超过 1 MB".to_string());
+            }
+        }
+        manifest.icon = Some(icon);
+    }
+
+    if let Some(description) = &manifest.description {
+        if description.chars().count() > 200 {
+            return Err("description 不能超过 200 个字符".to_string());
+        }
+        if description.chars().any(|c| c.is_control()) {
+            return Err("description 不能包含控制字符".to_string());
+        }
+        manifest.description = Some(description.trim().to_string());
+    }
+
+    if let Some(author) = &manifest.author {
+        let name = author.name.trim();
+        if name.is_empty() || name.chars().count() > 60 {
+            return Err("author.name 必须为 1–60 个字符".to_string());
+        }
+        if name.chars().any(|c| c.is_control()) {
+            return Err("author.name 不能包含控制字符".to_string());
+        }
+        if let Some(url) = &author.url {
+            validate_https_url(url.trim(), "author.url")?;
+        }
+        let mut normalized = author.clone();
+        normalized.name = name.to_string();
+        normalized.url = author.url.as_ref().map(|url| url.trim().to_string());
+        manifest.author = Some(normalized);
+    }
+
+    if let Some(homepage) = &manifest.homepage {
+        validate_https_url(homepage.trim(), "homepage")?;
+        manifest.homepage = Some(homepage.trim().to_string());
+    }
+
+    if let Some(license) = &manifest.license {
+        if license.chars().count() > 64 {
+            return Err("license 不能超过 64 个字符".to_string());
+        }
+        if license.chars().any(|c| c.is_control()) {
+            return Err("license 不能包含控制字符".to_string());
+        }
+        manifest.license = Some(license.trim().to_string());
+    }
+
+    let mut permissions: Vec<String> = Vec::new();
+    for permission in &manifest.permissions {
+        let permission = permission.trim();
+        if !PERMISSIONS.contains(&permission) {
+            return Err(format!("未知权限: {permission}"));
+        }
+        if !permissions.iter().any(|known| known == permission) {
+            permissions.push(permission.to_string());
+        }
+    }
+    manifest.permissions = permissions;
+
+    if manifest.net.len() > MAX_NET_HOSTS {
+        return Err(format!("net 主机白名单最多 {MAX_NET_HOSTS} 项"));
+    }
+    let mut net: Vec<String> = Vec::new();
+    for raw in &manifest.net {
+        let host = normalize_net_host(raw)?;
+        if !net.iter().any(|known| known == &host) {
+            net.push(host);
+        }
+    }
+    manifest.net = net;
+
+    if manifest.contributes.nav.len() > MAX_NAV_ITEMS {
+        return Err(format!("contributes.nav 最多 {MAX_NAV_ITEMS} 项"));
+    }
+    let mut seen_nav_ids: HashSet<String> = HashSet::new();
+    let mut nav: Vec<ExtNav> = Vec::new();
+    for item in &manifest.contributes.nav {
+        if !is_nav_ident(&item.id) {
+            return Err(format!(
+                "导航项 id 不合法（需为 [a-z0-9][a-z0-9-]{{0,31}}）: {}",
+                item.id
+            ));
+        }
+        if !seen_nav_ids.insert(item.id.clone()) {
+            return Err(format!("导航项 id 重复: {}", item.id));
+        }
+        if !is_nav_ident(&item.page) {
+            return Err(format!(
+                "导航项 page 不合法（需为 [a-z0-9][a-z0-9-]{{0,31}}）: {}",
+                item.page
+            ));
+        }
+        let title = item.title.trim();
+        if title.is_empty()
+            || title.chars().count() > 12
+            || title.chars().any(|c| c.is_control())
+        {
+            return Err(format!(
+                "导航项 {} 的 title 必须为 1–12 个字符",
+                item.id
+            ));
+        }
+        let icon = match item.icon.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(icon) => {
+                if icon.chars().count() > 32 || icon.chars().any(|c| c.is_control()) {
+                    return Err(format!("导航项 {} 的 icon 不合法", item.id));
+                }
+                Some(icon.to_string())
+            }
+        };
+        let mut normalized = item.clone();
+        normalized.title = title.to_string();
+        normalized.icon = icon;
+        nav.push(normalized);
+    }
+    manifest.contributes.nav = nav;
+
+    Ok(manifest)
+}
+
+fn validate_id(id: &str) -> Result<(), String> {
+    if !(3..=64).contains(&id.len()) {
+        return Err("插件 id 长度必须为 3–64 个字符".to_string());
+    }
+    if !id.is_ascii() {
+        return Err("插件 id 只能使用小写字母、数字、连字符和点".to_string());
+    }
+    let parts: Vec<&str> = id.split('.').collect();
+    if parts.len() < 2 {
+        return Err("插件 id 至少需要两段，例如 com.example.douyin".to_string());
+    }
+    for part in parts {
+        if part.is_empty() {
+            return Err("插件 id 的每一段不能为空".to_string());
+        }
+        let edge_ok = part
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            .unwrap_or(false)
+            && part
+                .chars()
+                .last()
+                .map(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                .unwrap_or(false);
+        if !edge_ok {
+            return Err("插件 id 的每一段必须以小写字母或数字开头和结尾".to_string());
+        }
+        if !part
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err("插件 id 只能使用小写字母、数字、连字符和点".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn is_nav_ident(value: &str) -> bool {
+    if value.is_empty() || value.len() > 32 {
+        return false;
+    }
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn validate_https_url(raw: &str, field: &str) -> Result<(), String> {
+    let parsed = Url::parse(raw).map_err(|err| format!("{field} 不是合法 URL: {err}"))?;
+    if parsed.scheme() != "https" {
+        return Err(format!("{field} 必须使用 https://"));
+    }
+    if parsed.host_str().is_none() {
+        return Err(format!("{field} 缺少主机名"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(format!("{field} 不能包含用户名或密码"));
+    }
+    Ok(())
+}
+
+fn validate_rel_path(raw: &str, field: &str) -> Result<(), String> {
+    if raw.is_empty() || raw.len() > 512 {
+        return Err(format!("{field} 路径不合法"));
+    }
+    if raw.starts_with('/') || raw.contains('\\') || raw.contains('\0') {
+        return Err(format!("{field} 必须是包内相对路径（使用 / 分隔）"));
+    }
+    for part in raw.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(format!("{field} 路径包含非法片段"));
+        }
+        if part.contains(':') || part.chars().any(|c| c.is_control()) {
+            return Err(format!("{field} 路径包含非法字符"));
+        }
+        if part.starts_with(' ') || part.ends_with(' ') || part.ends_with('.') {
+            return Err(format!("{field} 路径包含非法空白或以点结尾"));
+        }
+        if part.len() > 255 {
+            return Err(format!("{field} 路径过长"));
+        }
+    }
+    Ok(())
+}
+
+fn icon_mime(path: &str) -> Option<&'static str> {
+    let ext = path.rsplit('.').next()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// net 白名单：精确主机、`*.子域`（不匹配裸域）或 localhost。统一小写。
+fn normalize_net_host(raw: &str) -> Result<String, String> {
+    let host = raw.trim();
+    if host.is_empty() {
+        return Err("net 主机不能为空".to_string());
+    }
+    if host.len() > 253 {
+        return Err(format!("net 主机过长: {raw}"));
+    }
+    if !host.is_ascii() {
+        return Err(format!(
+            "net 主机必须是 ASCII（国际化域名请使用 Punycode）: {raw}"
+        ));
+    }
+    let host = host.to_ascii_lowercase();
+    if host.contains("://")
+        || host.contains('/')
+        || host.contains('?')
+        || host.contains('#')
+        || host.contains('@')
+        || host.contains(':')
+        || host.contains('\\')
+        || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!("net 主机不能包含协议、端口或路径: {raw}"));
+    }
+    let (wildcard, base) = match host.strip_prefix("*.") {
+        Some(rest) => (true, rest),
+        None => (false, host.as_str()),
+    };
+    if base.is_empty()
+        || base.starts_with('.')
+        || base.ends_with('.')
+        || base.contains("..")
+        || base.contains('*')
+    {
+        return Err(format!("net 主机格式不合法: {raw}"));
+    }
+    let labels: Vec<&str> = base.split('.').collect();
+    for label in &labels {
+        if label.is_empty() || label.len() > 63 {
+            return Err(format!("net 主机格式不合法: {raw}"));
+        }
+        if !label
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            || label.starts_with('-')
+            || label.ends_with('-')
+        {
+            return Err(format!("net 主机格式不合法: {raw}"));
+        }
+    }
+    if wildcard {
+        if labels.len() < 2 || base.parse::<std::net::IpAddr>().is_ok() {
+            return Err(format!("通配主机必须指向可匹配的子域: {raw}"));
+        }
+        return Ok(format!("*.{base}"));
+    }
+    if labels.len() < 2 && base != "localhost" {
+        return Err(format!("net 主机必须是完整域名或 localhost: {raw}"));
+    }
+    Ok(base.to_string())
+}
+
+/* ---------------- ZIP / 文件 ---------------- */
+
+fn read_manifest_from_dir(dir: &Path) -> Result<ExtManifest, String> {
+    let path = dir.join("plugin.json");
+    let meta = match fs::metadata(&path) {
+        Ok(meta) => meta,
+        Err(_) => return Err("缺少 plugin.json".to_string()),
+    };
+    if !meta.is_file() {
+        return Err("plugin.json 不是文件".to_string());
+    }
+    if meta.len() > MAX_MANIFEST_BYTES {
+        return Err("plugin.json 不能超过 128 KB".to_string());
+    }
+    let bytes = fs::read(&path).map_err(|err| format!("读取 plugin.json 失败: {err}"))?;
+    serde_json::from_slice::<ExtManifest>(&bytes)
+        .map_err(|err| format!("plugin.json 解析失败: {err}"))
+}
+
+fn details_from_manifest(manifest: &ExtManifest, dir: &Path) -> Result<ExtDetails, String> {
+    let icon = match manifest.icon.as_deref() {
+        Some(rel) => {
+            let mime = icon_mime(rel).ok_or_else(|| "icon 只支持 PNG / WebP / JPG".to_string())?;
+            let path = dir.join(rel);
+            let meta = fs::metadata(&path).map_err(|_| format!("图标文件不存在: {rel}"))?;
+            if meta.len() > MAX_ICON_BYTES {
+                return Err("图标文件不能超过 1 MB".to_string());
+            }
+            let bytes = fs::read(&path).map_err(|err| format!("读取图标失败: {err}"))?;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            Some(format!("data:{mime};base64,{encoded}"))
+        }
+        None => None,
+    };
+    Ok(ExtDetails {
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        sdk: manifest.sdk.clone(),
+        entry: manifest.entry.clone(),
+        icon,
+        description: manifest.description.clone().unwrap_or_default(),
+        author: manifest
+            .author
+            .as_ref()
+            .map(|author| author.name.clone())
+            .unwrap_or_default(),
+        author_url: manifest
+            .author
+            .as_ref()
+            .and_then(|author| author.url.clone())
+            .unwrap_or_default(),
+        homepage: manifest.homepage.clone().unwrap_or_default(),
+        license: manifest.license.clone().unwrap_or_default(),
+        permissions: manifest.permissions.clone(),
+        net: manifest.net.clone(),
+        nav: manifest.contributes.nav.clone(),
+    })
+}
+
+/// 从 `.vboxpkg` 解压出临时目录，校验后返回规范化清单。
+fn extract_package(package_path: &Path, staging: &Path) -> Result<ExtManifest, String> {
+    let file = File::open(package_path).map_err(|err| format!("打开插件包失败: {err}"))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|err| format!("插件包不是有效的 ZIP: {err}"))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(format!("插件包文件数不能超过 {MAX_ENTRIES}"));
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut total: u64 = 0;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|err| format!("读取插件包条目失败: {err}"))?;
+        let raw_name = entry.name().to_string();
+        if entry.encrypted() {
+            return Err(format!("插件包不能包含加密条目: {raw_name}"));
+        }
+        if entry.is_symlink() {
+            return Err(format!("插件包不能包含符号链接: {raw_name}"));
+        }
+        let is_dir = entry.is_dir();
+        let rel = safe_zip_path(&raw_name, is_dir)?;
+        let dedupe_key = if cfg!(windows) {
+            rel.to_ascii_lowercase()
+        } else {
+            rel.clone()
+        };
+        if !seen.insert(dedupe_key) {
+            return Err(format!("插件包不能包含重复条目: {raw_name}"));
+        }
+        if is_dir {
+            continue;
+        }
+        let declared = entry.size();
+        if declared > MAX_FILE_BYTES {
+            return Err(format!("插件包内文件过大（上限 50 MB）: {raw_name}"));
+        }
+        if rel == "plugin.json" && declared > MAX_MANIFEST_BYTES {
+            return Err("plugin.json 不能超过 128 KB".to_string());
+        }
+        if is_blocked_file(&rel) {
+            return Err(format!("插件包包含不允许的文件类型: {raw_name}"));
+        }
+        let dest = staging.join(&rel);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("创建解压目录失败({raw_name}): {err}"))?;
+        }
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+            .map_err(|err| format!("解压文件失败({raw_name}): {err}"))?;
+        let mut limited = (&mut entry).take(MAX_FILE_BYTES + 1);
+        let written = io::copy(&mut limited, &mut out)
+            .map_err(|err| format!("解压文件失败({raw_name}): {err}"))?;
+        if written > MAX_FILE_BYTES {
+            return Err(format!("插件包内文件过大（上限 50 MB）: {raw_name}"));
+        }
+        total = total
+            .checked_add(written)
+            .ok_or_else(|| "插件包解压后总大小溢出".to_string())?;
+        if total > MAX_TOTAL_BYTES {
+            return Err(format!("插件包解压后总大小不能超过 200 MB（{}）", raw_name));
+        }
+    }
+    if !staging.join("plugin.json").is_file() {
+        return Err("插件包根目录缺少 plugin.json".to_string());
+    }
+    let manifest = read_manifest_from_dir(staging)?;
+    validate_and_normalize(manifest, Some(staging))
+}
+
+fn safe_zip_path(raw_name: &str, is_dir: bool) -> Result<String, String> {
+    if raw_name.is_empty() || raw_name.len() > 1024 {
+        return Err("插件包包含非法文件路径".to_string());
+    }
+    if raw_name.contains('\\') || raw_name.contains('\0') || raw_name.starts_with('/') {
+        return Err(format!("插件包包含非法文件路径: {raw_name}"));
+    }
+    if raw_name.contains(':') {
+        return Err(format!("插件包包含非法文件路径: {raw_name}"));
+    }
+    let trimmed = if is_dir {
+        let trimmed = raw_name.trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Err(format!("插件包包含非法文件路径: {raw_name}"));
+        }
+        trimmed
+    } else {
+        if raw_name.ends_with('/') {
+            return Err(format!("插件包包含非法文件路径: {raw_name}"));
+        }
+        raw_name
+    };
+    let mut parts = Vec::new();
+    for part in trimmed.split('/') {
+        if part.is_empty()
+            || part == "."
+            || part == ".."
+            || part.chars().any(|c| c.is_control())
+            || part.starts_with(' ')
+            || part.ends_with(' ')
+            || part.ends_with('.')
+        {
+            return Err(format!("插件包包含非法文件路径: {raw_name}"));
+        }
+        if part.len() > 255 {
+            return Err(format!("插件包包含过长路径: {raw_name}"));
+        }
+        parts.push(part);
+    }
+    Ok(parts.join("/"))
+}
+
+fn is_blocked_file(rel: &str) -> bool {
+    let file_name = rel.rsplit('/').next().unwrap_or(rel);
+    let Some((_, ext)) = file_name.rsplit_once('.') else {
+        return false;
+    };
+    let ext = ext.to_ascii_lowercase();
+    BLOCKED_EXTENSIONS.contains(&ext.as_str())
+}
+
+/* ---------------- 网络下载 ---------------- */
+
+fn normalize_sha256(value: Option<String>) -> Result<Option<String>, String> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() != 64 || !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("sha256 必须是 64 位十六进制字符串".to_string());
+    }
+    Ok(Some(trimmed.to_ascii_lowercase()))
+}
+
+fn download_to_file(
+    url: &str,
+    expected_sha256: Option<&str>,
+    dest: &Path,
+) -> Result<(), String> {
+    let parsed = Url::parse(url).map_err(|err| format!("下载地址不合法: {err}"))?;
+    if parsed.scheme() != "https" {
+        return Err("下载地址必须使用 https://".to_string());
+    }
+    if parsed.host_str().is_none() {
+        return Err("下载地址缺少主机名".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("下载地址不能包含用户名或密码".to_string());
+    }
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(format!("VBox/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 10 {
+                return attempt.error("重定向次数过多");
+            }
+            if attempt.url().scheme() != "https" {
+                return attempt.error("重定向只能指向 HTTPS 地址");
+            }
+            attempt.follow()
+        }))
+        .build()
+        .map_err(|err| format!("创建网络客户端失败: {err}"))?;
+    let mut response = client
+        .get(url)
+        .send()
+        .map_err(|err| format!("下载插件包失败: {err}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("下载插件包失败: HTTP {status}"));
+    }
+    if let Some(length) = response.content_length() {
+        if length > MAX_PACKAGE_BYTES {
+            return Err("插件包不能超过 50 MB".to_string());
+        }
+    }
+    let mut file = File::create(dest).map_err(|err| format!("创建临时文件失败: {err}"))?;
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let read = response
+            .read(&mut buffer)
+            .map_err(|err| format!("下载插件包失败: {err}"))?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        if total > MAX_PACKAGE_BYTES {
+            return Err("插件包不能超过 50 MB".to_string());
+        }
+        file.write_all(&buffer[..read])
+            .map_err(|err| format!("写入插件包失败: {err}"))?;
+    }
+    file.flush()
+        .map_err(|err| format!("写入插件包失败: {err}"))?;
+    drop(file);
+    if total == 0 {
+        return Err("下载到的插件包为空".to_string());
+    }
+    if let Some(expected) = expected_sha256 {
+        verify_sha256(dest, expected)?;
+    }
+    Ok(())
+}
+
+fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
+    let mut file = File::open(path).map_err(|err| format!("读取插件包失败: {err}"))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|err| format!("读取插件包失败: {err}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let actual = hex::encode(hasher.finalize());
+    if actual != expected {
+        return Err(format!(
+            "插件包 SHA-256 校验失败（期望 {expected}，实际 {actual}）"
+        ));
+    }
+    Ok(())
+}
+
+/* ---------------- 工具 ---------------- */
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn remove_path(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn next_token() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{nanos:x}-{count:x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_dir(tag: &str) -> TempDir {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::temp_dir().join(format!(
+            "vbox-app-plugins-test-{tag}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        TempDir(base)
+    }
+
+    fn manifest_json(
+        id: &str,
+        version: &str,
+        permissions: &[&str],
+        net: &[&str],
+    ) -> String {
+        serde_json::json!({
+            "manifestVersion": 1,
+            "id": id,
+            "name": "测试插件",
+            "version": version,
+            "sdk": "^1.0.0",
+            "entry": "dist/index.html",
+            "permissions": permissions,
+            "net": net,
+            "contributes": { "nav": [{ "id": "home", "title": "首页", "page": "home" }] }
+        })
+        .to_string()
+    }
+
+    fn write_package(path: &Path, manifest: &str, extra: &[(&str, &[u8])]) {
+        let file = File::create(path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("plugin.json", options).unwrap();
+        writer.write_all(manifest.as_bytes()).unwrap();
+        for (name, data) in extra {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    fn valid_package(dir: &Path, name: &str, manifest: &str) -> PathBuf {
+        let path = dir.join(name);
+        write_package(&path, manifest, &[("dist/index.html", b"<!doctype html><html></html>")]);
+        path
+    }
+
+    #[test]
+    fn install_list_enable_and_uninstall() {
+        let tmp = temp_dir("lifecycle");
+        let store = ExtStore::new(&tmp.0);
+        let manifest = manifest_json(
+            "com.example.demo",
+            "1.0.0",
+            &["net", "storage"],
+            &["api.example.com"],
+        );
+        let package = valid_package(&tmp.0, "demo.vboxpkg", &manifest);
+        let preview = store.import_local_package(&package).unwrap();
+        assert_eq!(preview.details.id, "com.example.demo");
+        assert!(!preview.is_update);
+        assert_eq!(preview.details.permissions, vec!["net", "storage"]);
+        assert_eq!(preview.details.nav[0].page, "home");
+
+        store.commit_staging(&preview.token).unwrap();
+        let overview = store.overview();
+        assert_eq!(overview.plugins.len(), 1);
+        assert!(overview.plugins[0].enabled);
+        assert!(store.root.join("com.example.demo/dist/index.html").is_file());
+
+        let overview = store.set_enabled("com.example.demo", false).unwrap();
+        assert!(!overview.plugins[0].enabled);
+        let overview = store.set_enabled("com.example.demo", true).unwrap();
+        assert!(overview.plugins[0].enabled);
+
+        fs::create_dir_all(store.data_root.join("com.example.demo")).unwrap();
+        fs::write(
+            store.data_root.join("com.example.demo/settings.json"),
+            b"{}",
+        )
+        .unwrap();
+        let overview = store.uninstall("com.example.demo").unwrap();
+        assert!(overview.plugins.is_empty());
+        assert!(!store.root.join("com.example.demo").exists());
+        assert!(!store.data_root.join("com.example.demo").exists());
+    }
+
+    #[test]
+    fn update_reports_new_permissions_and_downgrade() {
+        let tmp = temp_dir("update");
+        let store = ExtStore::new(&tmp.0);
+        let first = manifest_json("com.example.demo", "1.2.0", &["net"], &["api.example.com"]);
+        let package = valid_package(&tmp.0, "v1.vboxpkg", &first);
+        let preview = store.import_local_package(&package).unwrap();
+        store.commit_staging(&preview.token).unwrap();
+
+        let second = manifest_json(
+            "com.example.demo",
+            "1.3.0",
+            &["net", "storage"],
+            &["api.example.com", "*.example.org"],
+        );
+        let package = valid_package(&tmp.0, "v2.vboxpkg", &second);
+        let preview = store.import_local_package(&package).unwrap();
+        assert!(preview.is_update);
+        assert!(!preview.is_downgrade);
+        assert_eq!(preview.old_version.as_deref(), Some("1.2.0"));
+        assert_eq!(preview.added_permissions, vec!["storage"]);
+        assert_eq!(preview.added_net, vec!["*.example.org"]);
+        store.commit_staging(&preview.token).unwrap();
+
+        let downgrade = manifest_json("com.example.demo", "1.0.0", &["net"], &["api.example.com"]);
+        let package = valid_package(&tmp.0, "v0.vboxpkg", &downgrade);
+        let preview = store.import_local_package(&package).unwrap();
+        assert!(preview.is_update);
+        assert!(preview.is_downgrade);
+        assert_eq!(preview.old_version.as_deref(), Some("1.3.0"));
+        store.cancel_staging(&preview.token).unwrap();
+        assert_eq!(store.overview().plugins[0].details.version, "1.3.0");
+        assert!(!store.root.join(".staging").exists());
+    }
+
+    #[test]
+    fn rejects_traversal_duplicates_bad_manifest_and_wrong_sdk() {
+        let tmp = temp_dir("reject");
+        let store = ExtStore::new(&tmp.0);
+        let manifest = manifest_json("com.example.demo", "1.0.0", &["net"], &["api.example.com"]);
+
+        let traversal = tmp.0.join("traversal.vboxpkg");
+        write_package(
+            &traversal,
+            &manifest,
+            &[("dist/index.html", b"x"), ("../escape.txt", b"x")],
+        );
+        let err = store.import_local_package(&traversal).unwrap_err();
+        assert!(err.contains("非法") || err.contains("路径"), "{err}");
+        assert!(!tmp.0.join("escape.txt").exists());
+
+        let duplicate = tmp.0.join("duplicate.vboxpkg");
+        write_package(
+            &duplicate,
+            &manifest,
+            &[
+                ("dist/index.html", b"x"),
+                ("dist/index.html", b"y"),
+            ],
+        );
+        let err = store.import_local_package(&duplicate).unwrap_err();
+        assert!(err.contains("重复"), "{err}");
+
+        let bad_sdk = manifest_json("com.example.demo", "1.0.0", &["net"], &["api.example.com"])
+            .replace("^1.0.0", "^2.0.0");
+        let package = valid_package(&tmp.0, "sdk.vboxpkg", &bad_sdk);
+        let err = store.import_local_package(&package).unwrap_err();
+        assert!(err.contains("SDK"), "{err}");
+
+        let bad_permission =
+            manifest_json("com.example.demo", "1.0.0", &["root"], &["api.example.com"]);
+        let package = valid_package(&tmp.0, "permission.vboxpkg", &bad_permission);
+        let err = store.import_local_package(&package).unwrap_err();
+        assert!(err.contains("未知权限"), "{err}");
+
+        let blocked = tmp.0.join("blocked.vboxpkg");
+        write_package(
+            &blocked,
+            &manifest,
+            &[("dist/index.html", b"x"), ("dist/tool.exe", b"MZ")],
+        );
+        let err = store.import_local_package(&blocked).unwrap_err();
+        assert!(err.contains("文件类型"), "{err}");
+
+        let wrong_ext = tmp.0.join("demo.zip");
+        write_package(
+            &wrong_ext,
+            &manifest,
+            &[("dist/index.html", b"x")],
+        );
+        let err = store.import_local_package(&wrong_ext).unwrap_err();
+        assert!(err.contains("vboxpkg"), "{err}");
+
+        // 失败的导入不会留下临时目录。
+        let names: Vec<String> = fs::read_dir(&store.root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            names.iter().all(|name| !name.starts_with(".staging-")),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn failed_commit_keeps_installed_version() {
+        let tmp = temp_dir("keep-old");
+        let store = ExtStore::new(&tmp.0);
+        let first = manifest_json("com.example.demo", "1.0.0", &["net"], &["api.example.com"]);
+        let package = valid_package(&tmp.0, "v1.vboxpkg", &first);
+        let preview = store.import_local_package(&package).unwrap();
+        store.commit_staging(&preview.token).unwrap();
+
+        // 直接把坏清单塞进 staging，模拟确认前的二次校验失败。
+        let staging = store.root.join(".staging-broken");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(
+            staging.join("plugin.json"),
+            manifest_json("com.example.demo", "2.0.0", &["net"], &["api.example.com"]),
+        )
+        .unwrap();
+        let err = store.commit_staging("broken").unwrap_err();
+        assert!(err.contains("入口"), "{err}");
+        let overview = store.overview();
+        assert_eq!(overview.plugins.len(), 1);
+        assert_eq!(overview.plugins[0].details.version, "1.0.0");
+        assert!(store.root.join("com.example.demo/plugin.json").is_file());
+    }
+
+    #[test]
+    fn net_and_nav_rules() {
+        assert!(normalize_net_host("*.example.com").is_ok());
+        assert!(normalize_net_host("API.Example.COM").unwrap() == "api.example.com");
+        assert!(normalize_net_host("localhost").is_ok());
+        for bad in [
+            "https://example.com",
+            "example.com/path",
+            "example.com:443",
+            "*",
+            "*.*.example.com",
+            "*.com",
+            "a..b",
+            "",
+        ] {
+            assert!(normalize_net_host(bad).is_err(), "{bad}");
+        }
+
+        let manifest = serde_json::json!({
+            "manifestVersion": 1,
+            "id": "com.example.demo",
+            "name": "测试插件",
+            "version": "1.0.0",
+            "sdk": "^1.0.0",
+            "entry": "dist/index.html",
+            "contributes": { "nav": [
+                { "id": "home", "title": "首页", "page": "home" },
+                { "id": "home", "title": "重复", "page": "other" }
+            ] }
+        });
+        let parsed: ExtManifest = serde_json::from_value(manifest).unwrap();
+        let err = validate_and_normalize(parsed, None).unwrap_err();
+        assert!(err.contains("导航项 id 重复"), "{err}");
+
+        let bad_title = serde_json::json!({
+            "manifestVersion": 1,
+            "id": "com.example.demo",
+            "name": "测试插件",
+            "version": "1.0.0",
+            "sdk": "^1.0.0",
+            "entry": "dist/index.html",
+            "contributes": { "nav": [
+                { "id": "home", "title": "标题明显超过了十二个字符的上限", "page": "home" }
+            ] }
+        });
+        let parsed: ExtManifest = serde_json::from_value(bad_title).unwrap();
+        let err = validate_and_normalize(parsed, None).unwrap_err();
+        assert!(err.contains("title"), "{err}");
+    }
+}

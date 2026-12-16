@@ -9,6 +9,13 @@ import * as core from './core'
 import { translateCatvodError } from '@/utils/catvodErrors'
 import type {
   AddResult,
+  AppPluginInfo,
+  AppPluginOverview,
+  AppPluginPreview,
+  ExtDevSessionInfo,
+  ExtNetResponse,
+  ExtSessionInfo,
+  ExtStorageResult,
   CachePlay,
   CachedEpisode,
   Category,
@@ -48,6 +55,7 @@ import type {
   PlaybackPrefs,
   PlayResult,
   PlayerState,
+  PlayerFrame,
   PluginOverview,
   SearchHit,
   SearchPageResult,
@@ -898,6 +906,158 @@ export function pluginOpenUrl(url: string): Promise<void> {
   return demoMode ? Promise.resolve() : core.pluginOpenUrl(url)
 }
 
+/* ---------------- 应用型插件（HTML 应用） ---------------- */
+
+const DEMO_APP_PLUGIN: AppPluginInfo = {
+  id: 'com.vbox.demo.hello',
+  name: 'Hello 插件',
+  version: '1.0.0',
+  sdk: '^1.0.0',
+  entry: 'index.html',
+  icon: null,
+  description: '演示模式下的示例插件，用于预览插件管理界面。',
+  author: 'VBox',
+  authorUrl: '',
+  homepage: '',
+  license: 'MIT',
+  permissions: ['net', 'storage'],
+  net: ['api.example.com'],
+  nav: [{ id: 'home', title: 'Hello', icon: 'box', page: 'index.html', order: 100 }],
+  enabled: true,
+  installedAt: 0,
+  source: 'local',
+}
+
+let demoAppPluginInstalled = true
+let demoAppPluginEnabled = true
+
+function demoAppPluginOverview(): AppPluginOverview {
+  const plugins = demoAppPluginInstalled
+    ? [{ ...DEMO_APP_PLUGIN, enabled: demoAppPluginEnabled }]
+    : []
+  return {
+    root: '',
+    dataRoot: '',
+    sdkVersion: '1.0.0',
+    disabled: false,
+    lastError: '',
+    plugins,
+  }
+}
+
+/** 应用插件总览（浏览器预览为示例数据） */
+export function appPluginOverview(): Promise<AppPluginOverview> {
+  return demoMode ? Promise.resolve(demoAppPluginOverview()) : core.extOverview()
+}
+
+/** 本地安装：浏览器预览没有原生文件选择框 */
+export function appPluginPickPackage(): Promise<AppPluginPreview | null> {
+  return demoMode ? Promise.resolve(null) : core.extPickPackage()
+}
+
+export function appPluginDownload(url: string, sha256?: string): Promise<AppPluginPreview> {
+  if (demoMode) return Promise.reject(new Error('浏览器预览不支持网络安装，请在桌面端使用'))
+  return core.extDownload(url, sha256)
+}
+
+export function appPluginCommit(token: string): Promise<AppPluginOverview> {
+  return demoMode ? Promise.resolve(demoAppPluginOverview()) : core.extCommit(token)
+}
+
+export function appPluginCancel(token: string): Promise<void> {
+  return demoMode ? Promise.resolve() : core.extCancel(token)
+}
+
+export function appPluginSetEnabled(id: string, enabled: boolean): Promise<AppPluginOverview> {
+  if (!demoMode) return core.extSetEnabled(id, enabled)
+  if (id === DEMO_APP_PLUGIN.id) demoAppPluginEnabled = enabled
+  return Promise.resolve(demoAppPluginOverview())
+}
+
+export function appPluginUninstall(id: string): Promise<AppPluginOverview> {
+  if (!demoMode) return core.extUninstall(id)
+  if (id === DEMO_APP_PLUGIN.id) demoAppPluginInstalled = false
+  return Promise.resolve(demoAppPluginOverview())
+}
+
+export function appPluginOpenDir(): Promise<void> {
+  return demoMode ? Promise.resolve() : core.extOpenDir()
+}
+
+/* ---------------- 应用插件运行时 / 开发模式 ---------------- */
+
+function pluginRuntimeUnavailable(): Promise<never> {
+  return Promise.reject(new Error('浏览器预览尚未接入插件运行时，请在 VBox 桌面端体验'))
+}
+
+export function appPluginSessionOpen(key: string): Promise<ExtSessionInfo> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extSessionOpen(key)
+}
+
+export function appPluginSessionClose(sid: string): Promise<void> {
+  if (demoMode) return Promise.resolve()
+  return core.extSessionClose(sid)
+}
+
+export function appPluginDevOverview(): Promise<ExtDevSessionInfo[]> {
+  if (demoMode) return Promise.resolve([])
+  return core.extDevOverview()
+}
+
+export function appPluginDevPick(): Promise<ExtDevSessionInfo | null> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extDevPick()
+}
+
+export function appPluginDevOpen(path: string): Promise<ExtDevSessionInfo> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extDevOpen(path)
+}
+
+export function appPluginDevRefresh(key: string): Promise<ExtDevSessionInfo> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extDevRefresh(key)
+}
+
+export function appPluginDevClose(key: string): Promise<void> {
+  if (demoMode) return Promise.resolve()
+  return core.extDevClose(key)
+}
+
+export function appPluginNetRequest(
+  sid: string,
+  request: Record<string, unknown>,
+): Promise<ExtNetResponse> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extNetRequest(sid, request)
+}
+
+export function appPluginStorageGet(sid: string, key: string): Promise<ExtStorageResult> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extStorageGet(sid, key)
+}
+
+export function appPluginStorageSet(sid: string, key: string, value: unknown): Promise<void> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extStorageSet(sid, key, value)
+}
+
+export function appPluginStorageRemove(sid: string, key: string): Promise<void> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extStorageRemove(sid, key)
+}
+
+export function appPluginStorageClear(sid: string): Promise<void> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extStorageClear(sid)
+}
+
+export function appPluginStorageKeys(sid: string): Promise<string[]> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extStorageKeys(sid)
+}
+
 /* ---------------- 播放缓存保留策略 ---------------- */
 
 /** 浏览器预览的播放缓存占位（真实缓存只在桌面端存在） */
@@ -1018,6 +1178,16 @@ export async function playerState(): Promise<PlayerState> {
     return await core.playerState()
   } catch {
     return playerIdleState()
+  }
+}
+
+/** 截取当前视频帧；demo / 后端未就绪时返回 null */
+export async function playerCaptureFrame(): Promise<PlayerFrame | null> {
+  if (demoMode || !isTauri) return null
+  try {
+    return await core.playerCaptureFrame()
+  } catch {
+    return null
   }
 }
 
@@ -1333,12 +1503,6 @@ export async function jvmPrepare(): Promise<JvmPrepareReport | null> {
   }
 }
 
-/* ---------------- Go 兼容服务（桌面替代 jar 内 GoManager/MyProxy）---------------- */
-
-export const goServiceStatus = core.goServiceStatus
-export const goServiceSetEnabled = core.goServiceSetEnabled
-export const goServiceSetPort = core.goServiceSetPort
-export const goServiceRestart = core.goServiceRestart
 export const telemetryStatus = core.telemetryStatus
 export const telemetryExport = core.telemetryExport
 export const telemetryIssueUrl = core.telemetryIssueUrl

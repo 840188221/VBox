@@ -5,6 +5,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import type {
   AddResult,
+  AppPluginOverview,
+  AppPluginPreview,
+  ExtDevSessionInfo,
+  ExtNetResponse,
+  ExtSessionInfo,
+  ExtStorageResult,
   CachePlay,
   CachedEpisode,
   Category,
@@ -23,7 +29,6 @@ import type {
   EpgProgramRaw,
   FavoriteItem,
   FfmpegStatus,
-  GoServiceStatus,
   HistoryItem,
   HistorySettings,
   LiveGroup,
@@ -39,6 +44,7 @@ import type {
   PlaybackPrefs,
   PlayResult,
   PlayerState,
+  PlayerFrame,
   PluginOverview,
   PythonStatus,
   JvmConvertSnapshot,
@@ -400,6 +406,113 @@ export function pluginOpenDir() {
 export function pluginOpenUrl(url: string) {
   return invoke<void>('plugin_open_url', { url })
 }
+
+/* ---------------- 应用型插件（HTML 应用） ---------------- */
+
+/** 已安装应用插件列表（含启用状态与清单详情） */
+export function extOverview() {
+  return invoke<AppPluginOverview>('ext_overview')
+}
+
+/** 弹出文件选择框并校验本地 `.vboxpkg`，取消返回 null */
+export function extPickPackage() {
+  return invoke<AppPluginPreview | null>('ext_pick_package')
+}
+
+/** 从 HTTPS 直链下载插件包并校验（sha256 可选） */
+export function extDownload(url: string, sha256?: string) {
+  return invoke<AppPluginPreview>('ext_download', { url, sha256: sha256 || null })
+}
+
+/** 确认安装预览中的插件包 */
+export function extCommit(token: string) {
+  return invoke<AppPluginOverview>('ext_commit', { token })
+}
+
+/** 取消预览并清理临时文件 */
+export function extCancel(token: string) {
+  return invoke<void>('ext_cancel', { token })
+}
+
+/** 启用 / 停用应用插件（停用保留数据） */
+export function extSetEnabled(id: string, enabled: boolean) {
+  return invoke<AppPluginOverview>('ext_set_enabled', { id, enabled })
+}
+
+/** 卸载应用插件（删除插件程序与数据） */
+export function extUninstall(id: string) {
+  return invoke<AppPluginOverview>('ext_uninstall', { id })
+}
+
+/** 在系统文件管理器里打开应用插件目录 */
+export function extOpenDir() {
+  return invoke<void>('ext_open_dir')
+}
+
+/** 打开插件运行时会话（分配本地服务令牌） */
+export function extSessionOpen(key: string) {
+  return invoke<ExtSessionInfo>('ext_session_open', { key })
+}
+
+/** 关闭插件运行时会话并释放其资源 */
+export function extSessionClose(sid: string) {
+  return invoke<void>('ext_session_close', { sid })
+}
+
+/** 当前登记的开发插件列表 */
+export function extDevOverview() {
+  return invoke<ExtDevSessionInfo[]>('ext_dev_overview')
+}
+
+/** 选择本地目录并登记为开发插件；取消返回 null */
+export function extDevPick() {
+  return invoke<ExtDevSessionInfo | null>('ext_dev_pick')
+}
+
+/** 按路径登记开发插件（目录内需要有 plugin.json） */
+export function extDevOpen(path: string) {
+  return invoke<ExtDevSessionInfo>('ext_dev_open', { path })
+}
+
+/** 重新读取开发插件目录中的清单与静态资源 */
+export function extDevRefresh(key: string) {
+  return invoke<ExtDevSessionInfo>('ext_dev_refresh', { key })
+}
+
+/** 移除开发插件登记（不删除磁盘文件） */
+export function extDevClose(key: string) {
+  return invoke<void>('ext_dev_close', { key })
+}
+
+/** 由宿主按插件 net 白名单代发 HTTP 请求 */
+export function extNetRequest(sid: string, request: Record<string, unknown>) {
+  return invoke<ExtNetResponse>('ext_net_request', { sid, request })
+}
+
+/** 读取插件私有存储 */
+export function extStorageGet(sid: string, key: string) {
+  return invoke<ExtStorageResult>('ext_storage_get', { sid, key })
+}
+
+/** 写入插件私有存储 */
+export function extStorageSet(sid: string, key: string, value: unknown) {
+  return invoke<void>('ext_storage_set', { sid, key, value })
+}
+
+/** 删除插件私有存储中的一个键 */
+export function extStorageRemove(sid: string, key: string) {
+  return invoke<void>('ext_storage_remove', { sid, key })
+}
+
+/** 清空插件私有存储 */
+export function extStorageClear(sid: string) {
+  return invoke<void>('ext_storage_clear', { sid })
+}
+
+/** 列出插件私有存储的全部键 */
+export function extStorageKeys(sid: string) {
+  return invoke<string[]>('ext_storage_keys', { sid })
+}
 // 上报视频区域矩形（物理像素，相对窗口客户区）
 export function playerSetRect(rect: { x: number; y: number; width: number; height: number }) {
   return invoke<void>('player_set_rect', {
@@ -424,6 +537,10 @@ export function playerDragWindow() {
 // 读取当前播放器状态
 export function playerState() {
   return invoke<PlayerState>('player_state')
+}
+// 截取当前视频帧（data URL）
+export function playerCaptureFrame() {
+  return invoke<PlayerFrame>('player_capture_frame')
 }
 // 切换音轨（id 为 mpv track id 字符串，'no' 表示关闭）
 export function playerSetAudioTrack(id: string) {
@@ -750,25 +867,6 @@ export function jvmClearCache() {
 /** 打开 JVM 宿主日志目录（logs/host-*.log 整份 stderr）。 */
 export function jvmOpenLogs() {
   return invoke<string>('jvm_open_logs')
-}
-
-/* ---------------- Go 兼容服务（桌面替代 jar 内 GoManager/MyProxy） ---------------- */
-
-// 当前状态：是否启用/运行、端口、请求计数、已知限制
-export function goServiceStatus() {
-  return invoke<GoServiceStatus>('go_service_status')
-}
-// 启用/停用内置 Go 兼容服务（启用后监听 127.0.0.1:<port>）
-export function goServiceSetEnabled(enabled: boolean) {
-  return invoke<GoServiceStatus>('go_service_set_enabled', { enabled })
-}
-// 修改监听端口（1024-65535），保存后服务自动重启
-export function goServiceSetPort(port: number) {
-  return invoke<GoServiceStatus>('go_service_set_port', { port })
-}
-// 重启服务（端口被占用后刷新状态用）
-export function goServiceRestart() {
-  return invoke<GoServiceStatus>('go_service_restart')
 }
 
 /* ---------------- 兼容性遥测（L1，本机 spool，默认不上传）---------------- */

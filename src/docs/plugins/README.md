@@ -1,0 +1,95 @@
+# VBox 应用型插件文档
+
+VBox 应用型插件是一个**普通 HTML 应用**：作者用 Vue、React 或原生 JS 写好页面，打包成 `.vboxpkg`，安装后在 VBox 左侧导航出现入口。VBox 在沙箱 iframe 中运行插件，并注入 `window.vbox` 对象和设计 token；播放、下载、滤镜、网络、存储等能力全部通过 `window.vbox` 调用，由宿主做权限校验。
+
+完整可运行示例见仓库 `examples/plugins/hello-vbox/`：它调用全部公开能力，演示规划能力的降级处理，并内置一个走宿主 libmpv（`player.embed`）的竖屏视频流，展示上下滑动切换视频。除了安装 `.vboxpkg`，也可以用开发者模式直接加载这个目录调试。
+
+本目录同时是设置页「插件」标签展示的文档源，随应用一起分发。
+
+## 文档导航
+
+| 文件 | 内容 |
+| --- | --- |
+| [spec.md](./spec.md) | 插件规范：包格式、`plugin.json` 清单、安装/更新/仓库索引、权限、CSP、`vbox.*` API 语义、错误码、限制与安全要求 |
+| [manual.md](./manual.md) | 开发手册：从零建项目、Vite 配置、hash 路由、主题 token、浏览器 mock、播放/下载/滤镜/存储/登录示例、打包与发布、排错 |
+| [ai-development.md](./ai-development.md) | AI 开发规范：AI 必须遵守的运行时/能力/安全红线、工作流、交付前检查表、`AGENTS.md` 模板与提示词 |
+| [vbox-api.d.ts](./vbox-api.d.ts) | SDK 的 TypeScript 类型声明（复制进插件项目使用） |
+| [README.md](./README.md) | 本页：概览与阅读顺序 |
+
+第一次接触：先看本页和 `manual.md` 第 2～3 节跑通一个 Hello 插件，再读 `spec.md` 第 3～5 节理解清单与权限。用 AI 写插件：把 `ai-development.md` 和 `vbox-api.d.ts` 一起给它，并在仓库里放一份第 9 节的 `AGENTS.md`。
+
+## 一个插件长什么样
+
+```
+douyin-1.0.0.vboxpkg (zip)
+├─ plugin.json         清单：id、版本、权限、导航入口
+└─ dist/               构建产物
+   ├─ index.html
+   └─ assets/...
+```
+
+```json
+{
+  "manifestVersion": 1,
+  "id": "com.example.douyin",
+  "name": "抖音",
+  "version": "1.0.0",
+  "sdk": "^1.0.0",
+  "entry": "dist/index.html",
+  "permissions": ["net", "media", "player", "download", "storage"],
+  "net": ["www.douyin.com", "*.douyin.com", "*.douyinvod.com", "*.douyinpic.com"],
+  "contributes": {
+    "nav": [{ "id": "home", "title": "抖音", "icon": "video", "page": "home" }]
+  }
+}
+```
+
+```ts
+// 页面里直接用宿主注入的 window.vbox
+const feed = await vbox.net.json('https://www.douyin.com/aweme/v1/web/tab/feed/', {
+  query: { count: 10 },
+})
+const cover = await vbox.media.image({ url: feed.list[0].cover })
+
+const handle = await vbox.player.play({
+  url: feed.list[0].playUrl,
+  referer: 'https://www.douyin.com/',
+  title: feed.list[0].title,
+})
+```
+
+插件不需要引入 VBox 的代码，也不需要知道 mpv、Tauri 或下载器是怎么实现的；它只依赖 `vbox-api.d.ts` 里声明的接口。
+
+## 宿主能力状态
+
+| 能力 | 状态 | 说明 |
+| --- | --- | --- |
+| 插件生命周期、导航入口、iframe 沙箱、`window.vbox` 注入、主题 token、`vbox.ui`、`vbox.log`、`vbox.storage` | 已实现 | 插件运行的基础 |
+| `vbox.net`、`vbox.media.image` | 已实现 | 宿主代发请求/图片代理，绕开 CORS 与 CSP |
+| `vbox.player.play` | 已实现 | VBox 原生 mpv 覆盖层播放；传入 `options.element` 时以 `player.embed` 内嵌到插件页元素位置 |
+| `vbox.download` | 已实现 | 任务进入 VBox 全局下载队列 |
+| `vbox.filters` | 规划 v1.1 | 后续接入 VBox 已安装的滤镜包 |
+| `vbox.player.mount`、`vbox.media.stream` | 规划 | 规划为 v1.1：独立表面 API（更强的信息流控制）；供 `<video>` 的临时媒体流 |
+| `vbox.auth.openLogin` | 规划 | 规划为 v1.1：按插件隔离的登录窗口与 Cookie 容器 |
+
+**当前状态：插件管理、插件运行时与开发者模式已实现。** VBox 已支持应用型插件的本地/网络安装、启停与卸载（设置 → 插件），也支持在「开发者模式」中直接加载本地目录并在 VBox 运行时中调试（`vbox.app.isDev` 为 `true`）。插件通过 `vbox.supports(name)` 判断能力是否可用；规划能力目前会返回 `E_NOT_SUPPORTED`，调用前必须检测并准备降级界面（例如 `filters`、`auth.login` 不可用时给出提示）。插件页面根背景保持透明以继承 VBox 的 `.app-content` 背景（支持亚克力），只给卡片等局部容器设置背景；示例中的竖屏视频流用 `vbox.player.play` + `options.element`（`player.embed`）播放宿主 libmpv，并用 `scroll-snap` 做上下滑动切换，不使用 iframe 内 `<video>`。
+
+## 阅读与维护约定
+
+- 行为以 `spec.md` 为准，类型以 `vbox-api.d.ts` 为准；`manual.md` 与 `ai-development.md` 必须和它们保持一致。
+- 修改 API、错误码、清单字段、权限或限制时，同步更新 `spec.md`、`vbox-api.d.ts`、`manual.md`；如果影响 AI 的开发方式，也要更新 `ai-development.md`。
+- 文档里标注为「规划」的内容不是当前可用能力；不要把它们写成已实现，也不要在示例里默认它们可用。
+- 安全边界（沙箱、CSP、权限、白名单、Cookie 隔离）由宿主强制执行，插件文档只能声明预期行为；发现实现与规范不一致时以修复宿主实现为准，不要放宽文档来迁就实现。
+- 示例中的站点、接口和字段仅用于演示接入方式；实际使用第三方服务时请遵守其条款与当地法律，尊重版权。
+
+## 相关代码（宿主实现参考）
+
+文档配套的类型与运行时约定落在 VBox 仓库的以下位置：
+
+- 插件管理、运行时与开发者模式：`src-tauri/src/app_plugins.rs`，与现有滤镜资源包 `src-tauri/src/plugins.rs` 相互独立
+- SDK 注入：`src-tauri/src/plugin_sdk.js`
+- 插件页面与宿主桥接：`src/views/plugin/index.vue`、`src/store/plugins.ts`
+- 插件协议、CSP 与本地资源服务：`src-tauri/tauri.conf.json`、`src-tauri/src/local_server.rs`
+- 全能力演示：`examples/plugins/hello-vbox/`
+- 播放器表面：`src-tauri/src/player.rs`（`player_set_rect` 与 `apply_margins_by_ratio`）、`src/components/PlayerPane.vue`、`src/layouts/default/index.vue`
+- 设置页入口：设置 → 插件

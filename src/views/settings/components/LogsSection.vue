@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
 
 .log-scroll {
   border: 1px solid var(--border-lighter);
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   margin: 0;
   padding: 0;
@@ -195,16 +195,16 @@ onBeforeUnmount(() => {
   align-items: baseline;
   gap: var(--space-2);
   min-width: max-content;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
 .log-time {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .log-level {
@@ -213,8 +213,8 @@ onBeforeUnmount(() => {
   padding: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--text-faint);
-  font-size: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
   text-align: center;
   text-transform: uppercase;
 }

@@ -357,7 +357,7 @@ onUnmounted(() => {
   margin: var(--space-2) 0 var(--space-3);
   padding: var(--space-2) var(--space-3);
   border: 0;
-  border-left: 3px solid var(--text-faint);
+  border-left: 3px solid var(--edge-strong);
   border-radius: var(--radius-md);
   background: var(--el-fill-color-blank);
 }
@@ -406,6 +406,6 @@ onUnmounted(() => {
   padding: 1px var(--space-1);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 </style>

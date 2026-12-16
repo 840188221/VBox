@@ -32,14 +32,21 @@ function lineNoLocal(lineUrl: string): boolean {
   return Boolean(stats && stats.total > 0 && stats.local === 0)
 }
 
-/** 新增订阅表单（名称与链接双必填） */
-const name = ref('')
-const url = ref('')
-const adding = ref(false)
 /** 「重新加载启用源」按钮的加载态（调用 reload_enabled，默认强制刷新） */
 const reloading = ref(false)
-
-const canAdd = computed(() => name.value.trim().length > 0 && url.value.trim().length > 0)
+/** 添加 / 编辑共用同一个对话框；editingOldUrl 只在编辑时有值 */
+const dialogOpen = ref(false)
+const dialogMode = ref<'add' | 'edit'>('add')
+const editingOldUrl = ref<string | null>(null)
+const editName = ref('')
+const editUrl = ref('')
+const savingEdit = ref(false)
+const dialogTitle = computed(() => (dialogMode.value === 'add' ? '添加订阅' : '编辑订阅'))
+const canSubmitDialog = computed(
+  () => editName.value.trim().length > 0 && editUrl.value.trim().length > 0,
+)
+/** 当前展开的订阅行（按订阅 URL 记录） */
+const openRows = ref<Set<string>>(new Set())
 
 /* ---------------- 导入 / 导出 / 定时刷新 / 编辑 ---------------- */
 
@@ -84,28 +91,40 @@ async function onRefreshChange(value: string | number) {
   }
 }
 
-/** 正在编辑的订阅（null = 对话框关闭） */
-const editing = ref<Subscription | null>(null)
-const editName = ref('')
-const editUrl = ref('')
-const savingEdit = ref(false)
+function openAdd() {
+  dialogMode.value = 'add'
+  editingOldUrl.value = null
+  editName.value = ''
+  editUrl.value = ''
+  dialogOpen.value = true
+}
 
-function onEdit(sub: Subscription) {
-  editing.value = sub
+function openEdit(sub: Subscription) {
+  dialogMode.value = 'edit'
+  editingOldUrl.value = sub.url
   editName.value = sub.name
   editUrl.value = sub.url
+  dialogOpen.value = true
 }
 
-function closeEdit() {
-  editing.value = null
+function closeDialog() {
+  dialogOpen.value = false
+  editingOldUrl.value = null
 }
 
-async function onSaveEdit() {
-  if (!editing.value || savingEdit.value) return
+/** 添加 / 保存编辑：成功后关闭对话框，失败保留输入（错误提示由 store 统一 toast） */
+async function onSubmitDialog() {
+  if (!canSubmitDialog.value || savingEdit.value) return
   savingEdit.value = true
   try {
-    await store.updateSubscription(editing.value.url, editName.value, editUrl.value)
-    closeEdit()
+    if (dialogMode.value === 'add') {
+      const u = editUrl.value.trim()
+      await store.addSubscription(editName.value.trim(), u)
+      if (store.subscriptions.some((sub) => sub.url === u)) closeDialog()
+    } else if (editingOldUrl.value) {
+      await store.updateSubscription(editingOldUrl.value, editName.value, editUrl.value)
+      closeDialog()
+    }
   } catch {
     // 错误提示已由 store 统一 toast；保留对话框便于修改
   } finally {
@@ -113,26 +132,29 @@ async function onSaveEdit() {
   }
 }
 
-/** 添加订阅：成功后清空表单，失败保留输入（错误提示由 store 统一 toast） */
-async function onAdd() {
-  const n = name.value.trim()
-  const u = url.value.trim()
-  if (!n || !u || adding.value) return
-  adding.value = true
-  try {
-    await store.addSubscription(n, u)
-    if (store.subscriptions.some((sub) => sub.url === u)) {
-      name.value = ''
-      url.value = ''
-    }
-  } finally {
-    adding.value = false
-  }
+/** 单条订阅的更多菜单：编辑 / 删除 */
+function onSubCommand(command: string | number | object, sub: Subscription) {
+  if (command === 'edit') openEdit(sub)
+  else if (command === 'remove') void onRemove(sub)
 }
 
-/** 展开 / 收起订阅地址 */
-function onToggle(sub: Subscription) {
-  void store.toggleExpand(sub.name, sub.url)
+function isRowOpen(sub: Subscription): boolean {
+  return openRows.value.has(sub.url)
+}
+
+/** 展开 / 收起订阅详情；首次展开时补拉线路列表 */
+async function toggleRow(sub: Subscription) {
+  const next = new Set(openRows.value)
+  if (next.has(sub.url)) {
+    next.delete(sub.url)
+    openRows.value = next
+    return
+  }
+  next.add(sub.url)
+  openRows.value = next
+  if (!store.addressGroups[sub.url]) {
+    await store.toggleExpand(sub.name, sub.url)
+  }
 }
 
 /** 线路所属订阅 URL（传给后端 set_enabled，保持多仓 kind=multi + sourceUrl） */
@@ -157,34 +179,9 @@ function addressesOf(sub: Subscription): ConfigLine[] {
   return store.addressGroups[sub.url]?.lines ?? []
 }
 
-/** 单仓订阅唯一线路的地址（用于在标题行内联展示源能力统计） */
-function subLineUrl(sub: Subscription): string {
-  return addressesOf(sub)[0]?.url || sub.url
-}
-
-/** 订阅形态说明：单仓 / 多仓 + 线路数 */
-function kindLabel(sub: Subscription): string {
-  const group = store.addressGroups[sub.url]
-  if (!group) return '地址加载中…'
-  return group.kind === 'multi' ? `多仓 · ${group.lines.length} 条线路` : '单仓'
-}
-
-/** 是否多仓：只有多仓才需要展开/收起；单仓直接平铺（默认展开） */
+/** 是否多仓：多仓展开后显示线路列表，单仓直接显示当前线路信息 */
 function isMulti(sub: Subscription): boolean {
   return store.addressGroups[sub.url]?.kind === 'multi'
-}
-
-/** 线路列表是否显示：单仓恒显示，多仓按展开状态 */
-function isExpanded(sub: Subscription): boolean {
-  if (!isMulti(sub)) return true
-  return Boolean(store.expanded[sub.url])
-}
-
-/** 底部展开条文案：展开全部 N 条线路 / 收起 */
-function toggleLabel(sub: Subscription): string {
-  if (store.expanded[sub.url]) return '收起'
-  const total = store.addressGroups[sub.url]?.lines.length ?? 0
-  return total > 0 ? `展开全部 ${total} 条线路` : '展开线路'
 }
 
 /** 当前启用线路是否属于该订阅（单仓含自身；多仓含任一子线路 / sourceUrl 匹配） */
@@ -340,14 +337,6 @@ onUnmounted(() => {
     class="settings-section"
     aria-labelledby="settings-subscription"
   >
-    <header class="section-head">
-      <h2
-        id="settings-subscription"
-        class="section-title"
-      >订阅管理</h2>
-      <p class="section-desc">添加订阅源，选择一个地址作为当前启用源。</p>
-    </header>
-
     <HintBar v-if="store.demoMode">
       浏览器演示模式：以下订阅与地址均为演示数据，不会读写本地配置。
     </HintBar>
@@ -356,87 +345,66 @@ onUnmounted(() => {
       variant="error"
     >订阅初始化失败：{{ store.error }}</HintBar>
 
-    <div class="add-form">
-      <el-input
-        v-model="name"
-        class="name-input"
-        placeholder="订阅名称（必填）"
-        maxlength="40"
-        clearable
-        aria-label="订阅名称"
-      />
-      <el-input
-        v-model="url"
-        class="url-input"
-        placeholder="订阅链接（必填，http(s)://）"
-        clearable
-        aria-label="订阅链接"
-        @keyup.enter="onAdd"
-      />
-      <el-button
-        type="primary"
-        :disabled="!canAdd || adding"
-        :loading="adding"
-        @click="onAdd"
+    <div class="sub-toolbar">
+      <h2
+        id="settings-subscription"
+        class="section-title sub-toolbar__title"
       >
-        <template #icon>
-          <SolarIcon name="add" />
-        </template>
-        添加
-      </el-button>
-    </div>
-    <p
-      v-if="!canAdd"
-      class="form-tip"
-    >名称与链接均为必填，填写完整后才可添加。</p>
-
-    <div class="list-toolbar">
-      <span class="list-title">
         订阅列表
         <span class="list-count">{{ store.subscriptions.length }}</span>
-      </span>
-      <div class="list-actions">
-        <el-tooltip content="从 JSON 文件导入订阅" placement="top">
-          <el-button
-            text
-            :loading="importing"
-            :disabled="api.demoMode"
-            @click="onImport"
-          >
-            <template #icon><SolarIcon name="cloud-upload" /></template>
-            导入
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="导出全部订阅到 JSON 文件" placement="top">
-          <el-button
-            text
-            :loading="exporting"
-            :disabled="api.demoMode || !store.subscriptions.length"
-            @click="onExport"
-          >
-            <template #icon><SolarIcon name="download" /></template>
-            导出
-          </el-button>
-        </el-tooltip>
-        <span class="toolbar-sep" />
-        <span class="refresh-control">
-          <SolarIcon name="refresh" :size="14" aria-hidden="true" />
-          <span class="switch-label">定时刷新</span>
-          <el-select
-            :model-value="store.refreshMinutes"
-            :disabled="api.demoMode || savingRefresh"
-            style="width: 118px"
-            aria-label="定时刷新间隔"
-            @change="onRefreshChange"
-          >
-            <el-option
-              v-for="option in REFRESH_OPTIONS"
-              :key="option.value"
-              :label="option.label"
-              :value="option.value"
+      </h2>
+      <div class="sub-toolbar__actions">
+        <el-tooltip
+          content="到期自动重新加载当前线路"
+          placement="top"
+          :show-after="400"
+        >
+          <span class="sub-option">
+            <SolarIcon
+              name="refresh"
+              :size="14"
+              aria-hidden="true"
             />
-          </el-select>
-        </span>
+            <span class="sub-option__label">定时刷新</span>
+            <el-select
+              :model-value="store.refreshMinutes"
+              :disabled="api.demoMode || savingRefresh"
+              class="refresh-select"
+              aria-label="定时刷新间隔"
+              @change="onRefreshChange"
+            >
+              <el-option
+                v-for="option in REFRESH_OPTIONS"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </el-select>
+          </span>
+        </el-tooltip>
+        <el-button
+          text
+          :disabled="api.demoMode || importing"
+          @click="onImport"
+        >
+          <template #icon><SolarIcon name="cloud-upload" /></template>
+          导入订阅
+        </el-button>
+        <el-button
+          text
+          :disabled="api.demoMode || exporting || !store.subscriptions.length"
+          @click="onExport"
+        >
+          <template #icon><SolarIcon name="download" /></template>
+          导出订阅
+        </el-button>
+        <el-button
+          type="primary"
+          @click="openAdd"
+        >
+          <template #icon><SolarIcon name="add" /></template>
+          添加订阅
+        </el-button>
       </div>
     </div>
 
@@ -445,7 +413,7 @@ onUnmounted(() => {
       class="empty-hint"
     >
       <p class="empty-title">还没有订阅</p>
-      <p class="empty-desc">在上方填写名称与链接后点击「添加」。</p>
+      <p class="empty-desc">点击右上角「添加订阅」，填写名称与订阅链接。</p>
     </div>
     <p
       v-else-if="store.loading && !store.subscriptions.length"
@@ -456,18 +424,24 @@ onUnmounted(() => {
     <ul
       v-else
       class="sub-list"
+      aria-label="订阅列表"
     >
       <li
         v-for="sub in store.subscriptions"
         :key="sub.url"
         class="sub-item"
-        :class="{ 'is-active': isSubActive(sub) }"
+        :class="{ 'is-active': isSubActive(sub), 'is-open': isRowOpen(sub) }"
       >
         <div class="sub-head">
-          <div class="sub-main">
+          <div
+            class="sub-main"
+            @click="toggleRow(sub)"
+          >
             <div class="sub-title-line">
-              <span class="sub-name ellipsis-1">{{ sub.name }}</span>
-              <span class="sub-kind">{{ kindLabel(sub) }}</span>
+              <span
+                class="sub-name ellipsis-1"
+                :title="sub.name"
+              >{{ sub.name }}</span>
               <span
                 v-if="isSubActive(sub)"
                 class="sub-active"
@@ -478,522 +452,448 @@ onUnmounted(() => {
                 class="sub-url ellipsis-1"
                 :title="sub.url"
               >{{ sub.url }}</span>
-              <span
-                v-if="!isMulti(sub)"
-                class="sub-stats"
-                :class="{ 'sub-stats--warn': lineNoLocal(subLineUrl(sub)) }"
-              >{{ statsTextOf(subLineUrl(sub)) }}</span>
             </div>
             <p
-              v-if="!isMulti(sub) && activeLineNoLocal && isSubActive(sub)"
+              v-if="isSubActive(sub) && activeLineNoLocal"
               class="line-warn line-warn--inline"
             >
               该线路暂无本机可用源，请切换线路
             </p>
           </div>
           <div class="sub-actions">
-            <el-tooltip
-              content="编辑订阅"
-              placement="top"
+            <el-button
+              v-if="isSubActive(sub)"
+              text
+              :loading="reloading"
+              :disabled="reloading"
+              @click="onReload"
+            >
+              <template #icon><SolarIcon name="refresh" /></template>
+              重新加载
+            </el-button>
+            <el-dropdown
+              trigger="click"
+              @command="(cmd) => onSubCommand(cmd, sub)"
             >
               <el-button
                 text
                 circle
-                :aria-label="`编辑订阅 ${sub.name}`"
-                @click="onEdit(sub)"
+                aria-label="订阅操作"
               >
-                <template #icon>
-                  <SolarIcon name="file-pen" />
-                </template>
+                <template #icon><SolarIcon name="menu-dots" /></template>
               </el-button>
-            </el-tooltip>
-            <el-tooltip
-              content="删除订阅"
-              placement="top"
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="edit">
+                    <span class="menu-item">
+                      <SolarIcon
+                        name="file-pen"
+                        :size="15"
+                      />
+                      编辑订阅
+                    </span>
+                  </el-dropdown-item>
+                  <el-dropdown-item
+                    command="remove"
+                    divided
+                  >
+                    <span class="menu-item danger-item">
+                      <SolarIcon
+                        name="trash-bin-minimalistic"
+                        :size="15"
+                      />
+                      删除订阅
+                    </span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <button
+              type="button"
+              class="row-toggle"
+              :aria-expanded="isRowOpen(sub)"
+              :aria-label="isRowOpen(sub) ? `收起 ${sub.name}` : `展开 ${sub.name}`"
+              @click="toggleRow(sub)"
             >
-              <el-button
-                text
-                circle
-                class="sub-action-danger"
-                :aria-label="`删除订阅 ${sub.name}`"
-                @click="onRemove(sub)"
-              >
-                <template #icon>
-                  <SolarIcon name="trash-bin-minimalistic" />
-                </template>
-              </el-button>
-            </el-tooltip>
+              <SolarIcon
+                name="alt-arrow-down"
+                :size="16"
+                :class="{ 'is-open': isRowOpen(sub) }"
+              />
+            </button>
           </div>
         </div>
 
         <div
-          v-if="isMulti(sub) && isExpanded(sub)"
-          class="address-box"
+          v-if="isRowOpen(sub)"
+          class="sub-detail"
         >
-          <!-- 当前线路全是 jar 时给出明确切换提示 -->
-          <p
-            v-if="activeLineNoLocal && isSubActive(sub)"
-            class="line-warn"
-          >
-该线路暂无本机可用源，请切换线路
-          </p>
-          <p
-            v-if="!addressesOf(sub).length"
-            class="address-empty"
-          >该订阅暂无可用地址（或正在加载）。</p>
-          <el-scrollbar
-            v-else
-            class="address-scroll"
-            max-height="240px"
-          >
-            <el-radio-group
-              class="address-list"
-              :model-value="store.enabled"
-              :aria-label="`${sub.name} 的地址列表`"
-              @change="onAddressChange"
+          <template v-if="isMulti(sub)">
+            <p
+              v-if="!addressesOf(sub).length"
+              class="address-empty"
             >
-              <el-radio
-                v-for="addr in addressesOf(sub)"
-                :key="addr.url"
-                :value="addr.url"
-                class="address-item"
+              该订阅暂无可用地址（或正在加载）。
+            </p>
+            <el-scrollbar
+              v-else
+              class="address-scroll"
+              max-height="240px"
+            >
+              <el-radio-group
+                class="address-list"
+                :model-value="store.enabled"
+                :aria-label="`${sub.name} 的地址列表`"
+                @change="onAddressChange"
               >
-                <span class="address-line">
-                  <span class="address-name ellipsis-1">{{ addr.name || addr.url }}</span>
-                  <el-tag
-                    v-if="addr.url === store.enabled"
-                    size="small"
-                    type="success"
-                    effect="plain"
+                <el-radio
+                  v-for="addr in addressesOf(sub)"
+                  :key="addr.url"
+                  :value="addr.url"
+                  class="address-item"
+                >
+                  <span class="address-line">
+                    <span class="address-name ellipsis-1">{{ addr.name || addr.url }}</span>
+                    <el-tag
+                      v-if="addr.url === store.enabled"
+                      size="small"
+                      type="success"
+                      effect="plain"
+                    >
+                      当前线路
+                    </el-tag>
+                  </span>
+                  <span
+                    v-if="addr.name && addr.name !== addr.url"
+                    class="address-url ellipsis-1"
                   >
-                    当前线路
-                  </el-tag>
-                </span>
-                <span
-                  v-if="addr.name && addr.name !== addr.url"
-                  class="address-url ellipsis-1"
-                >
-                  {{ addr.url }}
-                </span>
-                <!-- 源能力统计：切换过的线路显示“本机 N · jar N”；未切换过的提示切换后统计 -->
-                <span
-                  class="address-stats"
-                  :class="{
-                    'address-stats--muted': !store.lineStatsOf(addr.url),
-                    'address-stats--warn': lineNoLocal(addr.url),
-                  }"
-                >
-                  {{ statsTextOf(addr.url) }}
-                </span>
-              </el-radio>
-            </el-radio-group>
-          </el-scrollbar>
-        </div>
+                    {{ addr.url }}
+                  </span>
+                  <span
+                    class="address-stats"
+                    :class="{
+                      'address-stats--muted': !store.lineStatsOf(addr.url),
+                      'address-stats--warn': lineNoLocal(addr.url),
+                    }"
+                  >
+                    {{ statsTextOf(addr.url) }}
+                  </span>
+                </el-radio>
+              </el-radio-group>
+            </el-scrollbar>
+          </template>
 
-        <!-- 底部展开 / 收起条（仅多仓；单仓默认全展开，不需要折叠） -->
-        <footer
-          v-if="isMulti(sub)"
-          class="sub-foot"
-        >
-          <button
-            type="button"
-            class="sub-expand"
-            :aria-label="store.expanded[sub.url] ? `收起 ${sub.name} 的线路` : `展开 ${sub.name} 的线路`"
-            :aria-expanded="!!store.expanded[sub.url]"
-            @click="onToggle(sub)"
-          >
-            <span
-              class="expand-icon"
-              :class="{ 'is-expanded': !!store.expanded[sub.url] }"
+          <template v-if="isSubActive(sub) && store.enabled">
+            <dl class="detail-grid">
+              <template v-if="(store.activeLine || store.enabled) && (store.activeLine || store.enabled) !== sub.url">
+                <dt>当前线路</dt>
+                <dd class="detail-url detail-strong">{{ store.activeLine || store.enabled }}</dd>
+              </template>
+              <template v-if="store.enabledSubscriptionName">
+                <dt>所属订阅</dt>
+                <dd>{{ store.enabledSubscriptionName }}</dd>
+              </template>
+              <template v-if="store.activeLineName">
+                <dt>线路</dt>
+                <dd>{{ store.activeLineName }}</dd>
+              </template>
+              <template v-if="store.sourceUrl && store.sourceUrl !== sub.url">
+                <dt>来源</dt>
+                <dd class="detail-url">{{ store.sourceUrl }}</dd>
+              </template>
+              <template v-if="store.format">
+                <dt>格式</dt>
+                <dd>{{ store.format }} · {{ store.cacheHit ? '缓存命中' : '已联网拉取' }}</dd>
+              </template>
+              <template v-if="activeStats.total">
+                <dt>可用源</dt>
+                <dd>{{ describeSiteStats(activeStats) }}</dd>
+              </template>
+            </dl>
+
+            <div
+              v-if="prepareTotal > 0 || (prepareSnapshot?.jars.length ?? 0) > 0"
+              class="jar-prepare"
+              aria-labelledby="jar-prepare-title"
             >
-              <SolarIcon
-                name="alt-arrow-down"
-                :size="14"
+              <div class="jar-prepare-head">
+                <div class="jar-prepare-heading">
+                  <h3
+                    id="jar-prepare-title"
+                    class="jar-prepare-title"
+                  >
+                    <SolarIcon
+                      name="box"
+                      :size="16"
+                      aria-hidden="true"
+                    />
+                    jar 准备
+                  </h3>
+                  <p class="jar-prepare-desc">
+                    同一个 jar 的站点共用一个宿主；内容相同的 jar 会复用转换缓存。
+                  </p>
+                </div>
+                <el-button
+                  text
+                  :loading="preparing"
+                  @click="onPrepare"
+                >
+                  <template #icon><SolarIcon name="refresh-circle" /></template>
+                  立即准备
+                </el-button>
+              </div>
+
+              <p class="jar-prepare-summary">
+                <span>{{ prepareSites }} 个站点 · {{ prepareTotal }} 个 jar</span>
+                <span
+                  v-if="prepareSnapshot?.running"
+                  class="jar-prepare-state"
+                >
+                  准备中 {{ prepareSnapshot.finished }}/{{ prepareSnapshot.total }} ·
+                  {{ formatMs(prepareSnapshot.elapsedMs) }}
+                </span>
+                <span
+                  v-else-if="prepareSnapshot?.total"
+                  class="jar-prepare-state"
+                >
+                  上次准备转换 {{ prepareSnapshot.converted }} · 复用 {{ prepareSnapshot.reused }} ·
+                  {{ formatMs(prepareSnapshot.elapsedMs) }}
+                </span>
+                <span
+                  v-else
+                  class="jar-prepare-state"
+                >尚未准备</span>
+              </p>
+
+              <el-progress
+                v-if="prepareSnapshot?.running"
+                class="jar-prepare-bar"
+                :percentage="preparePercent"
+                :stroke-width="6"
+                :show-text="false"
               />
-            </span>
-            <span>{{ toggleLabel(sub) }}</span>
-          </button>
-        </footer>
+
+              <ul
+                v-if="prepareSnapshot?.jars.length"
+                class="jar-list"
+              >
+                <li
+                  v-for="it in prepareSnapshot.jars"
+                  :key="it.jar"
+                  class="jar-row"
+                >
+                  <span
+                    class="jar-row-icon"
+                    :class="rowState(it)"
+                  >
+                    <SolarIcon
+                      :name="stageIconName(it)"
+                      :size="15"
+                      :spin="!!prepareSnapshot.running && !it.done && it.stage !== 'pending'"
+                      aria-hidden="true"
+                    />
+                  </span>
+                  <span class="jar-row-body">
+                    <span
+                      class="jar-row-name ellipsis-1"
+                      :title="it.jar"
+                    >{{ it.jar }}</span>
+                    <span class="jar-row-meta">
+                      覆盖 {{ it.sites }} 站 · {{ stageText(it) }}
+                      <template v-if="it.elapsedMs"> · {{ formatMs(it.elapsedMs) }}</template>
+                      <template v-if="it.error"> · {{ it.error }}</template>
+                    </span>
+                  </span>
+                </li>
+              </ul>
+              <p
+                v-else-if="prepareTotal"
+                class="jar-prepare-empty"
+              >
+                线路加载完成后会显示准备进度。
+              </p>
+              <p
+                v-if="prepareSnapshot?.error"
+                class="jar-prepare-empty"
+              >{{ prepareSnapshot.error }}</p>
+            </div>
+          </template>
+          <p
+            v-else-if="!isMulti(sub)"
+            class="sub-detail-empty"
+          >
+            切换为当前线路后可查看加载详情与 jar 准备状态。
+          </p>
+        </div>
       </li>
     </ul>
 
-    <div class="enabled-bar">
-      <div class="enabled-info">        <span class="enabled-label">当前线路</span>
-        <span
-          class="enabled-url ellipsis-1"
-          :title="store.activeLine || store.enabled"
-        >
-          {{ store.activeLine || store.enabled || '未启用任何地址' }}
-        </span>
-        <span
-          v-if="store.enabledSubscriptionName"
-          class="enabled-sub"
-        >
-          来自：{{ store.enabledSubscriptionName }}
-        </span>
-        <span
-          v-if="store.sourceUrl"
-          class="enabled-sub ellipsis-1"
-          :title="store.sourceUrl"
-        >
-          来源：{{ store.sourceUrl }}
-        </span>
-        <span
-          v-if="store.activeLineName"
-          class="enabled-sub"
-        >
-          线路：{{ store.activeLineName }}
-        </span>
-        <span
-          v-if="store.enabled"
-          class="enabled-sub"
-        >
-          {{ store.kind === 'multi' ? '线路合集（多仓）' : '单配置' }}
-        </span>
-        <span
-          v-if="store.enabled"
-          class="enabled-sub"
-        >源能力：{{ describeSiteStats(activeStats) }}</span>
-        <span
-          v-if="store.enabled && activeLineNoLocal"
-          class="enabled-warn"
-        >
-当前线路没有本机可用源，建议切换线路
-        </span>
-        <!-- 加载元信息：解包格式 / 是否命中本地配置缓存（排障用，小字） -->
-        <span
-          v-if="store.enabled && store.format"
-          class="enabled-meta"
-        >
-          格式：{{ store.format }} · {{ store.cacheHit ? '缓存命中' : '已联网拉取' }}
-        </span>
-      </div>
-      <el-button
-        text
-        :loading="reloading"
-        :disabled="!store.enabled || reloading"
-        @click="onReload"
-      >
-        <template #icon>
-          <SolarIcon name="refresh" />
-        </template>
-        重新加载
-      </el-button>
-    </div>
-
-    <!-- 当前线路的 jar 准备：按 jar 去重，转换缓存复用，进度逐阶段可见 -->
-    <div
-      v-if="store.enabled && (prepareTotal > 0 || (prepareSnapshot?.jars.length ?? 0) > 0)"
-      class="jar-prepare"
-      aria-labelledby="jar-prepare-title"
-    >
-      <div class="jar-prepare-head">
-        <div class="jar-prepare-heading">
-          <h3
-            id="jar-prepare-title"
-            class="jar-prepare-title"
-          >
-            <SolarIcon
-              name="box"
-              :size="16"
-              aria-hidden="true"
-            />
-            当前线路的 jar 准备
-          </h3>
-          <p class="jar-prepare-desc">
-            同一只 jar 的站点共用一个宿主，这里按 <strong>jar 去重</strong>准备。订阅链接更新后，
-            内容相同的 jar 会直接复用转换缓存，不会重复转换。
-          </p>
-        </div>
-        <el-button
-          text
-          :loading="preparing"
-          @click="onPrepare"
-        >
-          <template #icon><SolarIcon name="refresh-circle" /></template>
-          立即准备
-        </el-button>
-      </div>
-
-      <p class="jar-prepare-summary">
-        <span>
-          当前线路 <strong>{{ prepareSites }}</strong> 个 jar 站点 →
-          <strong>{{ prepareTotal }}</strong> 只 jar
-        </span>
-        <span
-          v-if="prepareSnapshot?.running"
-          class="jar-prepare-state"
-        >
-          准备中 {{ prepareSnapshot.finished }}/{{ prepareSnapshot.total }} ·
-          {{ formatMs(prepareSnapshot.elapsedMs) }}
-        </span>
-        <span
-          v-else-if="prepareSnapshot?.total"
-          class="jar-prepare-state"
-        >
-          上次准备转换 {{ prepareSnapshot.converted }} · 复用 {{ prepareSnapshot.reused }} ·
-          {{ formatMs(prepareSnapshot.elapsedMs) }}
-        </span>
-        <span
-          v-else
-          class="jar-prepare-state"
-        >尚未准备</span>
-      </p>
-
-      <el-progress
-        v-if="prepareSnapshot?.running"
-        class="jar-prepare-bar"
-        :percentage="preparePercent"
-        :stroke-width="6"
-        :show-text="false"
-      />
-
-      <ul
-        v-if="prepareSnapshot?.jars.length"
-        class="jar-list"
-      >
-        <li
-          v-for="it in prepareSnapshot.jars"
-          :key="it.jar"
-          class="jar-row"
-        >
-          <span
-            class="jar-row-icon"
-            :class="rowState(it)"
-          >
-            <SolarIcon
-              :name="stageIconName(it)"
-              :size="15"
-              :spin="!!prepareSnapshot.running && !it.done && it.stage !== 'pending'"
-              aria-hidden="true"
-            />
-          </span>
-          <span class="jar-row-body">
-            <span
-              class="jar-row-name ellipsis-1"
-              :title="it.jar"
-            >{{ it.jar }}</span>
-            <span class="jar-row-meta">
-              覆盖 {{ it.sites }} 站 · {{ stageText(it) }}
-              <template v-if="it.elapsedMs"> · {{ formatMs(it.elapsedMs) }}</template>
-              <template v-if="it.error"> · {{ it.error }}</template>
-            </span>
-          </span>
-        </li>
-      </ul>
-      <p
-        v-else-if="!prepareTotal"
-        class="jar-prepare-empty"
-      >
-        当前线路没有 jar 站点；纯 CMS / 规则源不需要 JVM 准备。
-      </p>
-      <p
-        v-else
-        class="jar-prepare-empty"
-      >
-        线路加载完成后会显示准备进度。
-      </p>
-      <p
-        v-if="prepareSnapshot?.error"
-        class="jar-prepare-empty"
-      >{{ prepareSnapshot.error }}</p>
-    </div>
-
-    <!-- 编辑订阅名称/链接 -->
+    <!-- 添加 / 编辑订阅（同一个对话框） -->
     <el-dialog
-      :model-value="editing !== null"
-      title="编辑订阅"
-      class="dlg-md"
+      :model-value="dialogOpen"
+      :title="dialogTitle"
+      class="dlg-md sub-dialog"
       append-to-body
       align-center
-      @update:model-value="(visible: boolean) => !visible && closeEdit()"
+      @update:model-value="(visible: boolean) => !visible && closeDialog()"
     >
       <div class="edit-field">
-        <span class="switch-label">订阅名称</span>
-        <el-input v-model="editName" maxlength="40" placeholder="订阅名称（必填）" aria-label="编辑订阅名称" />
+        <label
+          class="switch-label"
+          for="sub-name-input"
+        >订阅名称</label>
+        <el-input
+          id="sub-name-input"
+          v-model="editName"
+          maxlength="40"
+          placeholder="例如：小盒子 4K"
+          aria-label="订阅名称"
+          @keyup.enter="onSubmitDialog"
+        />
       </div>
       <div class="edit-field">
-        <span class="switch-label">订阅链接</span>
-        <el-input v-model="editUrl" placeholder="订阅链接（必填）" aria-label="编辑订阅链接" />
+        <label
+          class="switch-label"
+          for="sub-url-input"
+        >订阅链接</label>
+        <el-input
+          id="sub-url-input"
+          v-model="editUrl"
+          placeholder="https://example.com/config.json"
+          aria-label="订阅链接"
+          @keyup.enter="onSubmitDialog"
+        />
+        <p class="field-hint">需要完整的 http(s) 地址。</p>
       </div>
       <template #footer>
         <div class="edit-footer">
-          <el-button @click="closeEdit">
+          <el-button @click="closeDialog">
             <template #icon><SolarIcon name="close" /></template>
             取消
           </el-button>
           <el-button
             type="primary"
             :loading="savingEdit"
-            :disabled="!editName.trim() || !editUrl.trim()"
-            @click="onSaveEdit"
+            :disabled="!canSubmitDialog"
+            @click="onSubmitDialog"
           >
             <template #icon><SolarIcon name="check-circle" /></template>
-            保存
+            {{ dialogMode === 'add' ? '添加' : '保存' }}
           </el-button>
         </div>
       </template>
     </el-dialog>
-
-</section>
+  </section>
 </template>
-
 <style scoped>
-.add-form {
+.sub-toolbar {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.name-input {
-  width: 200px;
-}
-
-.url-input {
-  flex: 1;
-  min-width: 240px;
-}
-
-/* 订阅列表标题行：左侧标题 + 右侧轻量操作（导入 / 导出 / 定时刷新） */
-.list-toolbar {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-  margin: var(--space-2) 0 var(--space-1);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--border-lighter);
+  flex-wrap: wrap;
+  gap: var(--space-3);
 }
 
-.list-title {
+.sub-toolbar__title {
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.sub-toolbar__actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .list-count {
-  min-width: 20px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--fill-2, var(--fill-1));
-  font-size: 11px;
+  min-width: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+  font-size: var(--fs-meta);
   font-weight: 500;
-  line-height: 18px;
+  line-height: 20px;
   text-align: center;
   color: var(--text-muted);
 }
 
-.list-actions {
+.sub-option {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  flex-wrap: wrap;
-}
-
-.toolbar-sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 var(--space-1);
-  background: var(--border-lighter);
-}
-
-.refresh-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.edit-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin-bottom: var(--space-3);
-}
-
-.edit-footer {
-  display: flex;
-  justify-content: flex-end;
   gap: var(--space-2);
+  color: var(--text-muted);
 }
 
-.form-tip {
-  margin: var(--space-1) 0 0;
-  font-size: 12px;
-  color: var(--text-faint);
+.sub-option__label {
+  font-size: var(--fs-meta);
+}
+
+.refresh-select {
+  width: 132px;
 }
 
 .empty-hint {
-  margin-top: var(--space-3);
-  padding: var(--space-4);
-  border: 1px dashed var(--border);
+  margin-top: var(--space-4);
+  padding: var(--space-5) var(--space-4);
+  border: 1px dashed var(--edge);
   border-radius: var(--radius-md);
   text-align: center;
 }
 
 .empty-title {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-body);
   color: var(--text-regular);
 }
 
 .empty-desc {
   margin: var(--space-1) 0 0;
-  font-size: 12px;
-  color: var(--text-faint);
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
 }
 
 .loading-hint {
   margin: var(--space-3) 0 0;
-  font-size: 12px;
-  color: var(--text-faint);
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
 }
 
-/* 订阅列表：不用整块底色，只用细分隔线分行 + 悬停浅底（与线路列表同一套规则） */
 .sub-list {
   margin: var(--space-3) 0 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--border-lighter);
 }
 
 .sub-item {
   position: relative;
-  border: 0;
   border-bottom: 1px solid var(--border-lighter);
-  border-radius: 0;
-  background: transparent;
-  overflow: hidden;
   transition: background-color 0.16s ease;
 }
 
-.sub-item:hover {
-  background: var(--fill-1);
+.sub-item.is-open {
+  background: transparent;
 }
 
-/* 当前启用项：左侧 2px 强调条（唯一的重色，其余保持中性） */
 .sub-item.is-active::before {
   content: '';
   position: absolute;
   left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent, var(--el-color-primary));
+  top: var(--space-3);
+  bottom: var(--space-3);
+  width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
 }
 
 .sub-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 10px 10px 10px 14px;
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
 }
 
 .sub-main {
@@ -1001,44 +901,12 @@ onUnmounted(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-}
-
-/* 底部展开 / 收起条：与下载页剧集卡片底部同一套（整行居中、带上箭头旋转） */
-.sub-foot {
-  border-top: 1px solid var(--border-lighter);
-}
-
-.sub-expand {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 12px;
   cursor: pointer;
-  transition:
-    background-color 0.16s ease,
-    color 0.16s ease;
 }
 
-.sub-expand:hover {
-  background: var(--fill-1);
-  color: var(--text);
-}
-
-.expand-icon {
-  display: inline-flex;
-  transition: transform 0.18s ease;
-}
-
-.expand-icon.is-expanded {
-  transform: rotate(180deg);
+.sub-main:hover .sub-name {
+  color: var(--accent);
 }
 
 .sub-title-line {
@@ -1052,8 +920,26 @@ onUnmounted(() => {
   min-width: 0;
   font-size: 14px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.4;
   color: var(--text);
+}
+
+.sub-active {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  color: var(--accent);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+}
+
+.sub-active::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .sub-meta-line {
@@ -1065,91 +951,108 @@ onUnmounted(() => {
 
 .sub-url {
   min-width: 0;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--text-faint);
-}
-
-/* 单仓源能力统计：跟在链接后面，弱化处理 */
-.sub-stats {
-  flex-shrink: 0;
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
   color: var(--text-muted);
 }
 
-.sub-stats--warn {
+.sub-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.sub-actions :deep(.el-button.is-text) {
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+}
+
+.menu-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.danger-item {
+  color: var(--danger);
+}
+
+.row-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.row-toggle:hover {
+  color: var(--text);
+}
+
+.row-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.row-toggle :deep(.solar-icon) {
+  transition: transform 0.18s var(--ease);
+}
+
+.row-toggle :deep(.solar-icon.is-open) {
+  transform: rotate(180deg);
+}
+
+.sub-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--border-lighter);
+}
+
+.sub-detail-empty {
+  margin: 0;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+
+.detail-strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.detail-url {
+  word-break: break-all;
+}
+
+.line-warn {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--warning-weak);
   color: var(--warning);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
 }
 
 .line-warn--inline {
   margin: var(--space-1) 0 0;
-  padding: 2px 8px;
-  font-size: 11.5px;
 }
 
-/* 订阅类型（单仓/多仓）小 pill：低对比填充，不抢标题 */
-.sub-kind {
-  flex-shrink: 0;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: var(--fill-1);
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 18px;
-}
-
-/* 当前启用：文字 + 小圆点，替代原来的实心绿色 tag */
-.sub-active {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  color: var(--accent, var(--el-color-primary));
-  font-size: 11.5px;
-  line-height: 1.4;
-}
-
-.sub-active::before {
-  content: '';
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* 行尾操作：默认半透明，悬停/键盘聚焦时变实 */
-.sub-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  opacity: 0.55;
-  transition: opacity 0.16s ease;
-}
-
-.sub-item:hover .sub-actions,
-.sub-item:focus-within .sub-actions {
-  opacity: 1;
-}
-
-.sub-action-danger {
-  color: var(--danger);
-}
-
-/* 展开的线路列表：参考下载页的剧集列表——不用整块底色，
-   靠细分隔线 + 行 hover 区分，视觉上更干净 */
-.address-box {
-  padding: var(--space-1) var(--space-3) var(--space-2) 14px;
-  border-top: 1px solid var(--border-lighter);
-  background: transparent;
-}
-
+/* 多仓线路列表：单选圆圈隐藏，用行背景 + 左侧强调条表达选中 */
 .address-empty {
   margin: 0;
   padding: var(--space-1) 0;
-  font-size: 12px;
-  color: var(--text-faint);
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
 }
 
 .address-scroll {
@@ -1163,7 +1066,6 @@ onUnmounted(() => {
   gap: 0;
 }
 
-/* 单条线路：无底色、紧凑行距，只有悬停时浮一层浅底 */
 .address-item {
   position: relative;
   display: flex;
@@ -1171,23 +1073,23 @@ onUnmounted(() => {
   width: 100%;
   height: auto;
   margin: 0;
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-2);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background-color 0.16s ease;
 }
 
-/* 相邻行一根细线分隔（与下载页 download-row + download-row 一致） */
-.address-item+.address-item {
+.address-item + .address-item {
   border-top: 1px solid var(--border-lighter);
 }
 
 .address-item:hover {
-  background: var(--fill-1);
+  background: transparent;
 }
 
-/* 不画单选圆圈：选中态直接用行背景表达。
-   隐藏的 input 只留 1px，保证键盘 Tab 仍能聚焦；聚焦时给整行一圈描边 */
+.address-item:hover .address-name {
+  color: var(--accent);
+}
+
 .address-item :deep(.el-radio__input) {
   position: absolute;
   width: 1px;
@@ -1196,20 +1098,18 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* 键盘 Tab 聚焦时才描边（鼠标点选不要出现描边）；:has 不支持时该规则整体忽略 */
 .address-item:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-/* 当前选中线路 */
 .address-item.is-checked {
   background: transparent;
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .address-item.is-checked:hover {
-  background: var(--fill-1);
+  background: transparent;
 }
 
 .address-item.is-checked .address-name {
@@ -1234,107 +1134,42 @@ onUnmounted(() => {
 
 .address-name {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 500;
   color: var(--text);
 }
 
 .address-url {
-  margin-top: 1px;
-  font-size: 11.5px;
-  color: var(--text-faint);
+  margin-top: 2px;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
 }
 
 .address-stats {
-  margin-top: 2px;
-  font-size: 11.5px;
+  margin-top: var(--space-1);
+  font-size: var(--fs-meta);
   color: var(--text-muted);
 }
 
 .address-stats--muted {
-  color: var(--text-faint);
-  opacity: 0.8;
+  color: var(--text-muted);
+  opacity: 0.85;
 }
 
 .address-stats--warn {
   color: var(--warning);
 }
 
-.line-warn {
-  margin: 0 0 var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-left: 3px solid var(--warning);
-  border-radius: var(--radius-sm);
-  background: var(--warning-weak);
-  color: var(--warning);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-/* 当前线路摘要：一行小字 + 顶部细线，不再用整块底色 */
-.enabled-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) 2px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.enabled-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
-
-.enabled-label {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.enabled-url {
-  min-width: 0;
-  max-width: 480px;
-  font-size: 13px;
-  color: var(--text);
-}
-
-.enabled-sub {
-  min-width: 0;
-  max-width: 420px;
-  font-size: 12px;
-  color: var(--text-faint);
-}
-
-.enabled-meta {
-  flex-basis: 100%;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-faint);
-}
-
-.enabled-warn {
-  flex-basis: 100%;
-  font-size: 12px;
-  color: var(--warning);
-}
-
-/* 当前线路的 jar 准备 */
+/* 当前线路的 jar 准备（只在展开的详情里出现） */
 .jar-prepare {
-  margin-top: var(--space-3);
+  margin: 0;
   padding-top: var(--space-3);
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--border-lighter);
 }
 
 .jar-prepare-head {
   display: flex;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: flex-start;
   justify-content: space-between;
 }
@@ -1351,29 +1186,29 @@ onUnmounted(() => {
 .jar-prepare-title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 0 0 4px;
-  font-size: 14px;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text);
 }
 
 .jar-prepare-desc {
-  max-width: 720px;
+  max-width: 60ch;
   margin: 0;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--text-faint);
+  font-size: var(--fs-meta);
+  line-height: 1.65;
+  color: var(--text-muted);
 }
 
 .jar-prepare-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--space-2) var(--space-4);
   align-items: center;
-  margin: 10px 0 6px;
-  font-size: 12px;
-  color: var(--text-faint);
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
 }
 
 .jar-prepare-summary strong {
@@ -1386,13 +1221,13 @@ onUnmounted(() => {
 }
 
 .jar-prepare-bar {
-  margin: 4px 0 8px;
+  margin: var(--space-1) 0 var(--space-2);
 }
 
 .jar-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1401,20 +1236,20 @@ onUnmounted(() => {
 .jar-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
-  padding: 4px 0;
+  padding: var(--space-1) 0;
 }
 
 .jar-row-icon {
   display: inline-flex;
   flex: 0 0 auto;
   margin-top: 2px;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .jar-row-icon.is-running {
-  color: var(--el-color-primary);
+  color: var(--accent);
 }
 
 .jar-row-icon.is-ok {
@@ -1428,32 +1263,64 @@ onUnmounted(() => {
 .jar-row-body {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
 .jar-row-name {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text);
 }
 
 .jar-row-meta {
-  font-size: 12px;
-  color: var(--text-faint);
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
 }
 
 .jar-prepare-empty {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--text-faint);
+  margin: var(--space-2) 0 0;
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+
+.edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.edit-field .switch-label {
+  font-size: var(--fs-meta);
+  color: var(--text-muted);
+}
+
+.edit-field .field-hint {
+  margin: 0;
+}
+
+.edit-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* 弹窗被 teleport 到 body，设置页的输入框样式够不到，这里单独补一层 */
+:global(.sub-dialog .el-input__wrapper) {
+  background-color: var(--surface);
+  box-shadow: 0 0 0 1px var(--edge-strong) inset !important;
+  transition: box-shadow 0.16s var(--ease);
+}
+
+:global(.sub-dialog .el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px var(--accent) inset !important;
+}
+
+:global(.sub-dialog .el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--accent) inset, var(--ring) !important;
 }
 
 @media (max-width: 860px) {
-  .enabled-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
   .jar-prepare-head {
     flex-wrap: wrap;
   }

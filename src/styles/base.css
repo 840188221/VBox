@@ -315,13 +315,6 @@ img {
 .el-dialog__footer {
   padding: 14px 20px;
   border-top: 1px solid var(--edge);
-  background: var(--surface-2);
-}
-
-/* footer 是浅色带，按钮在带上改用卡片底，才能从带上"浮"出来（填充式按钮同色会糊在一起） */
-.el-dialog__footer .el-button:not(.el-button--primary):not(.el-button--danger):not(.el-button--success):not(.el-button--warning):not(.is-text):not(.is-link) {
-  --el-button-bg-color: var(--surface);
-  --el-button-hover-bg-color: var(--el-fill-color-extra-light);
 }
 
 /* 4 档宽度：替代逐个 width="NNNpx"，弹窗只留 class */
@@ -382,6 +375,9 @@ html.acrylic-on .app-body {
    若每块各自叠一遍半透明色和 1px 内描边，渐变起点与描边会在交界处
    形成色差与一条分割线（用户反馈「标题栏和左侧菜单不一致、有分割线」）。 */
 html.acrylic-on .app-shell {
+  background: transparent;
+}
+html.acrylic-on .app-backdrop {
   background: var(--glass-bg);
   /* 顶部一道高光只覆盖标题栏附近，避免整窗变成上白下透的渐变 */
   background-image: var(--glass-sheen);
@@ -403,6 +399,9 @@ html.acrylic-on .app-content {
   /* background: color-mix(in srgb, var(--el-bg-color) 56%, transparent); */
   background: transparent;
 }
+html.acrylic-on .app-content::before {
+  background: transparent;
+}
 
 /* ============================================================
    视频表面接管后的外壳（libmpv 以 --wid 直接渲染在主窗口表面）
@@ -411,7 +410,7 @@ html.acrylic-on .app-content {
    - 此时外壳改用不透明主题色（等同关闭亚克力时的观感），亮/暗主题都保持正确；
    - player-shell-solid 由 PlayerPane 在首次起播时写到 <html>，重启应用后恢复亚克力。
    ============================================================ */
-html.player-shell-solid .app-shell {
+html.player-shell-solid .app-backdrop {
   background: var(--shell-bg) !important;
 }
 html.player-shell-solid .app-main,
@@ -421,7 +420,7 @@ html.player-shell-solid .sidebar {
   box-shadow: none;
 }
 
-html.player-shell-solid .app-content,
+html.player-shell-solid .app-content::before,
 html.player-shell-solid .status-tabs,
 html.player-shell-solid .vod-topbar {
   background: var(--content-bg) !important;

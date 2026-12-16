@@ -499,6 +499,13 @@ impl Player {
         }
     }
 
+    /// 请求 mpv 把当前视频帧写入 PNG 文件（`screenshot-to-file` 异步落盘，
+    /// 调用方需等待文件写完）。用于滚动/拖拽期间的静态帧降级。
+    pub fn screenshot_to_file(&self, path: &str) -> Result<(), PlayerError> {
+        self.api
+            .command(self.handle, &["screenshot-to-file", path, "video"])
+    }
+
     /// 设置 libmpv 的缓存目录（与「下载目录」共用），但**默认关闭磁盘缓存**。
     ///
     /// 说明：`cache-on-disk=yes` 会把网络包持续写盘，播放时一边写一边读，

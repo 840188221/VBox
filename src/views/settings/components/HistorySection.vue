@@ -59,7 +59,7 @@ onMounted(() => {
       <p class="section-desc">观看历史保存在本机，可设置保存时长与保存条数。</p>
     </header>
 
-    <div class="field-grid">
+    <div class="field-grid field-grid--fixed">
       <div class="field">
         <span class="field-label">保存时长</span>
         <span class="field-control">

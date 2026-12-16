@@ -46,6 +46,7 @@ const DownloadsView = () => import('@/views/downloads/index.vue')
 const LogWindowView = () => import('@/views/log-window/index.vue')
 const PlayerWindowView = () => import('@/views/player-window/index.vue')
 const SettingsView = () => import('@/views/settings/index.vue')
+const PluginView = () => import('@/views/plugin/index.vue')
 
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/vod' },
@@ -180,6 +181,12 @@ const routes: RouteRecordRaw[] = [
     name: 'player-window',
     component: PlayerWindowView,
     meta: { title: '播放器' },
+  },
+  {
+    path: '/plugin/:key/:page?',
+    name: 'plugin',
+    component: PluginView,
+    meta: { title: '插件', nav: 'plugin' },
   },
   {
     path: '/settings',

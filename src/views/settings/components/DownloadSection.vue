@@ -255,26 +255,53 @@ onMounted(() => {
 <template>
   <section class="settings-section" aria-labelledby="settings-download">
     <header class="section-head">
-      <h2 id="settings-download" class="section-title">下载与缓存</h2>
-      <p class="section-desc">
-        下载任务与播放缓存共用该目录；修改后对新任务 / 新播放生效。
-        下载文件按「影片名/集名」直接保存在该目录下（不再按站点分文件夹）。
-        Windows 默认「文档\VBox」，macOS 默认「~/Documents/VBox」。
-      </p>
+      <div class="section-heading">
+        <h2 id="settings-download" class="section-title">下载</h2>
+        <el-popover
+          placement="bottom-start"
+          :width="360"
+          trigger="click"
+          popper-class="settings-help-popover"
+        >
+          <template #reference>
+            <button
+              type="button"
+              class="help-button"
+              aria-label="下载设置说明"
+            >
+              <SolarIcon
+                name="info-circle"
+                :size="16"
+              />
+            </button>
+          </template>
+          <div class="help-content">
+            <p>下载任务与播放缓存共用这个目录；修改后对新任务 / 新播放生效。</p>
+            <p>下载文件按「影片名/集名」直接保存在该目录下（不再按站点分文件夹）。</p>
+            <p>Windows 默认「文档\VBox」，macOS 默认「~/Documents/VBox」；修改目录不影响已开始的任务。</p>
+            <p>播放时自动保存是全局默认值；播放器控制条上的「边下边播」可对单个影片单独开关。仅对非 HLS 任务生效的选项，HLS 边看边存复用播放缓存，本身只有一份流量。</p>
+          </div>
+        </el-popover>
+      </div>
     </header>
 
     <HintBar v-if="api.demoMode">
       浏览器预览模式：无法选择或打开本地目录，以下为演示占位。
     </HintBar>
 
-    <div class="dir-field">
-      <span class="field-label">下载目录</span>
-        <span class="field-control dir-control">
+    <div class="setting-list">
+      <div class="setting-row setting-row--stacked">
+        <div class="setting-row__main">
+          <span class="setting-row__label">下载目录</span>
+          <p class="setting-row__hint">下载任务与播放缓存共用；修改后对新任务生效</p>
+        </div>
+        <div class="setting-row__control dir-control">
           <el-input
             :model-value="store.settings.dir"
             class="dir-input"
             disabled
             placeholder="加载中…"
+            aria-label="下载目录"
           />
           <el-button
             :loading="changing"
@@ -302,18 +329,15 @@ onMounted(() => {
             <template #icon><SolarIcon name="restart" /></template>
             恢复默认
           </el-button>
-        </span>
-        <p class="field-hint">
-          当前生效：<code>{{ store.settings.dir || '加载中…' }}</code>
-        </p>
-    </div>
+        </div>
+      </div>
 
-    <!-- 下载性能：并发数 / 全局限速 -->
-    <div class="field net-field">
-      <span class="field-label">下载性能</span>
-      <div class="field-grid">
-        <div class="field-control">
-          <span class="switch-label">同时下载</span>
+      <div class="setting-row">
+        <div class="setting-row__main">
+          <span class="setting-row__label">同时下载</span>
+          <p class="setting-row__hint">并发数越大越吃带宽（1–8）</p>
+        </div>
+        <div class="setting-row__control">
           <el-input-number
             :model-value="store.settings.concurrency"
             :min="1"
@@ -325,8 +349,14 @@ onMounted(() => {
           />
           <span class="switch-label">路</span>
         </div>
-        <div class="field-control">
-          <span class="switch-label">限速</span>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-row__main">
+          <span class="setting-row__label">下载限速</span>
+          <p class="setting-row__hint">0 表示不限速，对全部下载任务生效</p>
+        </div>
+        <div class="setting-row__control">
           <el-input-number
             :model-value="store.settings.speedLimitKbps"
             :min="0"
@@ -336,19 +366,16 @@ onMounted(() => {
             aria-label="全局下载限速 KB/s"
             @update:model-value="onSpeedLimitChange"
           />
-          <span class="switch-label">KB/s（0 = 不限速）</span>
+          <span class="switch-label">KB/s</span>
         </div>
       </div>
-      <p class="field-hint">
-        并发数越大越吃带宽；限速对全部下载任务生效，修改后对后续任务立即生效。
-      </p>
-    </div>
 
-    <!-- 自动保存策略：低优先级让路 + 单独限速 -->
-    <div class="field auto-save-policy">
-      <span class="field-label">自动保存策略</span>
-      <div class="field-grid">
-        <div class="field-control">
+      <div class="setting-row setting-row--toggle">
+        <div class="setting-row__main">
+          <span class="setting-row__label">自动保存低优先级</span>
+          <p class="setting-row__hint">手动下载进行时自动让路（仅非 HLS 自动保存）</p>
+        </div>
+        <div class="setting-row__control">
           <el-switch
             :model-value="store.settings.autoSaveLowPriority"
             :loading="savingAutoSavePolicy"
@@ -356,10 +383,15 @@ onMounted(() => {
             aria-label="自动保存低优先级"
             @change="onLowPriorityChange"
           />
-          <span class="switch-label">低优先级（手动下载进行时自动让路）</span>
         </div>
-        <div class="field-control">
-          <span class="switch-label">限速</span>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-row__main">
+          <span class="setting-row__label">自动保存限速</span>
+          <p class="setting-row__hint">0 = 不额外限制，仅对非 HLS 自动保存生效</p>
+        </div>
+        <div class="setting-row__control">
           <el-input-number
             :model-value="store.settings.autoSaveLimitKbps"
             :min="0"
@@ -369,17 +401,61 @@ onMounted(() => {
             aria-label="自动保存限速 KB/s"
             @update:model-value="onAutoSaveLimitChange"
           />
-          <span class="switch-label">KB/s（0 = 不额外限制）</span>
+          <span class="switch-label">KB/s</span>
         </div>
       </div>
-      <p class="field-hint">
-        仅对非 HLS 的自动保存下载任务生效；HLS 边看边存复用播放缓存，本身只有一份流量。
-      </p>
+
+      <div class="setting-row setting-row--toggle">
+        <div class="setting-row__main">
+          <span class="setting-row__label">播放时自动保存</span>
+          <p class="setting-row__hint">播放时把当前集另存到下载目录；控制条「边下边播」可按单片开关</p>
+        </div>
+        <div class="setting-row__control">
+          <el-switch
+            :model-value="store.settings.autoSave"
+            :loading="savingAutoSave"
+            :disabled="api.demoMode"
+            aria-label="播放时自动保存"
+            @change="onAutoSaveChange"
+          />
+        </div>
+      </div>
     </div>
 
-    <!-- 空间管理：占用总览 + .part/已完成清理 -->
-    <div class="field storage-field">
-      <span class="field-label">空间管理</span>
+    <div class="storage-panel">
+      <div class="storage-head">
+        <div class="storage-head__text">
+          <span class="storage-title">空间管理</span>
+          <p class="storage-hint">
+            清理已完成下载会同时删除记录与本地文件；播放缓存在下方单独管理。
+          </p>
+        </div>
+        <div class="storage-actions">
+          <el-button text :loading="storageLoading" :disabled="api.demoMode" @click="loadStorage">
+            <template #icon><SolarIcon name="refresh" /></template>
+            刷新
+          </el-button>
+          <el-button
+            text
+            :loading="cleaningParts"
+            :disabled="api.demoMode || !storage || storage.partCount === 0"
+            @click="openCleanup('parts')"
+          >
+            <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
+            清理 .part 残留
+          </el-button>
+          <el-button
+            type="danger"
+            text
+            :loading="cleaningCompleted"
+            :disabled="api.demoMode || !storage || storage.completedCount === 0"
+            @click="openCleanup('completed')"
+          >
+            <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
+            清理已完成下载
+          </el-button>
+        </div>
+      </div>
       <div class="storage-grid">
         <div class="storage-item">
           <span class="storage-key">下载目录占用</span>
@@ -420,56 +496,7 @@ onMounted(() => {
         :stroke-width="6"
         :show-text="false"
       />
-      <div class="storage-actions">
-        <el-button text :loading="storageLoading" :disabled="api.demoMode" @click="loadStorage">
-          <template #icon><SolarIcon name="refresh" /></template>
-          刷新
-        </el-button>
-        <el-button
-          text
-          :loading="cleaningParts"
-          :disabled="api.demoMode || !storage || storage.partCount === 0"
-          @click="openCleanup('parts')"
-        >
-          <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
-          清理 .part 残留
-        </el-button>
-        <el-button
-          type="danger"
-          text
-          :loading="cleaningCompleted"
-          :disabled="api.demoMode || !storage || storage.completedCount === 0"
-          @click="openCleanup('completed')"
-        >
-          <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
-          清理已完成下载
-        </el-button>
-      </div>
-      <p class="field-hint">
-        清理已完成下载会同时删除记录与本地文件；播放缓存的清理在「播放缓存」分区单独管理。
-      </p>
     </div>
-
-    <!-- 播放时自动保存：边播边存（额外一份带宽，换取完整可播放文件） -->
-    <div class="switch-row">
-      <el-switch
-        :model-value="store.settings.autoSave"
-        :loading="savingAutoSave"
-        :disabled="api.demoMode"
-        aria-label="播放时自动保存"
-        @change="onAutoSaveChange"
-      />
-      <div class="switch-text">
-        <span class="field-label">播放时自动保存</span>
-        <p class="switch-desc">
-          播放时把当前集另存到下载目录。这是全局默认值；播放器控制条上的「边下边播」可对单个影片单独开关。
-        </p>
-      </div>
-    </div>
-
-    <p class="section-note">
-      默认目录：<span class="default-dir">{{ store.settings.defaultDir || '（未获取）' }}</span>。修改目录不影响已开始的任务。
-    </p>
 
     <!-- 清理前确认 -->
     <ConfirmDialog
@@ -487,45 +514,79 @@ onMounted(() => {
 </template>
 
 <style scoped>
-/* 下载目录：单行（输入框 + 按钮），不再使用两列 field-grid */
-.dir-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-/* 目录行：输入框 flex:1 + 三个按钮，单行显示 */
 .dir-control {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .dir-input {
   flex: 1;
+  min-width: 200px;
+}
+
+.setting-row :deep(.el-input-number) {
+  width: 132px;
+}
+
+.storage-panel {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-lighter);
+}
+
+.storage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.storage-head__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   min-width: 0;
 }
 
-/* 下载性能 / 自动保存策略的数字输入框统一宽度（Element Plus 默认 150px 会显得更宽） */
-.net-field :deep(.el-input-number),
-.auto-save-policy :deep(.el-input-number) {
-  width: 132px;
+.storage-title {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.storage-hint {
+  margin: 0;
+  max-width: 60ch;
+  font-size: var(--fs-meta);
+  line-height: 1.65;
+  color: var(--text-muted);
 }
 
 .storage-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: var(--space-2);
-  margin-top: var(--space-2);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-top: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border-lighter);
+  border-bottom: 1px solid var(--border-lighter);
 }
 
 .storage-item {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: 0;
-  background: transparent;
-  border-top: 1px solid var(--border-lighter);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  border-left: 1px solid var(--border-lighter);
+}
+
+.storage-item:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.storage-item:last-child {
+  padding-right: 0;
 }
 
 .storage-key {
@@ -539,58 +600,32 @@ onMounted(() => {
 }
 
 .storage-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 400;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .storage-progress {
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 .storage-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  flex: 0 0 auto;
 }
 
-.field-hint code {
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  font-size: 11px;
-}
+@media (max-width: 860px) {
+  .storage-grid {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    row-gap: var(--space-3);
+  }
 
-/* 播放自动保存开关：左侧开关 + 右侧说明 */
-.switch-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-  padding: var(--space-3);
-  border-radius: 0;
-  background: transparent;
-  border-top: 1px solid var(--border-lighter);
-}
-
-.switch-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.switch-desc {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--text-muted);
-}
-
-.default-dir {
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-  user-select: text;
+  .storage-item {
+    padding: 0;
+    border-left: 0;
+  }
 }
 </style>
