@@ -7,12 +7,13 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import SolarIcon from '@/components/SolarIcon.vue'
-import type { SolarIconName } from '@/icons/solar'
+import { solarIcons, type SolarIconName } from '@/icons/solar'
 import { navTarget } from '@/router/navMemory'
 import ThemeToggle from './ThemeToggle.vue'
 import { useUiStore } from '@/store/ui'
 import { appVersion, updatesSupported } from '@/api/update'
 import { useUpdateStore } from '@/store/update'
+import { usePluginsStore } from '@/store/plugins'
 
 interface NavItem {
   /** 对应 route.meta.nav（点播详情、搜索页都归在 vod 下） */
@@ -20,6 +21,9 @@ interface NavItem {
   to: string
   label: string
   icon: SolarIconName
+  /** 应用插件入口：值为会话 key，用于在 /plugin/:key/:page 下高亮 */
+  pluginKey?: string
+  page?: string
 }
 
 interface NavGroup {
@@ -30,6 +34,7 @@ interface NavGroup {
 
 const ui = useUiStore()
 const route = useRoute()
+const plugins = usePluginsStore()
 
 /** 展开 / 折叠由 store 统一管理（标题栏按钮切换，窗口 < 960px 自动折叠） */
 const collapsed = computed<boolean>(() => ui.sidebarCollapsed)
@@ -39,6 +44,7 @@ const APP_VERSION = ref(__APP_VERSION__)
 const APP_LICENSE = 'AGPL-3.0-only'
 
 onMounted(async () => {
+  void plugins.refresh()
   try {
     APP_VERSION.value = await appVersion()
   } catch {
@@ -46,8 +52,20 @@ onMounted(async () => {
   }
 })
 
-/** 插件入口：插件加载后往这里 push 即可出现在「插件」分组，无需改模板 */
-const pluginItems: NavItem[] = []
+/** 插件入口：由插件目录 store 根据清单里的 contributes.nav 生成 */
+const pluginItems = computed<NavItem[]>(() =>
+  plugins.navItems.map((entry) => ({
+    nav: `plugin:${entry.key}:${entry.page}`,
+    to: `/plugin/${encodeURIComponent(entry.key)}/${encodeURIComponent(entry.page)}`,
+    label: entry.title,
+    icon:
+      entry.icon && entry.icon in solarIcons
+        ? (entry.icon as SolarIconName)
+        : 'box',
+    pluginKey: entry.key,
+    page: entry.page,
+  })),
+)
 
 const updates = useUpdateStore()
 const checkingUpdate = computed(() => updates.phase === 'checking')
@@ -77,7 +95,7 @@ async function onShare() {
   }
 }
 
-const navGroups: NavGroup[] = [
+const navGroups = computed<NavGroup[]>(() => [
   {
     key: 'media',
     title: '媒体',
@@ -96,16 +114,25 @@ const navGroups: NavGroup[] = [
       { nav: 'downloads', to: '/downloads', label: '下载', icon: 'download' },
     ],
   },
-  { key: 'plugin', title: '插件', items: pluginItems },
-]
+  { key: 'plugin', title: '插件', items: pluginItems.value },
+])
 
 /** 空分组（例如还没装插件时的「插件」）不渲染，也不留标题 */
-const visibleGroups = computed<NavGroup[]>(() => navGroups.filter((g) => g.items.length > 0))
+const visibleGroups = computed<NavGroup[]>(() =>
+  navGroups.value.filter((g) => g.items.length > 0),
+)
 
 /** 当前路由所属一级菜单（点播/直播的子页面同样归到对应菜单） */
 const activeNav = computed<string>(() => String(route.meta.nav ?? ''))
 
-function isActive(nav: string): boolean {
+function isActive(nav: string, item?: NavItem): boolean {
+  if (item?.pluginKey) {
+    return (
+      route.name === 'plugin' &&
+      String(route.params.key ?? '') === item.pluginKey &&
+      String(route.params.page ?? '') === (item.page ?? '')
+    )
+  }
   return activeNav.value === nav
 }
 
@@ -134,20 +161,20 @@ function targetFor(nav: string, fallback: string): string {
         >
           <p class="nav-group-title">{{ group.title }}</p>
           <RouterLink
-            v-for="item in group.items"
-            :key="item.nav"
-            class="nav-item"
-            :class="{ 'is-active': isActive(item.nav) }"
-            :to="targetFor(item.nav, item.to)"
-            :aria-label="item.label"
-            :aria-current="isActive(item.nav) ? 'page' : undefined"
-            :title="item.label"
-          >
+          v-for="item in group.items"
+          :key="item.nav"
+          class="nav-item"
+          :class="{ 'is-active': isActive(item.nav, item) }"
+          :to="item.pluginKey ? item.to : targetFor(item.nav, item.to)"
+          :aria-label="item.label"
+          :aria-current="isActive(item.nav, item) ? 'page' : undefined"
+          :title="item.label"
+        >
             <SolarIcon
               class="nav-icon"
               :size="18"
               :name="item.icon"
-              :weight="isActive(item.nav) ? 'line-duotone' : 'linear'"
+              :weight="isActive(item.nav, item) ? 'line-duotone' : 'linear'"
             />
             <span class="nav-label">{{ item.label }}</span>
           </RouterLink>

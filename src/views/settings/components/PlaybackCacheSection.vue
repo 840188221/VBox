@@ -35,12 +35,6 @@ const days = ref(DEFAULT_DAYS)
 const sizeText = computed(() => formatBytes(status.value?.bytes ?? 0))
 const filesText = computed(() => `${status.value?.files ?? 0} 个文件`)
 const dirText = computed(() => status.value?.dir || '加载中…')
-const policyText = computed(() => {
-  const size = maxUnlimited.value ? '大小不限制' : `大小上限 ${maxGb.value.toFixed(1)} GB`
-  const age = daysUnlimited.value ? '时间不限制' : `保留 ${days.value} 天`
-  return `${size} · ${age}`
-})
-
 /** 用后端返回的策略同步控件状态 */
 function syncFromPrefs(next: PlaybackCachePrefs) {
   prefs.value = next
@@ -158,12 +152,55 @@ onMounted(() => {
 <template>
   <section class="settings-section" aria-labelledby="settings-playback-cache">
     <header class="section-head">
-      <h2 id="settings-playback-cache" class="section-title">播放缓存</h2>
-      <p class="section-desc">
-        播放 HLS 时边下边播的分片缓存会保留在下载目录的 <code>cache</code> 子目录下，重新打开同一集可直接复用。
-        这里控制它保留多久、最多占多少空间；两项都可设为「无上限」（此时不会自动清理）。
-        只影响播放缓存，不影响已下载的影片文件。
-      </p>
+      <div class="section-head-text">
+        <div class="section-heading">
+          <h2 id="settings-playback-cache" class="section-title">播放缓存</h2>
+          <el-popover
+            placement="bottom-start"
+            :width="360"
+            trigger="click"
+            popper-class="settings-help-popover"
+          >
+            <template #reference>
+              <button
+                type="button"
+                class="help-button"
+                aria-label="播放缓存设置说明"
+              >
+                <SolarIcon
+                  name="info-circle"
+                  :size="16"
+                />
+              </button>
+            </template>
+            <div class="help-content">
+              <p>播放 HLS 时边下边播的分片缓存会保留在下载目录的 cache 子目录下，重新打开同一集可直接复用。</p>
+              <p>这里控制它保留多久、最多占多少空间；两项都可设为「无上限」（此时不会自动清理）。</p>
+              <p>设为「无上限」时不会自动清理，建议按磁盘空间给一个上限。只影响播放缓存，不影响已下载的影片文件。</p>
+            </div>
+          </el-popover>
+        </div>
+      </div>
+      <el-popconfirm
+        title="确定清除全部播放缓存？不影响已下载的影片文件。"
+        confirm-button-text="清除"
+        cancel-button-text="取消"
+        width="260"
+        @confirm="onClear"
+      >
+        <template #reference>
+          <el-button
+            type="danger"
+            text
+            size="small"
+            :loading="clearing"
+            :disabled="api.demoMode || loading"
+          >
+            <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
+            清除播放缓存
+          </el-button>
+        </template>
+      </el-popconfirm>
     </header>
 
     <HintBar v-if="api.demoMode">
@@ -184,10 +221,13 @@ onMounted(() => {
     <p class="field-hint">缓存目录：<code>{{ dirText }}</code></p>
 
     <!-- 策略 -->
-    <div class="field-grid cache-fields">
-      <div class="field">
-        <span class="field-label">大小上限</span>
-        <div class="field-control cache-control">
+    <div class="setting-list cache-fields">
+      <div class="setting-row">
+        <div class="setting-row__main">
+          <span class="setting-row__label">大小上限</span>
+          <p class="setting-row__hint">开启后超过上限的缓存会被清理</p>
+        </div>
+        <div class="setting-row__control cache-control">
           <el-switch
             :model-value="maxUnlimited"
             :disabled="loading || saving"
@@ -211,9 +251,12 @@ onMounted(() => {
         </div>
       </div>
 
-      <div class="field">
-        <span class="field-label">保留天数</span>
-        <div class="field-control cache-control">
+      <div class="setting-row">
+        <div class="setting-row__main">
+          <span class="setting-row__label">保留天数</span>
+          <p class="setting-row__hint">超出保留天数的缓存会被清理</p>
+        </div>
+        <div class="setting-row__control cache-control">
           <el-switch
             :model-value="daysUnlimited"
             :disabled="loading || saving"
@@ -238,37 +281,17 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="cache-actions">
-      <el-popconfirm
-        title="确定清除全部播放缓存？不影响已下载的影片文件。"
-        confirm-button-text="清除"
-        cancel-button-text="取消"
-        width="260"
-        @confirm="onClear"
-      >
-        <template #reference>
-          <el-button type="danger" :loading="clearing" :disabled="api.demoMode || loading">
-            <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
-            清除播放缓存
-          </el-button>
-        </template>
-      </el-popconfirm>
-      <span class="policy-text">当前策略：{{ policyText }}</span>
-    </div>
-
-    <p class="section-note">
-      设为「无上限」时不会自动清理，建议按磁盘空间给一个上限。
-    </p>
   </section>
 </template>
 
 <style scoped>
 .section-desc code,
 .field-hint code {
-  padding: 1px var(--space-1);
+  padding: 2px 6px;
   border-radius: var(--radius-sm);
   background: var(--surface-2);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .cache-usage {
@@ -276,11 +299,9 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-top: var(--space-3);
-  padding: var(--space-3);
-  border-radius: 0;
-  background: transparent;
-  border-top: 1px solid var(--border-lighter);
+  padding: var(--space-2) 0;
+  padding-top: 0;
+  border-bottom: 1px solid var(--border-lighter);
 }
 
 .usage-main {
@@ -315,19 +336,6 @@ onMounted(() => {
 }
 
 .unit {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-.cache-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.policy-text {
   font-size: 12px;
   color: var(--text-muted);
 }

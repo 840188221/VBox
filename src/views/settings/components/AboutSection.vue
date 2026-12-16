@@ -167,9 +167,7 @@ onMounted(() => {
 
 .update-box {
   margin-top: var(--space-4);
-  padding: var(--space-3);
-  border-radius: 0;
-  background: transparent;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border-lighter);
 }
 

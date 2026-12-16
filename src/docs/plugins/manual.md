@@ -1,0 +1,728 @@
+# VBox 插件开发手册
+
+本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.0》为准，类型声明见 `vbox-api.d.ts`。
+
+> 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed`）与开发者模式已实现；文中标注「规划」的能力（`filters`、`media.stream`、`player.surface`、`auth.login`）尚未提供，调用前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
+
+完整可运行示例位于仓库 `examples/plugins/hello-vbox/`：它覆盖所有公开能力（包括规划能力的降级处理），并通过 `player.embed` 与宿主 libmpv 演示竖屏视频流的上下滑动切换；既可以通过开发者模式直接打开目录调试，也可以用 `examples/plugins/hello-vbox.vboxpkg` 安装运行。
+
+## 1. 你需要会什么
+
+- HTML / CSS / JavaScript 或 TypeScript；可以用 Vue、React、Svelte 或原生 JS，任选熟悉的前端栈。
+- 构建工具建议 Vite。插件最终交付的是一个普通静态站点加 `plugin.json`。
+- 不需要写 Rust，不需要了解 Tauri，也不需要碰 VBox 内部的 Vue 组件。
+
+你交付的东西：
+
+```
+douyin-1.0.0.vboxpkg
+├─ plugin.json        插件清单（id、版本、权限、导航）
+└─ dist/              构建产物（index.html + assets）
+```
+
+## 2. 从零创建插件
+
+### 2.1 目录结构
+
+```
+vbox-douyin/
+├─ package.json
+├─ vite.config.ts
+├─ plugin.json
+├─ index.html
+└─ src/
+   ├─ main.ts
+   ├─ App.vue
+   └─ vbox-api.d.ts     从 VBox 文档复制的类型声明
+```
+
+### 2.2 Vite 配置
+
+```ts
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+export default defineConfig({
+  base: './',
+  plugins: [vue()],
+  build: {
+    outDir: 'dist',
+    assetsDir: 'assets',
+    sourcemap: false,
+  },
+})
+```
+
+关键点：
+
+- `base: './'` 必须设置，否则构建出的 `/assets/...` 绝对路径在宿主的插件协议下会 404。
+- 使用 Vue 的预编译 SFC，不要引入带运行时模板编译器的构建；CSP 禁止 `eval` / `new Function`。
+- 路由用 hash 路由：Vue Router 用 `createWebHashHistory()`，React Router 用 `createHashRouter()` 或手动监听 `hashchange`。不要用 history 模式。
+- 字体、图标、图片随包构建，不要引用外部 CDN（CSP 不允许）。
+
+### 2.3 入口 HTML
+
+```html
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>抖音</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
+```
+
+不要写内联 `<script>`、`onclick="..."` 或 `javascript:` 链接：这些会被 CSP 拦截。
+
+### 2.4 最小清单
+
+```json
+{
+  "manifestVersion": 1,
+  "id": "com.example.douyin",
+  "name": "抖音",
+  "version": "1.0.0",
+  "sdk": "^1.0.0",
+  "entry": "dist/index.html",
+  "icon": "dist/icon.png",
+  "description": "在 VBox 中刷抖音",
+  "author": { "name": "你的名字", "url": "https://example.com" },
+  "homepage": "https://github.com/example/vbox-douyin",
+  "permissions": ["net", "media", "player", "download", "storage"],
+  "net": [
+    "www.douyin.com",
+    "*.douyin.com",
+    "*.douyinvod.com",
+    "*.douyinpic.com"
+  ],
+  "contributes": {
+    "nav": [
+      { "id": "home", "title": "抖音", "icon": "video", "page": "home" }
+    ]
+  }
+}
+```
+
+- `id` 用反向域名风格，安装后不能变；它是存储、Cookie 和权限的隔离键。
+- `sdk` 写成宿主 SDK 的语义范围，例如 `^1.0.0`。
+- `permissions` 只写真正用到的；`net` 只写真正访问的主机。权限越多、白名单越宽，用户的安装确认页越不信任。
+- `contributes.nav` 的 `page` 决定侧栏点击后 iframe 的 hash 路由（`#/home`）。一个插件可以提供多个导航项，共用一个 SPA。
+
+## 3. 页面骨架与导航
+
+### 3.1 一个最小页面
+
+```ts
+// src/main.ts
+import './style.css'
+
+function currentPage(): string {
+  // 例：#/home -> home；#/detail/123 -> detail/123
+  return location.hash.replace(/^#\/?/, '').split('?')[0] || 'home'
+}
+
+function render() {
+  const page = currentPage()
+  const root = document.querySelector<HTMLDivElement>('#app')!
+  if (page === 'home') root.innerHTML = '<h1>推荐</h1><p>首页内容</p>'
+  else root.innerHTML = `<h1>页面</h1><p>${page}</p>`
+}
+
+window.addEventListener('hashchange', render)
+render()
+```
+
+- 侧栏点击 `home` 时宿主会把 iframe 定位到 `#/home`。请让入口页同时处理首次加载时已有 hash 的情况。
+- 尽量在一个 SPA 里用 hash 路由切换页面，不要重新加载 iframe；重新加载会丢失页面状态和播放中的表面。
+- 页面的标题、返回按钮、底部 tab 等由插件自己绘制；VBox 只提供侧栏入口和外层容器。
+
+### 3.2 使用主题 token
+
+宿主的 token 已注入 iframe 的 `:root`。直接引用变量即可，不要写死颜色：
+
+```css
+:root {
+  font-family: var(--font-family);
+}
+
+/* 页面根背景保持透明，透出 VBox app-content 的背景与亚克力效果 */
+.page {
+  min-height: 100vh;
+  padding: var(--space-4);
+}
+
+.card {
+  background: var(--surface-card);
+  color: var(--text);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
+  box-shadow: var(--shadow-1);
+}
+
+.btn {
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  cursor: pointer;
+}
+
+.btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/* 暗色下的微调：优先用 token，确实需要特殊处理时用 data-vbox-theme */
+[data-vbox-theme='dark'] .cover {
+  filter: brightness(0.92);
+}
+```
+
+主题切换时 token 会自动变化，不需要刷新页面；需要通知 canvas / WebGL 时监听：
+
+```ts
+const off = vbox.theme.onChange((mode) => {
+  // 'light' | 'dark'
+  rebuildPalette(mode)
+})
+```
+
+支持的完整 token 表见规范第 8 节。不要使用 `--el-*` 变量或 VBox 的 CSS 类名，它们不是稳定接口。
+
+### 3.3 背景透明与亚克力
+
+插件页面的根背景必须保持透明，这样 VBox 的 `.app-content` 背景才能透出来；开启亚克力效果时，`.app-content` 变为透明并露出窗口毛玻璃，插件页面也能一起透出玻璃效果。Windows 上内嵌 mpv 仍画在主窗口的原生表面上，由透明 WebView 挖洞露出视频区域；页面滚动时宿主会用一帧静态截图覆盖视频区并暂时隐藏原生画面，滚动停止后再按最新位置恢复，因此滚动期间不会露出错位的原生层。播放内嵌视频不会把整个应用外壳切换成不透明。
+
+- 宿主容器、iframe 元素和插件文档的 `html` / `body` 都不设置背景色；VBox 注入的基础样式会强制 `html, body { background: transparent !important; }`。
+- 不要给 `html`、`body`、`#app` 或全屏根容器设置不透明背景（例如 `background: var(--bg)` 铺满整页）。需要背景、卡片或面板时，把背景放在局部容器上并使用 `--surface-card`、`--surface-2` 等主题 token。
+- 进入全屏的视频流、播放器等沉浸式页面时，可以给该页面自己的舞台容器设置深色背景；普通内容页不要用全屏不透明遮罩把 VBox 背景盖住。
+
+## 4. 开发期预览与 mock
+
+VBox 目前还没有可用的应用型插件宿主（正在实现），因此开发早期可以先用浏览器预览界面。浏览器里没有 `window.vbox`，需要一个仅用于开发的 mock；**不要把 mock 打进发布包**。
+
+```ts
+// DEV ONLY：src/dev-mock.ts，在开发环境入口里条件调用
+export function installDevMock() {
+  if (window.vbox) return // 在真实宿主里跳过
+  const data = new Map<string, string>()
+  ;(window as any).vbox = {
+    app: {
+      id: 'com.example.douyin',
+      name: '抖音',
+      version: '1.0.0',
+      sdkVersion: '1.0.0',
+      hostVersion: '0.0.0-dev',
+      isDev: true,
+    },
+    supports: () => true,
+    theme: {
+      mode: 'light',
+      tokens: {},
+      onChange: () => () => {},
+    },
+    ui: {
+      toast: (msg: string) => console.log('[toast]', msg),
+      confirm: async () => true,
+      copyText: (text: string) => navigator.clipboard.writeText(text),
+      openUrl: (url: string) => window.open(url, '_blank'),
+    },
+    log: { debug: console.debug, info: console.info, warn: console.warn, error: console.error },
+    net: {
+      json: async (url: string) => (await fetch(url)).json(),
+      text: async (url: string) => (await fetch(url)).text(),
+      request: async (req: any) => {
+        const res = await fetch(req.url, { method: req.method, headers: req.headers })
+        return { status: res.status, statusText: res.statusText, headers: {}, data: await res.text(), url: res.url }
+      },
+    },
+    media: {
+      image: async (source: any) => (typeof source === 'string' ? source : source.url),
+      stream: async () => { throw new Error('mock: media.stream 不可用') },
+    },
+    player: {
+      play: async () => { throw new Error('mock: player 不可用') },
+      mount: async () => { throw new Error('mock: player.mount 不可用') },
+    },
+    download: {
+      create: async () => { throw new Error('mock: download 不可用') },
+      list: async () => [],
+      get: async () => null,
+      pause: async () => {},
+      resume: async () => {},
+      cancel: async () => {},
+      retry: async () => {},
+      onChange: () => () => {},
+    },
+    filters: { list: async () => [], apply: async () => {}, clear: async () => {} },
+    storage: {
+      get: async (key: string) => (data.has(key) ? JSON.parse(data.get(key)!) : undefined),
+      set: async (key: string, value: unknown) => { data.set(key, JSON.stringify(value)) },
+      remove: async (key: string) => { data.delete(key) },
+      clear: async () => { data.clear() },
+      keys: async () => [...data.keys()],
+    },
+    auth: { openLogin: async () => { throw new Error('mock: auth 不可用') } },
+  }
+}
+```
+
+注意：
+
+- 浏览器 mock 的 `fetch` 受 CORS 限制，只适合本机或允许 CORS 的测试接口；真实 VBox 里由宿主代发请求，没有 CORS 问题，但受 `net` 白名单限制。
+- mock 不需要模拟全部 API，只模拟当前页面用到的部分即可；用 `Object.assign` 或 `as any` 写都行。
+- 开发者模式：在「设置 → 插件 → 开发者模式」中添加包含 `plugin.json` 的目录（例如 `examples/plugins/hello-vbox/`），VBox 会以运行时直接加载该目录，不会复制或签名文件；修改入口页面或清单后，点「刷新清单」并重新打开插件页即可看到变化。开发插件的 `vbox.app.isDev` 为 `true`，其权限同样以清单为准。
+
+## 5. 网络：`vbox.net` 与 `vbox.media.image`
+
+### 5.1 请求接口
+
+```ts
+async function fetchFeed(cursor = 0) {
+  try {
+    const data = await vbox.net.json<{ list: FeedItem[]; next: number }>(
+      'https://www.douyin.com/aweme/v1/web/tab/feed/',
+      {
+        method: 'GET',
+        query: { count: 10, cursor },
+        headers: {
+          'User-Agent': navigator.userAgent,
+          Referer: 'https://www.douyin.com/',
+        },
+      },
+    )
+    return data
+  } catch (err: any) {
+    if (err?.code === 'E_HTTP' && err.details?.status === 401) {
+      // 未登录：引导去登录（auth 规划）
+      return { list: [], next: cursor }
+    }
+    if (err?.code === 'E_NOT_ALLOWED') {
+      vbox.ui.toast('接口域名未在插件的 net 白名单中', { type: 'error' })
+    }
+    throw err
+  }
+}
+```
+
+约定回顾：
+
+- 用 `vbox.net.request()` 时可以自己检查 `status`（4xx/5xx 不会 reject）；`json()` / `text()` 在非 2xx 时抛 `E_HTTP`。
+- `body` 传对象前先 `JSON.stringify`，并设置 `Content-Type: application/json`。表单用 `new URLSearchParams({ ... })`，宿主会自动补 `Content-Type`。
+- 二进制用 `responseType: 'bytes'`，返回 `ArrayBuffer`。
+- **Cookie 不用手动处理**：宿主会带上该插件容器的 Cookie；不要试图通过 `document.cookie` 或请求头 `Cookie` 读写（会被拒绝）。
+- 白名单以主机名为准：请求 `https://www.douyin.com/...` 需要 `www.douyin.com` 或 `*.douyin.com`（通配不匹配裸域）。重定向的每一跳也必须在白名单里。
+- 不要在插件里用 `fetch` / `XMLHttpRequest` / `WebSocket`，CSP 会拦截；`vbox.net` 是唯一的远程网络入口。
+
+### 5.2 图片
+
+```ts
+const cover = await vbox.media.image({
+  url: item.coverUrl,
+  referer: 'https://www.douyin.com/',
+})
+coverEl.src = cover
+```
+
+- 直接 `<img src="https://...">` 会被 CSP 拦截；远程图片一律经 `vbox.media.image()` 换成宿主代理地址。
+- 返回地址有时效（至少 10 分钟）；不要持久化到存储里，渲染时重新获取即可。
+- 支持传入 `headers` / `userAgent`，Cookie 由宿主自动附带。
+
+### 5.3 视频预览流（规划 v1.1）
+
+如果只想在 iframe 里用 `<video>` 做一个轻量预览（不需要 mpv 滤镜/字幕），等宿主支持后：
+
+```ts
+if (vbox.supports('media.stream')) {
+  const stream = await vbox.media.stream({
+    url: item.playUrl,
+    referer: 'https://www.douyin.com/',
+  })
+  video.src = stream.url
+  // 切换或离开页面时：stream.release()
+}
+```
+
+HLS 清单里的分片域名也要在 `net` 白名单里；宿主会把清单里的地址改写成代理地址。主播放（需要 VBox 的 mpv、滤镜、字幕、下载）仍应走 `vbox.player`，不要用 `<video>` 冒充。
+
+## 6. 播放器接入
+
+### 6.1 覆盖层播放
+
+最简单的接入：点播放按钮，交给 VBox 播放覆盖层。
+
+```ts
+async function playItem(item: FeedItem) {
+  try {
+    const handle = await vbox.player.play({
+      url: item.playUrl,
+      referer: 'https://www.douyin.com/',
+      headers: { 'User-Agent': navigator.userAgent },
+      title: item.title,
+      startSec: 0,
+    })
+    handle.on('state', (state) => {
+      // 'opening' | 'playing' | 'paused' | 'ended' | 'error' | 'idle'
+      updatePlayButton(state)
+    })
+    handle.on('progress', ({ time, duration }) => {
+      if (duration) updateProgress(time / duration)
+    })
+    handle.on('ended', () => {
+      // 自动播下一个：再次调用 vbox.player.play()
+    })
+    handle.on('error', (err) => {
+      vbox.ui.toast(`播放失败：${err.message}`, { type: 'error' })
+    })
+  } catch (err: any) {
+    vbox.ui.toast(err?.message ?? '播放失败', { type: 'error' })
+  }
+}
+```
+
+要点：
+
+- 覆盖层由 VBox 绘制控件，插件不要自己画进度条/音量条；播放时插件页仍在后台存活。
+- `play()` 会接管当前 VBox 原生播放（全局只有一路播放器）。
+- 用 `vbox.filters.apply(['artcnn'])` 可以在覆盖层里使用已安装的滤镜包（见第 8 节）。
+- 需要把 mpv 画面直接嵌在插件页面的某个元素里（例如竖屏视频流的每一张卡片）时，给 `play()` 传 `options.element`，见 6.2。
+
+### 6.2 内嵌到页面元素（`player.embed`）
+
+`vbox.player.play()` 传入 `options.element` 时进入内嵌模式：**mpv 不是 iframe 里的 `<video>`，而是宿主窗口上的一块原生画面**。宿主把 mpv 画面画在指定元素的矩形位置，插件页面通过透明 iframe 叠在画面之上，因此作者名、点赞、播放按钮等 DOM 仍然正常显示和响应点击。调用前用 `vbox.supports('player.embed')` 判断。
+
+```ts
+const screen = card.querySelector<HTMLElement>('.video-screen')!
+
+if (vbox.supports('player.embed')) {
+  const handle = await vbox.player.play(
+    {
+      url: item.playUrl,
+      referer: 'https://www.douyin.com/',
+      title: item.title,
+    },
+    {
+      element: screen, // 透明占位元素：画面画在它的位置，DOM 叠在上面
+      muted: true,
+      volume: 100,
+    },
+  )
+  handle.on('progress', ({ percent }) => updateProgress(percent))
+  handle.on('error', (err) => vbox.ui.toast(err.message, { type: 'error' }))
+} else {
+  // 旧版 VBox 没有内嵌能力：降级为覆盖层播放
+  const handle = await vbox.player.play({ url: item.playUrl, title: item.title })
+}
+```
+
+要点：
+
+- **元素就是播放画面**：占位元素本身不渲染视频像素，不要在里面放 `<video>`，也不要给元素或页面根节点设置不透明背景。它的背景保持透明，mpv 画面才露得出来。
+- **几何自动跟随，滚动时冻结**：SDK 在句柄存活期间逐帧测量元素的 `getBoundingClientRect()` 并上报宿主；窗口缩放和 CSS 动画时画面会跟着元素走。页面滚动或拖拽开始时，宿主会把当前视频抓成一帧静态画面铺在视频区，并暂时隐藏原生 mpv 窗口；滚动停止后再恢复原生画面并校正矩形，避免拖动时视频层错位或露底。宿主会把矩形限制在 iframe 可见区域内，元素完全移出视口或尺寸为 0 时画面隐藏。
+- **单实例全局播放**：整个 VBox 同一时间只有一路原生 mpv。再次调用 `player.play()` 会接管当前播放；切换卡片时建议先 `await handle.stop()` 再播新卡片，或用旧的 `handle.stop()` 后创建新句柄（当前 `play` 句柄没有 `setSource`）。
+- **控制与事件**：返回的仍是 `VBoxPlaybackHandle`，`play/pause/toggle/seek/setVolume/setMuted/stop` 和 `state/progress/ended/error` 事件都可用；`muted`、`volume` 会在起播后生效。
+- **自管理可见性**：内嵌模式不会替你做 `autoPause`。上下滑动时由插件监听 `IntersectionObserver` 或滚动停稳，决定暂停旧卡片、停止旧句柄并播放新卡片。信息流推荐 `muted: true`，用户点击后 `handle.setMuted(false)`。
+- **元素尺寸**：当前内嵌模式保持视频比例，在元素矩形内完整显示；`fit: 'cover'` 裁剪、`setSource()` 换片源、独立的 `setFit()` 留给规划中的 `player.surface` 表面 API。
+- **与覆盖层互斥**：覆盖层和嵌入画面共享同一个全局播放器；打开任一方都会停止另一方。关闭视频流或离开插件页时记得 `stop()`。
+
+### 6.3 竖屏视频流示例（`player.embed` + `scroll-snap`）
+
+示例 `examples/plugins/hello-vbox/` 的竖屏视频流就是这条路径，不依赖 `<video>`：
+
+- 外层 `.feed-viewport` 开启 `scroll-snap-type: y mandatory`，每张 `.feed-slide` 占满视口并设置 `scroll-snap-align: start`。
+- 每张卡片放一个透明的 `.feed-screen` 元素；它既是画面位置也是 DOM 叠层容器，作者、文案、点赞按钮和进度条都放在它上面。
+- 当前卡片变化时调用 `vbox.player.play(source, { element: screen, muted: true })`；切换前先递增播放令牌并 `stop()` 旧句柄，忽略旧句柄的迟到事件。
+- 滚轮、拖拽、方向键、触摸滑动都只负责滚动；`IntersectionObserver` 判断哪张卡片停稳，再启动对应视频。滚动期间宿主自动使用静态帧占位并隐藏原生画面，滚动停稳后恢复播放。
+- 进度条读取 `handle.on('progress')` 的 `percent`/`time`/`duration`；静音按钮调用 `handle.setMuted(...)`；关闭浮层时 `stop()` 句柄并清空令牌。
+- 视频素材可以随插件包提供；需要远程视频源、自定义 Header 或 Cookie 时，仍使用 `vbox.player.play` 的 `source` 字段（或把素材随包提供）。不要用 iframe 内 `<video>` 冒充 mpv 信息流。
+
+完整的实现见示例 `examples/plugins/hello-vbox/app.js` 中的 `FEED_VIDEOS`、`startFeedPlayback`、`setActiveFeed`、`initFeed`，以及同目录 `index.html` 和 `styles.css` 的 `feed-` 样式。
+
+### 6.4 表面 API（规划 v1.1）
+
+`vbox.player.mount(element, source, options)` 是规划中的独立表面接口（`player.surface`），会提供 `setFit()`、`setSource()`、`autoPause` 等更强的信息流控制。当前请使用 `player.embed`（`player.play` 的 `element` 选项）；在 `supports('player.surface')` 返回 true 之前不要调用 `mount()`。
+
+
+## 7. 下载：`vbox.download`
+
+```ts
+async function downloadItem(item: FeedItem) {
+  // 简单去重：先看已有任务
+  const tasks = await vbox.download.list()
+  const existing = tasks.find((t) => t.url === item.playUrl && t.status !== 'failed' && t.status !== 'cancelled')
+  if (existing) {
+    vbox.ui.toast('这个视频已经在下载队列里了')
+    return
+  }
+
+  const task = await vbox.download.create({
+    url: item.playUrl,
+    title: item.title,
+    cover: item.coverUrl,
+    referer: 'https://www.douyin.com/',
+  })
+  vbox.ui.toast('已加入下载队列', { type: 'success' })
+  console.log('download task', task.id)
+}
+
+const off = vbox.download.onChange((task) => {
+  // 插件页存活时收到创建/状态/进度变化（进度最多每秒 2 次）
+  renderTask(task)
+})
+```
+
+- 任务进入 VBox 全局下载队列，关闭插件页后继续下载；重新打开页面时用 `list()` 恢复显示。
+- 插件只能看到自己创建的任务；`pause / resume / cancel / retry` 的参数是本插件任务 id。
+- `title` 必填；下载目录由 VBox 下载设置决定，插件不能指定任意路径。
+- 不要用 `vbox.net` 拉大文件自己保存——插件没有文件系统权限，也用不了持久存储；下载一律走 `vbox.download`。
+- 去重由插件自己处理，宿主不会自动合并同 URL 的任务。
+
+## 8. 滤镜：`vbox.filters`
+
+```ts
+const packs = await vbox.filters.list()
+// 例：[{ id: 'artcnn', name: 'ArtCNN', kind: 'shader', enabled: true, ... }]
+
+// 在本插件的播放会话里附加滤镜包（按顺序追加在 VBox 全局滤镜之后）
+await vbox.filters.apply(['artcnn', 'cas'])
+// 取消附加（不影响 VBox 全局滤镜设置）
+await vbox.filters.clear()
+```
+
+- `apply()` 接受的是**已安装滤镜包的 id**，不是 GLSL 源码或 lavfi 字符串；不能注入任意滤镜代码。
+- 插件会话滤镜 = VBox 全局已启用滤镜 + 插件附加的滤镜包；插件不能停用全局滤镜。
+- `apply` / `clear` 对当前和之后本插件的原生播放生效（覆盖层或表面）；页面刷新/卸载后附加列表清空，需要重新应用。
+- 这些滤镜只作用于 mpv 播放。iframe 里的 `<video>` 不走 VBox 滤镜管线，只能用 CSS 滤镜或 WebGL；不要把 CSS 效果说成 VBox 滤镜。
+- 如果用户没装你依赖的滤镜包，`apply` 会以 `E_NOT_FOUND` 失败；先 `list()` 检查并在界面上引导用户去 VBox 设置安装，不要自动安装或下载滤镜包（那不是插件权限内的能力）。
+
+## 9. 存储：`vbox.storage`
+
+```ts
+type HistoryItem = { id: string; title: string; cover: string; at: number }
+
+async function remember(item: HistoryItem) {
+  const history = (await vbox.storage.get<HistoryItem[]>('history')) ?? []
+  history.unshift(item)
+  await vbox.storage.set('history', history.slice(0, 100))
+}
+
+async function loadHistory() {
+  return (await vbox.storage.get<HistoryItem[]>('history')) ?? []
+}
+```
+
+- 键名只允许字母、数字、`.`、`_`、`-`，长度 1–128；值必须是 JSON 兼容数据；`undefined` 不能存。
+- 每插件总配额 5 MB，单值 1 MB；超限会得到 `E_STORAGE_QUOTA`，写入不会部分生效。
+- 存储按插件 `id` 隔离，更新插件时保留，卸载时删除。
+- 存储不加密，不要存密码、令牌、Cookie 等敏感数据；登录态由宿主管理。
+- 不要用 `localStorage` / `IndexedDB`：沙箱是不透明源，它们不可用。
+
+## 10. 登录（规划 v1.1）
+
+登录需要宿主提供 `auth.login` 能力；在支持之前，需要登录才能工作的插件应检测能力并提示用户升级 VBox。
+
+```ts
+if (vbox.supports('auth.login')) {
+  await vbox.auth.openLogin({
+    url: 'https://www.douyin.com/',
+    title: '登录抖音',
+  })
+  // 窗口关闭后自己验证是否登录成功
+  const me = await vbox.net.json('https://www.douyin.com/aweme/v1/web/aweme/me/')
+  updateLoginState(me)
+}
+```
+
+- 登录窗口由 VBox 打开，使用按插件隔离的 Cookie 容器；用户自己扫码、输入验证码。插件看不到 Cookie。
+- 登录后，宿主会在该插件命中白名单的请求里自动附带 Cookie；视频 CDN 需要的 Referer / Cookie、播放和下载请求也一样。
+- 登录页和跳转域名必须在 `net` 白名单里；把 OAuth 相关域名提前写进清单。
+- 不要在插件 iframe 里嵌入登录页：`frame-src 'none'` 会拦截，而且站点通常会禁止被 iframe 嵌入。
+- 站点反爬/验证码/设备风控由站点决定，插件不得绕过；如果网页登录后仍拿不到播放地址，可能需要用户手动提供 Cookie 或该站点不支持通过插件访问。
+
+## 11. 打包、导入与发布
+
+### 11.1 打包
+
+1. `npm run build`，确认 `dist/index.html` 中引用的资源是 `./assets/...` 相对路径。
+2. 让插件根目录同时包含 `plugin.json` 和 `dist/`，然后只压缩这两项：
+
+```bash
+# Linux / macOS（Windows 可用 PowerShell Compress-Archive 或 7-Zip）
+cd vbox-douyin
+zip -r ../douyin-1.0.0.vboxpkg plugin.json dist
+```
+
+3. 计算摘要，交给仓库索引或直链下载者校验：
+
+```bash
+sha256sum douyin-1.0.0.vboxpkg
+# Windows PowerShell: Get-FileHash .\douyin-1.0.0.vboxpkg -Algorithm SHA256
+```
+
+要求：
+
+- `plugin.json` 必须在 ZIP 根目录；包内不要放 `node_modules`、源码、测试或本地配置。
+- 删除旧构建产物再打包，避免把旧版资源带进去；文件名用 `<id>-<version>.vboxpkg` 只是约定，不是强制格式。
+- 更新插件时递增 `version`；如果新增了权限或 `net` 主机，用户会被再次要求确认。
+- 图标：256×256 的 PNG/WebP/JPG，≤ 1 MB，放在包内并在清单里用相对路径引用。
+
+### 11.2 本地导入
+
+在 VBox 的插件管理中选择 `.vboxpkg`，核对安装确认页上的插件名、版本、作者、权限和白名单主机，然后确认。安装失败会显示具体校验原因。
+
+### 11.3 发布到插件仓库
+
+把 `.vboxpkg` 上传到 HTTPS 可访问的位置（如 GitHub Releases），然后提供一个仓库索引 JSON：
+
+```json
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "id": "com.example.douyin",
+      "name": "抖音",
+      "summary": "在 VBox 中刷抖音",
+      "icon": "https://cdn.example.com/douyin.png",
+      "homepage": "https://github.com/example/vbox-douyin",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "sdk": "^1.0.0",
+          "download": "https://github.com/example/vbox-douyin/releases/download/v1.0.0/douyin-1.0.0.vboxpkg",
+          "sha256": "（64 位十六进制摘要）",
+          "size": 1234567,
+          "publishedAt": "2026-01-01T00:00:00Z",
+          "permissions": ["net", "media", "player", "download", "storage"],
+          "net": ["www.douyin.com", "*.douyin.com", "*.douyinvod.com", "*.douyinpic.com"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- 索引中的权限与白名单只用于安装前预览，最终以包内 `plugin.json` 为准。
+- `sha256` 在仓库安装中必填；宿主校验失败会拒绝安装。
+- 用户把仓库地址添加到 VBox 后即可浏览和安装；仓库必须是 HTTPS。
+- v1 没有发布者签名，仓库主人对索引中的下载地址负责；不要从未知来源安装插件。
+
+## 12. 调试与排错
+
+- 日志：`vbox.log.info(...)` 会出现在 VBox 运行日志里，前缀 `[plugin:<id>]`；不要在日志里输出 Cookie/手机号/令牌。
+- 错误处理：统一检查 `err.code`；`err.message` 适合直接展示给用户，但逻辑判断用 `code`。
+- CSP 报错：控制台出现 `Refused to load...` 通常是引用了外部 CDN、内联脚本、直接 `<img src="https://...">` 或直接 `fetch`；改用 `vbox.media.image`、`vbox.net`，并确保脚本/样式随包分发。
+- 网络失败：先确认主机是否在 `net` 白名单（注意 `*.example.com` 不匹配 `example.com`），再看状态码；不要在不允许时尝试绕过白名单。
+- 白屏/脚本不执行：检查 `base: './'`、入口文件和资源路径；`eval` / `new Function` 被 CSP 禁止（Vue 运行时模板编译器会用到）。
+- 页面导航失效：不要用 history 路由和 `history.pushState`，用 hash 路由；不要使用 `target="_blank"`。
+- 播放没有画面：`player.embed` 需要宿主支持（先检查 `vbox.supports('player.embed')`）；确认占位元素有非零尺寸、在 iframe 可见区域内且页面根节点透明；播放错误看 `handle.on('error')`。信息流里不要用 `<video>` 冒充 mpv。
+
+常见错误码与处理：
+
+| 错误码 | 常见原因 | 处理 |
+| --- | --- | --- |
+| `E_PERMISSION_DENIED` | 清单没有授予对应权限，或用户停用了插件 | 检查 `permissions`，引导用户查看插件权限 |
+| `E_NOT_ALLOWED` | 主机不在 `net` 白名单、设置了被禁止的请求头 | 补全白名单；移除 `Cookie` / `Host` 等头 |
+| `E_NOT_FOUND` | 滤镜包 id 拼错或未安装；任务不属于本插件 | 先 `list()`；使用自己任务 id |
+| `E_BUSY` | 播放器或规划中的表面正忙（已有播放/表面） | 先停止旧句柄；同一个插件同时只保留一路原生播放 |
+| `E_PLAYER` | 片源无法打开；对已停止句柄操作 | 监听 `error` 事件；为句柄状态做保护 |
+| `E_STORAGE_QUOTA` | 超过 5 MB 配额 | 清理旧记录、压缩数据 |
+| `E_HTTP` | 接口返回 4xx/5xx | 检查 `err.details.status`，处理登录失效/限流 |
+
+## 13. 一个完整的最小插件
+
+`plugin.json`：
+
+```json
+{
+  "manifestVersion": 1,
+  "id": "com.example.hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "sdk": "^1.0.0",
+  "entry": "dist/index.html",
+  "permissions": ["storage"],
+  "contributes": {
+    "nav": [{ "id": "hello", "title": "Hello", "icon": "box", "page": "hello" }]
+  }
+}
+```
+
+`dist/index.html`：
+
+```html
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hello</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="page">
+      <h1>Hello，VBox</h1>
+      <p id="meta"></p>
+      <button id="count" class="btn" type="button">点我 +1</button>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
+```
+
+`dist/style.css`：
+
+```css
+.page {
+  min-height: 100vh;
+  padding: var(--space-5);
+  color: var(--text);
+}
+h1 {
+  font-size: var(--fs-display);
+  margin: 0 0 var(--space-3);
+}
+.btn {
+  height: 36px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  cursor: pointer;
+}
+```
+
+`dist/app.js`：
+
+```js
+const meta = document.querySelector('#meta')
+const button = document.querySelector('#count')
+
+meta.textContent = `${vbox.app.name} v${vbox.app.version} · SDK ${vbox.app.sdkVersion}`
+meta.dataset.theme = vbox.theme.mode
+
+let count = (await vbox.storage.get('count')) ?? 0
+button.textContent = `点我 +1（${count}）`
+
+button.addEventListener('click', async () => {
+  count += 1
+  button.textContent = `点我 +1（${count}）`
+  await vbox.storage.set('count', count)
+  vbox.ui.toast(`已点击 ${count} 次`, { type: 'success' })
+})
+
+vbox.theme.onChange((mode) => {
+  meta.dataset.theme = mode
+})
+```
+
+打包时把 `plugin.json` 和 `dist/` 放在 ZIP 根目录即可。这个插件只有一个导航项「Hello」、只申请 `storage` 权限、不需要网络，是验证安装与权限流程的最小样本。

@@ -622,11 +622,13 @@ html.dark .el-button--primary:hover {
   --el-button-hover-text-color: #fff;
   --el-button-hover-border-color: transparent;
   --el-button-active-bg-color: var(--danger-solid-active);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+  --el-button-active-text-color: #fff;
+  --el-button-active-border-color: transparent;
 }
-html.dark .el-button--danger.is-solid { --el-button-text-color: var(--accent-on); }
-.el-button--danger.is-solid:hover {
-  box-shadow: 0 2px 6px -1px rgba(23, 31, 18, .2), 0 8px 20px -10px rgba(23, 31, 18, .3);
+html.dark .el-button--danger.is-solid {
+  --el-button-text-color: var(--accent-on);
+  --el-button-hover-text-color: var(--accent-on);
+  --el-button-active-text-color: var(--accent-on);
 }
 
 /* —— success / warning / info：语义色只做"描边 + 悬停浅底"，不再整块染色 —— */

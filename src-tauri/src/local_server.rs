@@ -32,6 +32,7 @@ use std::time::Duration;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 use crate::hls_proxy::HlsProxy;
+use crate::app_plugins::ExtRuntime;
 
 /// 单次响应体上限：10MB（超过时返回 413/502，避免大文件拖垮桌面端）。
 pub const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
@@ -71,6 +72,15 @@ impl LocalServer {
 /// `<app_data_dir>/clan`），不存在时自动创建。
 /// `hls` 为 HLS 边下边播代理（`/hls/...` 路由），会把本地端口回填给它。
 pub fn start(root: PathBuf, hls: Arc<HlsProxy>) -> Result<LocalServer, String> {
+    start_with_plugins(root, hls, Arc::new(ExtRuntime::new()))
+}
+
+/// 带应用插件运行时的启动入口：除现有端点外额外提供 `/ext/{sessionId}/...`。
+pub fn start_with_plugins(
+    root: PathBuf,
+    hls: Arc<HlsProxy>,
+    ext: Arc<ExtRuntime>,
+) -> Result<LocalServer, String> {
     std::fs::create_dir_all(&root)
         .map_err(|e| format!("创建 clan 目录失败 {}: {e}", root.display()))?;
     let root = root
@@ -91,6 +101,7 @@ pub fn start(root: PathBuf, hls: Arc<HlsProxy>) -> Result<LocalServer, String> {
     let thread_stop = stop.clone();
     let thread_root = root.clone();
     let thread_hls = Arc::clone(&hls);
+    let thread_ext = Arc::clone(&ext);
     let handle = std::thread::spawn(move || {
         while !thread_stop.load(Ordering::SeqCst) {
             match server.recv_timeout(Duration::from_millis(200)) {
@@ -98,8 +109,9 @@ pub fn start(root: PathBuf, hls: Arc<HlsProxy>) -> Result<LocalServer, String> {
                     // 每个请求一个线程：/proxy 可能等待上游，避免阻塞 /file 与 /health。
                     let root = thread_root.clone();
                     let hls = Arc::clone(&thread_hls);
+                    let ext = Arc::clone(&thread_ext);
                     std::thread::spawn(move || {
-                        if let Err(err) = handle_request(request, &root, &hls) {
+                        if let Err(err) = handle_request(request, &root, &hls, &ext) {
                             eprintln!("[vbox-local] 请求处理失败: {err}");
                         }
                     });
@@ -120,7 +132,12 @@ pub fn start(root: PathBuf, hls: Arc<HlsProxy>) -> Result<LocalServer, String> {
 
 /* ---------------- 路由 ---------------- */
 
-fn handle_request(request: Request, root: &Path, hls: &Arc<HlsProxy>) -> Result<(), String> {
+fn handle_request(
+    request: Request,
+    root: &Path,
+    hls: &Arc<HlsProxy>,
+    ext: &Arc<ExtRuntime>,
+) -> Result<(), String> {
     if request.method() != &Method::Get {
         return respond_text(
             request,
@@ -149,6 +166,7 @@ fn handle_request(request: Request, root: &Path, hls: &Arc<HlsProxy>) -> Result<
         "/img" => handle_img(request, &query),
         "/proxy" => handle_proxy(request, &query),
         _ if HlsProxy::matches(&path) => hls.handle(request, &path),
+        _ if path.starts_with("/ext/") => handle_ext(request, ext, &path["/ext/".len()..]),
         _ if path.starts_with("/file/") => {
             // 离线播放会通过 /file/ 直接读缓存目录里的分片；这些文件没有扩展名，
             // 但同样需要 Range 流式读取（否则大分片会被 10MB 上限拒绝）。
@@ -157,6 +175,101 @@ fn handle_request(request: Request, root: &Path, hls: &Arc<HlsProxy>) -> Result<
         }
         _ => respond_text(request, 404, "not found", "text/plain; charset=utf-8"),
     }
+}
+
+/// `/ext/{sessionId}/{rel}`：按会话提供应用插件静态资源，HTML 入口注入 boot 与 SDK。
+fn handle_ext(request: Request, ext: &Arc<ExtRuntime>, rest: &str) -> Result<(), String> {
+    let (sid, rel) = rest.split_once('/').unwrap_or((rest, ""));
+    if sid.is_empty() {
+        return respond_text(
+            request,
+            404,
+            "plugin resource not found",
+            "text/plain; charset=utf-8",
+        );
+    }
+    let range_header = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Range"))
+        .map(|header| header.value.as_str().to_string());
+    match ext.serve(sid, rel) {
+        Ok((bytes, mime)) => respond_ext(request, bytes, mime, range_header),
+        Err(_) => respond_text(
+            request,
+            404,
+            "plugin resource not found",
+            "text/plain; charset=utf-8",
+        ),
+    }
+}
+
+fn respond_ext(
+    request: Request,
+    body: Vec<u8>,
+    mime: &str,
+    range_header: Option<String>,
+) -> Result<(), String> {
+    let total = body.len() as u64;
+    let parsed = match range_header {
+        Some(raw) => match parse_byte_range(&raw, total) {
+            Ok(range) => Some(range),
+            Err(()) => return respond_range_not_satisfiable(request, total),
+        },
+        None => None,
+    };
+    let (status, start, end) = match parsed {
+        Some(range) => (206, range.start, range.end),
+        None => (
+            200,
+            0,
+            if total == 0 { 0 } else { total - 1 },
+        ),
+    };
+    let len = if total == 0 { 0 } else { end - start + 1 };
+    let content_type = Header::from_bytes(&b"Content-Type"[..], mime.as_bytes())
+        .map_err(|_| "invalid content-type header".to_string())?;
+    let allow_origin = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..])
+        .map_err(|_| "invalid cors header".to_string())?;
+    let resource_policy =
+        Header::from_bytes(&b"Cross-Origin-Resource-Policy"[..], &b"cross-origin"[..])
+            .map_err(|_| "invalid corp header".to_string())?;
+    let cache = Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..])
+        .map_err(|_| "invalid cache header".to_string())?;
+    let accept_ranges = Header::from_bytes(&b"Accept-Ranges"[..], &b"bytes"[..])
+        .map_err(|_| "invalid accept-ranges header".to_string())?;
+    let mut headers = vec![
+        content_type,
+        allow_origin,
+        resource_policy,
+        cache,
+        accept_ranges,
+    ];
+    if parsed.is_some() {
+        headers.push(
+            Header::from_bytes(
+                &b"Content-Range"[..],
+                format!("bytes {start}-{end}/{total}").as_bytes(),
+            )
+            .map_err(|_| "invalid content-range header".to_string())?,
+        );
+    }
+    let data = if total == 0 {
+        &body[..]
+    } else {
+        &body[start as usize..=end as usize]
+    };
+    let response = Response::new(
+        StatusCode(status),
+        headers,
+        std::io::Cursor::new(data),
+        Some(len as usize),
+        None,
+    )
+    .with_chunked_threshold(usize::MAX);
+    request
+        .respond(response)
+        .map_err(|e| format!("write response failed: {e}"))
 }
 
 /// `/file/{path}`：只读普通文件。`decoded_path` 已由上层做过一次 URL decode。

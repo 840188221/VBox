@@ -116,8 +116,8 @@ function onResetAppearance() {
   gap: var(--space-2);
   padding: var(--space-2);
   border: 1px solid var(--border-lighter);
-  border-radius: 0;
-  background: transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   color: var(--text-regular);
   text-align: left;
   cursor: pointer;
@@ -177,6 +177,6 @@ function onResetAppearance() {
 }
 
 .resolved {
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 </style>

@@ -300,6 +300,13 @@ export type PlayerStatus =
   | 'error'
 
 /** 后端 `player_state` 返回 / `player-state` 事件载荷（camelCase） */
+/** 当前视频帧的静态截图（data URL），用于滚动期间覆盖原生视频区。 */
+export interface PlayerFrame {
+  dataUrl: string
+  width: number
+  height: number
+}
+
 export interface PlayerState {
   status: PlayerStatus
   /** 当前打开的媒体地址（idle 时为空串） */
@@ -1180,6 +1187,120 @@ export interface PluginOverview {
   plugins: PluginInfo[]
 }
 
+/** 应用型插件在左侧导航里新增的入口 */
+export interface AppPluginNav {
+  id: string
+  title: string
+  icon: string | null
+  page: string
+  order: number
+}
+
+/** 应用型插件清单（后端 `ext_*` 返回的扁平化详情） */
+export interface AppPluginDetails {
+  id: string
+  name: string
+  version: string
+  /** 兼容的宿主 SDK 范围 */
+  sdk: string
+  /** 入口 HTML（相对插件目录） */
+  entry: string
+  /** data URL（png/webp/jpg），null 表示未提供 */
+  icon: string | null
+  description: string
+  author: string
+  authorUrl: string
+  homepage: string
+  license: string
+  permissions: string[]
+  net: string[]
+  nav: AppPluginNav[]
+}
+
+/** 已安装的应用型插件 */
+export interface AppPluginInfo extends AppPluginDetails {
+  enabled: boolean
+  installedAt: number
+  /** `local` 或安装来源 URL */
+  source: string
+}
+
+/** 待确认的插件包预览（安装前） */
+export interface AppPluginPreview extends AppPluginDetails {
+  /** 提交 / 取消本次导入的临时令牌 */
+  token: string
+  size: number
+  isUpdate: boolean
+  isDowngrade: boolean
+  oldVersion: string | null
+  /** 相对已安装版本的新增权限；全新安装时为空（应展示全部 permissions） */
+  addedPermissions: string[]
+  /** 相对已安装版本的新增主机白名单；全新安装时为空 */
+  addedNet: string[]
+  source: string
+}
+
+/** 应用型插件总览（后端 `ext_overview`） */
+export interface AppPluginOverview {
+  /** `<app_data_dir>/extensions` 绝对路径 */
+  root: string
+  /** `<app_data_dir>/extensions-data` 绝对路径 */
+  dataRoot: string
+  /** 宿主提供的插件 SDK 版本 */
+  sdkVersion: string
+  /** 安全模式：`VBOX_DISABLE_APP_PLUGINS=1` 时为 true */
+  disabled: boolean
+  lastError: string
+  plugins: AppPluginInfo[]
+}
+
+/** 运行时打开的插件会话（已安装插件或开发插件） */
+export interface ExtSessionInfo {
+  sessionId: string
+  /** 安装插件为插件 ID；开发插件为 dev- 开头的临时 key */
+  key: string
+  pluginId: string
+  name: string
+  version: string
+  entry: string
+  isDev: boolean
+  permissions: string[]
+  net: string[]
+  contributes: {
+    nav: AppPluginNav[]
+  }
+}
+
+/** 正在运行的开发插件（本地目录，不复制、不安装） */
+export interface ExtDevSessionInfo {
+  key: string
+  root: string
+  pluginId: string
+  name: string
+  version: string
+  entry: string
+  permissions: string[]
+  net: string[]
+  contributes: {
+    nav: AppPluginNav[]
+  }
+}
+
+/** 经宿主代理完成的 HTTP 响应（body 为 base64） */
+export interface ExtNetResponse {
+  status: number
+  statusText: string
+  headers: Record<string, string>
+  bodyBase64: string
+  url: string
+}
+
+/** 插件存储读取结果 */
+export interface ExtStorageResult {
+  found: boolean
+  value?: unknown
+}
+
 /** 按 catvod 稳定码聚合的失败统计（设置页「错误码分布」） */
 export interface ErrorCodeStat {
   code: string
@@ -1283,42 +1404,4 @@ export interface DoubanSubjectDetail {
   people: DoubanPerson[]
   stills: string[]
   meta: DoubanSubjectMeta
-}
-
-/* ---------------- Go 兼容服务（桌面替代 aowu jar 内 GoManager/MyProxy） ---------------- */
-
-/** 设置页「Go 兼容服务」状态：进程内 Rust 实现，无需安装 Go 工具链 */
-export interface GoServiceStatus {
-  /** 实现是否可用（内置实现恒为 true） */
-  installed: boolean
-  /** 实现类型：builtin = 进程内 Rust 实现 */
-  implementation: string
-  /** 给用户看的实现说明 */
-  implementationLabel: string
-  /** 用户是否启用（关闭后不监听端口） */
-  enabled: boolean
-  /** 当前是否在监听 */
-  running: boolean
-  /** 实际监听端口 */
-  port: number
-  /** 用户偏好的端口（配置文件里保存的） */
-  preferredPort: number
-  /** 服务地址（如 http://127.0.0.1:2626） */
-  endpoint: string
-  /** 允许的最小端口 */
-  minPort: number
-  /** 允许的最大端口 */
-  maxPort: number
-  /** 累计处理 /proxyurl 请求数 */
-  requests: number
-  /** 最近一次 /proxyurl 的目标地址 */
-  lastTarget?: string | null
-  /** 最近一次错误（端口占用等） */
-  lastError?: string | null
-  /** 已运行秒数 */
-  uptimeSecs: number
-  /** 面向用户的说明 */
-  note: string
-  /** 已知限制（逐条展示） */
-  limitations: string[]
 }

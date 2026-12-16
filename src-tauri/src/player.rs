@@ -23,6 +23,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use base64::Engine as _;
 
 use tauri::{AppHandle, Emitter, Manager};
 use vbox_player::{Player, PlayerOptions, PlayerSnapshot, RenderTarget, StateCallback};
@@ -2519,6 +2520,59 @@ pub fn player_set_visible(app: AppHandle, visible: bool) -> Result<(), String> {
 #[tauri::command]
 pub fn player_state(app: AppHandle) -> PlayerSnapshot {
     app.state::<PlayerHub>().snapshot()
+}
+
+/// 截取当前视频帧并返回 data URL。用于插件内嵌播放滚动期间用静态帧覆盖视频区。
+#[tauri::command]
+pub async fn player_capture_frame(app: AppHandle) -> Result<serde_json::Value, String> {
+    static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
+    let player = require_player(&app)?;
+    let snapshot = player.snapshot();
+    if snapshot.url.is_empty()
+        || matches!(snapshot.status.as_str(), "idle" | "opening" | "error")
+    {
+        return Err("当前没有可截取的视频画面".to_string());
+    }
+    let path = std::env::temp_dir().join(format!(
+        "vbox-frame-{}-{}.png",
+        std::process::id(),
+        FRAME_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let path_text = path.to_string_lossy().into_owned();
+    let _ = std::fs::remove_file(&path);
+    let path_for_task = path.clone();
+    let frame = tauri::async_runtime::spawn_blocking(move || -> Result<(Vec<u8>, u32, u32), String> {
+        player
+            .screenshot_to_file(&path_text)
+            .map_err(|e| format!("截取视频画面失败: {e}"))?;
+        const PNG_END: [u8; 12] = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 174, 66, 96, 130];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2000);
+        let bytes = loop {
+            if let Ok(bytes) = std::fs::read(&path_for_task) {
+                if bytes.len() >= 24 && bytes.ends_with(&PNG_END) {
+                    break bytes;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = std::fs::remove_file(&path_for_task);
+                return Err("截取视频画面超时".to_string());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        };
+        let _ = std::fs::remove_file(&path_for_task);
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        Ok((bytes, width, height))
+    })
+    .await
+    .map_err(|e| format!("截取视频画面失败: {e}"))??;
+    let (bytes, width, height) = frame;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(serde_json::json!({
+        "dataUrl": format!("data:image/png;base64,{encoded}"),
+        "width": width,
+        "height": height,
+    }))
 }
 
 /* ---------------- 内部工具 ---------------- */
