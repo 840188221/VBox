@@ -1,0 +1,1342 @@
+<!-- 设置页 · 插件：应用型插件管理（安装 / 启用 / 卸载 / 开发者模式）
+      开发文档通过标题旁的说明按钮以弹窗打开。插件包格式 .vboxpkg（ZIP + plugin.json），
+      后端目录 <app_data_dir>/extensions/<id>/，数据目录 extensions-data/。 -->
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
+import * as api from '@/api'
+import HintBar from '@/components/HintBar.vue'
+import SolarIcon from '@/components/SolarIcon.vue'
+import PluginDocsSection from './PluginDocsSection.vue'
+import { useUiStore } from '@/store/ui'
+import { usePluginsStore } from '@/store/plugins'
+import type {
+  AppPluginInfo,
+  AppPluginOverview,
+  AppPluginPreview,
+  ExtDevSessionInfo,
+} from '@/types'
+
+const PERMISSION_LABELS: Record<string, string> = {
+  net: '网络访问',
+  media: '媒体流',
+  player: '播放控制',
+  download: '下载',
+  filters: '滤镜',
+  storage: '本地存储',
+  auth: '账号登录',
+}
+
+const ui = useUiStore()
+const router = useRouter()
+const plugins = usePluginsStore()
+const docsOpen = ref(false)
+const overview = ref<AppPluginOverview>({
+  root: '',
+  dataRoot: '',
+  sdkVersion: '',
+  disabled: false,
+  lastError: '',
+  plugins: [],
+})
+const loading = ref(true)
+const busy = ref('')
+const expanded = ref<string[]>([])
+
+const devSessions = ref<ExtDevSessionInfo[]>([])
+const devBusy = ref('')
+const devError = ref('')
+
+const remoteOpen = ref(false)
+const remoteUrl = ref('')
+const remoteSha = ref('')
+const remoteBusy = ref(false)
+
+const preview = ref<AppPluginPreview | null>(null)
+const previewOpen = ref(false)
+
+const canRemoteSubmit = computed(
+  () => /^https:\/\//i.test(remoteUrl.value.trim()) && !remoteBusy.value,
+)
+
+const previewPrimaryText = computed(() => {
+  const current = preview.value
+  if (!current) return '确认安装'
+  if (!current.isUpdate) return '确认安装'
+  return current.isDowngrade ? '降级安装' : '确认更新'
+})
+
+function permissionLabel(permission: string): string {
+  return PERMISSION_LABELS[permission] ?? permission
+}
+
+function sourceText(source: string): string {
+  if (!source || source === 'local') return '本地插件包'
+  return source
+}
+
+function metaText(plugin: Pick<AppPluginPreview, 'source' | 'author' | 'license'>): string {
+  const parts = [plugin.source === 'local' ? '本地安装' : '网络安装']
+  if (plugin.author) parts.push(`作者 ${plugin.author}`)
+  if (plugin.license) parts.push(plugin.license)
+  return parts.join(' · ')
+}
+
+function navText(plugin: Pick<AppPluginPreview, 'nav'>): string {
+  if (!plugin.nav.length) return '未声明'
+  return plugin.nav.map((item) => `${item.title}（${item.page}）`).join('、')
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function isNewPermission(permission: string): boolean {
+  return !!preview.value?.isUpdate && preview.value.addedPermissions.includes(permission)
+}
+
+function isNewNet(host: string): boolean {
+  return !!preview.value?.isUpdate && preview.value.addedNet.includes(host)
+}
+
+async function load() {
+  loading.value = true
+  try {
+    overview.value = await api.appPluginOverview()
+  } catch (error) {
+    ui.notify('读取插件列表失败：' + api.formatError(error), 'error')
+  } finally {
+    loading.value = false
+  }
+  await loadDev()
+  void plugins.refresh()
+}
+
+async function loadDev() {
+  devError.value = ''
+  try {
+    devSessions.value = await api.appPluginDevOverview()
+  } catch (error) {
+    devSessions.value = []
+    devError.value = api.formatError(error)
+  }
+}
+
+async function pickDevDir() {
+  if (devBusy.value || busy.value) return
+  devBusy.value = 'pick'
+  try {
+    const info = await api.appPluginDevPick()
+    if (info) {
+      ui.notify(`已添加开发插件「${info.name}」`, 'success')
+    }
+    await loadDev()
+    void plugins.refresh()
+  } catch (error) {
+    ui.notify('选择开发目录失败：' + api.formatError(error), 'error')
+  } finally {
+    devBusy.value = ''
+  }
+}
+
+async function refreshDev(dev: ExtDevSessionInfo) {
+  if (devBusy.value || busy.value) return
+  devBusy.value = `refresh:${dev.key}`
+  try {
+    const info = await api.appPluginDevRefresh(dev.key)
+    ui.notify(`已重新读取「${info.name}」的插件清单`, 'success')
+    await loadDev()
+    void plugins.refresh()
+  } catch (error) {
+    ui.notify('刷新插件清单失败：' + api.formatError(error), 'error')
+  } finally {
+    devBusy.value = ''
+  }
+}
+
+async function closeDev(dev: ExtDevSessionInfo) {
+  if (devBusy.value || busy.value) return
+  devBusy.value = `close:${dev.key}`
+  try {
+    await api.appPluginDevClose(dev.key)
+    await loadDev()
+    void plugins.refresh()
+  } catch (error) {
+    ui.notify('移除开发插件失败：' + api.formatError(error), 'error')
+  } finally {
+    devBusy.value = ''
+  }
+}
+
+function openDev(dev: ExtDevSessionInfo) {
+  const page = dev.contributes.nav[0]?.page
+  void router.push({
+    name: 'plugin',
+    params: { key: dev.key, ...(page ? { page } : {}) },
+  })
+}
+
+function toggleExpanded(id: string) {
+  expanded.value = expanded.value.includes(id)
+    ? expanded.value.filter((item) => item !== id)
+    : [...expanded.value, id]
+}
+
+async function openLocalInstall() {
+  if (busy.value) return
+  busy.value = 'pick'
+  try {
+    const result = await api.appPluginPickPackage()
+    if (result) {
+      preview.value = result
+      previewOpen.value = true
+    }
+  } catch (error) {
+    ui.notify('导入插件包失败：' + api.formatError(error), 'error')
+  } finally {
+    busy.value = ''
+  }
+}
+
+function openRemoteInstall() {
+  if (busy.value) return
+  remoteUrl.value = ''
+  remoteSha.value = ''
+  remoteOpen.value = true
+}
+
+async function submitRemoteInstall() {
+  if (!canRemoteSubmit.value) return
+  const url = remoteUrl.value.trim()
+  const sha = remoteSha.value.trim()
+  if (sha && !/^[0-9a-f]{64}$/i.test(sha)) {
+    ui.notify('SHA-256 应为 64 位十六进制字符串', 'warning')
+    return
+  }
+  remoteBusy.value = true
+  try {
+    const result = await api.appPluginDownload(url, sha || undefined)
+    remoteOpen.value = false
+    preview.value = result
+    previewOpen.value = true
+  } catch (error) {
+    ui.notify('下载插件包失败：' + api.formatError(error), 'error')
+  } finally {
+    remoteBusy.value = false
+  }
+}
+
+async function confirmInstall() {
+  const current = preview.value
+  if (!current || busy.value) return
+  busy.value = 'commit'
+  try {
+    overview.value = await api.appPluginCommit(current.token)
+    previewOpen.value = false
+    preview.value = null
+    ui.notify(`已安装「${current.name}」`, 'success')
+    void plugins.refresh()
+  } catch (error) {
+    ui.notify('安装失败：' + api.formatError(error), 'error')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function cancelPreview() {
+  if (busy.value === 'commit') return
+  const current = preview.value
+  preview.value = null
+  previewOpen.value = false
+  if (!current) return
+  try {
+    await api.appPluginCancel(current.token)
+  } catch {
+    /* 临时目录由宿主清理，这里失败不影响界面 */
+  }
+}
+
+/** 通过右上角 / Esc / 遮罩关闭确认框时也要清理临时目录。 */
+function onPreviewClosed() {
+  const current = preview.value
+  preview.value = null
+  if (!current) return
+  void api.appPluginCancel(current.token).catch(() => {
+    /* 忽略清理失败 */
+  })
+}
+
+async function onToggle(plugin: AppPluginInfo, enabled: boolean) {
+  if (busy.value) return
+  busy.value = `toggle:${plugin.id}`
+  try {
+    overview.value = await api.appPluginSetEnabled(plugin.id, enabled)
+    ui.notify(enabled ? `已启用「${plugin.name}」` : `已停用「${plugin.name}」`, 'success')
+    void plugins.refresh()
+  } catch (error) {
+    ui.notify('操作失败：' + api.formatError(error), 'error')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function uninstall(plugin: AppPluginInfo) {
+  if (busy.value) return
+  try {
+    await ElMessageBox.confirm(
+      `卸载「${plugin.name}」将删除插件程序和它的本地数据（含 Cookie / 存储），且无法恢复。`,
+      '卸载插件',
+      {
+        type: 'warning',
+        confirmButtonText: '卸载',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+  } catch {
+    return
+  }
+  busy.value = `remove:${plugin.id}`
+  try {
+    overview.value = await api.appPluginUninstall(plugin.id)
+    expanded.value = expanded.value.filter((item) => item !== plugin.id)
+    ui.notify(`已卸载「${plugin.name}」`, 'success')
+    void plugins.refresh()
+  } catch (error) {
+    ui.notify('卸载失败：' + api.formatError(error), 'error')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function openDir() {
+  if (busy.value) return
+  busy.value = 'dir'
+  try {
+    await api.appPluginOpenDir()
+  } catch (error) {
+    ui.notify('打开插件目录失败：' + api.formatError(error), 'error')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function openHomepage(plugin: AppPluginInfo) {
+  if (!plugin.homepage) return
+  try {
+    await api.pluginOpenUrl(plugin.homepage)
+  } catch (error) {
+    ui.notify('打开插件主页失败：' + api.formatError(error), 'error')
+  }
+}
+
+onMounted(() => {
+  void load()
+})
+</script>
+
+<template>
+  <section class="settings-section plugin-manager" aria-labelledby="settings-app-plugins">
+    <header class="section-head">
+      <div class="section-head-text">
+        <div class="section-heading">
+          <h2 id="settings-app-plugins" class="section-title">插件</h2>
+          <button
+            type="button"
+            class="plugin-help"
+            title="查看插件开发文档"
+            aria-label="查看插件开发文档"
+            @click="docsOpen = true"
+          >
+            <SolarIcon name="info-circle" :size="16" />
+          </button>
+          <span class="plugin-count">已安装 {{ overview.plugins.length }}</span>
+        </div>
+      </div>
+      <div class="plugin-head-actions">
+        <el-button :loading="busy === 'pick'" :disabled="!!busy" @click="openLocalInstall">
+          <template #icon><SolarIcon name="folder-open" /></template>
+          本地安装
+        </el-button>
+        <el-button type="primary" :disabled="!!busy" @click="openRemoteInstall">
+          <template #icon><SolarIcon name="download" /></template>
+          网络安装
+        </el-button>
+      </div>
+    </header>
+
+    <div class="plugin-manage">
+      <HintBar v-if="overview.disabled" variant="warning">
+        应用插件已被安全模式禁用：当前以 <code>VBOX_DISABLE_APP_PLUGINS=1</code> 启动，
+        已安装插件不会加载；去掉该环境变量后重启即可恢复。
+      </HintBar>
+      <HintBar v-else variant="info">
+        插件是运行在 VBox 沙箱中的 HTML 应用。安装前会校验包内容并展示申请的权限，
+        启用、停用与卸载都在本页管理。
+      </HintBar>
+
+      <HintBar v-if="overview.lastError" variant="error">{{ overview.lastError }}</HintBar>
+
+      <div class="plugin-dev-card">
+        <div class="plugin-dev-head">
+          <div class="plugin-dev-heading">
+            <p class="plugin-dev-title">开发者模式</p>
+            <span class="plugin-dev-badge">本地目录</span>
+          </div>
+          <el-button
+            :loading="devBusy === 'pick'"
+            :disabled="!!busy || !!devBusy"
+            @click="pickDevDir"
+          >
+            <template #icon><SolarIcon name="folder-open" /></template>
+            添加开发目录
+          </el-button>
+        </div>
+        <p class="plugin-dev-desc">
+          直接加载本机目录中的 <code>plugin.json</code> 与页面文件，在 VBox 运行时中调试
+          <code>window.vbox</code>，无需先打包安装。修改文件后点击「刷新清单」重新读取，并重新进入插件页生效。
+        </p>
+        <HintBar v-if="devError" variant="error">读取开发插件失败：{{ devError }}</HintBar>
+        <ul v-if="devSessions.length" class="plugin-dev-list">
+          <li v-for="dev in devSessions" :key="dev.key" class="plugin-dev-row">
+            <div class="plugin-dev-main">
+              <div class="plugin-title-line">
+                <span class="plugin-name">{{ dev.name }}</span>
+                <span class="plugin-version">v{{ dev.version }}</span>
+                <span class="plugin-badge">开发中</span>
+                <span v-if="dev.contributes.nav.length" class="plugin-badge">
+                  {{ dev.contributes.nav.length }} 个导航入口
+                </span>
+              </div>
+              <p class="plugin-dev-meta">{{ dev.pluginId }} · {{ dev.entry }}</p>
+              <p class="plugin-dev-path" :title="dev.root">{{ dev.root }}</p>
+              <div v-if="dev.permissions.length" class="plugin-tags">
+                <span v-for="permission in dev.permissions" :key="permission" class="plugin-tag">
+                  {{ permissionLabel(permission) }}
+                </span>
+              </div>
+            </div>
+            <div class="plugin-dev-row-actions">
+              <el-button link type="primary" @click="openDev(dev)">
+                <template #icon><SolarIcon name="square-arrow-right-up" /></template>
+                打开
+              </el-button>
+              <el-button
+                link
+                :loading="devBusy === `refresh:${dev.key}`"
+                :disabled="!!busy || !!devBusy"
+                @click="refreshDev(dev)"
+              >
+                刷新清单
+              </el-button>
+              <el-button
+                link
+                type="danger"
+                :loading="devBusy === `close:${dev.key}`"
+                :disabled="!!busy || !!devBusy"
+                @click="closeDev(dev)"
+              >
+                移除
+              </el-button>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="plugin-dev-empty">
+          还没有开发中的插件目录。点击「添加开发目录」，选择包含 <code>plugin.json</code>
+          的文件夹，即可在 VBox 内直接调试。
+        </p>
+      </div>
+
+      <div v-if="loading && !overview.plugins.length" class="plugin-loading">读取插件列表…</div>
+
+      <div v-else-if="!overview.plugins.length" class="plugin-empty">
+        <div class="plugin-empty-icon">
+          <SolarIcon name="box" :size="30" />
+        </div>
+        <p class="plugin-empty-title">还没有安装插件</p>
+        <p class="plugin-empty-desc">
+          安装 <code>.vboxpkg</code> 插件包，或从 HTTPS 地址获取插件。插件清单可以声明自己的左侧导航入口。
+        </p>
+        <div class="plugin-empty-actions">
+          <el-button :loading="busy === 'pick'" :disabled="!!busy" @click="openLocalInstall">
+            <template #icon><SolarIcon name="folder-open" /></template>
+            本地安装
+          </el-button>
+          <el-button type="primary" :disabled="!!busy" @click="openRemoteInstall">
+            <template #icon><SolarIcon name="download" /></template>
+            网络安装
+          </el-button>
+        </div>
+      </div>
+
+      <ul v-else class="plugin-list">
+        <li v-for="plugin in overview.plugins" :key="plugin.id" class="plugin-row">
+          <div class="plugin-icon">
+            <img v-if="plugin.icon" :src="plugin.icon" :alt="plugin.name" />
+            <SolarIcon v-else name="box" :size="24" />
+          </div>
+
+          <div class="plugin-main">
+            <div class="plugin-title-line">
+              <span class="plugin-name">{{ plugin.name }}</span>
+              <span class="plugin-version">v{{ plugin.version }}</span>
+              <span class="plugin-badge" :class="{ 'is-off': !plugin.enabled }">
+                {{ plugin.enabled ? '已启用' : '已停用' }}
+              </span>
+              <span v-if="plugin.nav.length" class="plugin-badge">
+                {{ plugin.nav.length }} 个导航入口
+              </span>
+              <button
+                v-if="plugin.homepage"
+                type="button"
+                class="plugin-home"
+                :title="plugin.homepage"
+                @click="openHomepage(plugin)"
+              >
+                <SolarIcon name="square-arrow-right-up" :size="12" />
+                主页
+              </button>
+            </div>
+
+            <p class="plugin-meta">{{ metaText(plugin) }}</p>
+            <p v-if="plugin.description" class="plugin-desc">{{ plugin.description }}</p>
+
+            <div class="plugin-tags">
+              <span v-for="permission in plugin.permissions" :key="permission" class="plugin-tag">
+                {{ permissionLabel(permission) }}
+              </span>
+              <span v-if="!plugin.permissions.length" class="plugin-tag is-muted">无特殊权限</span>
+            </div>
+
+            <div class="plugin-row-actions">
+              <el-button link type="primary" @click="toggleExpanded(plugin.id)">
+                {{ expanded.includes(plugin.id) ? '收起详情' : '查看详情' }}
+              </el-button>
+              <el-button
+                link
+                type="danger"
+                :loading="busy === `remove:${plugin.id}`"
+                :disabled="!!busy"
+                @click="uninstall(plugin)"
+              >
+                卸载
+              </el-button>
+              <div class="plugin-switch">
+                <span class="plugin-switch-label">{{ plugin.enabled ? '启用中' : '已停用' }}</span>
+                <el-switch
+                  :model-value="plugin.enabled"
+                  :disabled="overview.disabled || !!busy"
+                  :aria-label="`启用或停用 ${plugin.name}`"
+                  @change="(value) => onToggle(plugin, Boolean(value))"
+                />
+              </div>
+            </div>
+
+            <div v-if="expanded.includes(plugin.id)" class="plugin-details">
+              <dl class="detail-grid">
+                <dt>插件 ID</dt>
+                <dd>{{ plugin.id }}</dd>
+                <dt>入口页面</dt>
+                <dd>{{ plugin.entry }}</dd>
+                <dt>SDK 范围</dt>
+                <dd>{{ plugin.sdk }}</dd>
+                <dt>安装来源</dt>
+                <dd>{{ sourceText(plugin.source) }}</dd>
+                <dt>作者</dt>
+                <dd>{{ plugin.author || '未提供' }}</dd>
+                <dt>可访问主机</dt>
+                <dd>{{ plugin.net.length ? plugin.net.join('、') : '无' }}</dd>
+                <dt>导航入口</dt>
+                <dd>{{ navText(plugin) }}</dd>
+              </dl>
+            </div>
+          </div>
+        </li>
+      </ul>
+
+      <div class="plugin-foot">
+        <p class="plugin-root">
+          {{ overview.root ? `插件目录：${overview.root}` : '浏览器预览：不读写本机插件目录' }}
+        </p>
+        <el-button
+          text
+          :loading="busy === 'dir'"
+          :disabled="!overview.root || !!busy"
+          @click="openDir"
+        >
+          <template #icon><SolarIcon name="folder-open" /></template>
+          打开插件目录
+        </el-button>
+      </div>
+
+      <p class="section-note">
+        插件页面运行在沙箱 iframe 中，只能通过宿主注入的 <code>window.vbox</code>
+        调用经过权限校验的能力；左侧导航入口由插件清单声明。本地开发可使用上方开发者模式直接调试。
+      </p>
+    </div>
+
+    <el-dialog
+      v-model="docsOpen"
+      title="插件开发文档"
+      width="min(1080px, 94vw)"
+      top="4vh"
+      append-to-body
+      destroy-on-close
+    >
+      <div class="plugin-docs-dialog-body">
+        <PluginDocsSection embedded />
+      </div>
+    </el-dialog>
+
+    <el-dialog
+      v-model="previewOpen"
+      title="安装插件"
+      width="560px"
+      :close-on-click-modal="false"
+      @closed="onPreviewClosed"
+    >
+      <div v-if="preview" class="preview-body">
+        <div class="preview-head">
+          <div class="plugin-icon is-large">
+            <img v-if="preview.icon" :src="preview.icon" :alt="preview.name" />
+            <SolarIcon v-else name="box" :size="26" />
+          </div>
+          <div class="preview-title-text">
+            <h3 class="preview-name">
+              {{ preview.name }}
+              <span class="plugin-version">v{{ preview.version }}</span>
+            </h3>
+            <p class="preview-sub">{{ metaText(preview) }}</p>
+          </div>
+        </div>
+
+        <HintBar v-if="preview.isUpdate" :variant="preview.isDowngrade ? 'warning' : 'info'">
+          <template v-if="preview.isDowngrade">
+            即将把已安装的 v{{ preview.oldVersion }} 降级到 v{{ preview.version }}。
+          </template>
+          <template v-else>
+            将把已安装的 v{{ preview.oldVersion }} 更新到 v{{ preview.version }}。
+          </template>
+        </HintBar>
+
+        <HintBar
+          v-if="preview.isUpdate && (preview.addedPermissions.length || preview.addedNet.length)"
+          variant="warning"
+        >
+          本次更新新增了权限或可访问主机，请确认后再安装。
+        </HintBar>
+
+        <div class="preview-grid">
+          <span class="preview-grid-label">插件 ID</span>
+          <span class="preview-grid-value">{{ preview.id }}</span>
+          <span class="preview-grid-label">入口页面</span>
+          <span class="preview-grid-value">{{ preview.entry }}</span>
+          <span class="preview-grid-label">安装来源</span>
+          <span class="preview-grid-value is-break">{{ sourceText(preview.source) }}</span>
+          <span class="preview-grid-label">包大小</span>
+          <span class="preview-grid-value">{{ formatSize(preview.size) }}</span>
+          <span class="preview-grid-label">作者</span>
+          <span class="preview-grid-value">{{ preview.author || '未提供' }}</span>
+          <span class="preview-grid-label">导航入口</span>
+          <span class="preview-grid-value">{{ navText(preview) }}</span>
+        </div>
+
+        <div class="preview-block">
+          <p class="preview-label">
+            申请权限
+            <span v-if="preview.isUpdate && preview.addedPermissions.length" class="preview-new">
+              新增 {{ preview.addedPermissions.length }} 项
+            </span>
+          </p>
+          <div v-if="preview.permissions.length" class="plugin-tags">
+            <span
+              v-for="permission in preview.permissions"
+              :key="permission"
+              class="plugin-tag"
+              :class="{ 'is-new': isNewPermission(permission) }"
+            >
+              {{ permissionLabel(permission) }}
+            </span>
+          </div>
+          <span v-else class="preview-none">无</span>
+        </div>
+
+        <div class="preview-block">
+          <p class="preview-label">
+            可访问主机
+            <span v-if="preview.isUpdate && preview.addedNet.length" class="preview-new">
+              新增 {{ preview.addedNet.length }} 个
+            </span>
+          </p>
+          <div v-if="preview.net.length" class="preview-hosts">
+            <span
+              v-for="host in preview.net"
+              :key="host"
+              class="preview-host"
+              :class="{ 'is-new': isNewNet(host) }"
+            >
+              {{ host }}
+            </span>
+          </div>
+          <span v-else class="preview-none">无</span>
+        </div>
+
+        <div v-if="preview.description" class="preview-block">
+          <p class="preview-label">插件说明</p>
+          <p class="preview-desc">{{ preview.description }}</p>
+        </div>
+
+        <p class="preview-note">
+          安装后可在本页启用、停用或卸载。停用会保留插件数据，卸载会删除插件程序和本地数据。
+        </p>
+      </div>
+
+      <template #footer>
+        <el-button :disabled="busy === 'commit'" @click="cancelPreview">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="busy === 'commit'"
+          :disabled="busy === 'cancel'"
+          @click="confirmInstall"
+        >
+          {{ previewPrimaryText }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="remoteOpen"
+      title="网络安装"
+      width="520px"
+      :close-on-click-modal="!remoteBusy"
+      :close-on-press-escape="!remoteBusy"
+      :show-close="!remoteBusy"
+    >
+      <div class="remote-body">
+        <p class="remote-hint">
+          填写插件包的 HTTPS 直链。下载后会先校验清单与包内容，再弹出确认框。
+        </p>
+        <label class="remote-label" for="vbox-ext-url">插件包地址</label>
+        <el-input
+          id="vbox-ext-url"
+          v-model="remoteUrl"
+          placeholder="https://example.com/plugin.vboxpkg"
+          clearable
+          :disabled="remoteBusy"
+        />
+        <label class="remote-label" for="vbox-ext-sha">SHA-256（可选）</label>
+        <el-input
+          id="vbox-ext-sha"
+          v-model="remoteSha"
+          placeholder="64 位十六进制校验值"
+          clearable
+          :disabled="remoteBusy"
+        />
+        <p class="remote-hint">仅接受 https:// 地址，插件包上限 50 MB。</p>
+      </div>
+      <template #footer>
+        <el-button :disabled="remoteBusy" @click="remoteOpen = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="remoteBusy"
+          :disabled="!canRemoteSubmit"
+          @click="submitRemoteInstall"
+        >
+          下载并校验
+        </el-button>
+      </template>
+    </el-dialog>
+  </section>
+</template>
+
+<style scoped>
+.plugin-manager {
+  scroll-margin-top: 64px;
+}
+
+.plugin-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.plugin-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color 0.16s var(--ease),
+    color 0.16s var(--ease);
+}
+
+.plugin-help:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.plugin-help:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.plugin-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.plugin-manage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.plugin-manage code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.plugin-dev-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.plugin-dev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.plugin-dev-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugin-dev-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.plugin-dev-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.plugin-dev-desc {
+  margin: 0;
+  max-width: 86ch;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.plugin-dev-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-dev-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-lighter);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.plugin-dev-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.plugin-dev-meta {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.plugin-dev-path {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+.plugin-dev-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
+.plugin-dev-row-actions .el-button {
+  margin-left: 0;
+}
+
+.plugin-dev-empty {
+  margin: 0;
+  padding: 10px 0 2px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.plugin-loading {
+  padding: var(--space-5) 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.plugin-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 28px 16px;
+  border: 1px dashed var(--edge);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+
+.plugin-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.plugin-empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.plugin-empty-desc {
+  margin: 0;
+  max-width: 46ch;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.plugin-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.plugin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.plugin-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.plugin-icon.is-large {
+  width: 48px;
+  height: 48px;
+}
+
+.plugin-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.plugin-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.plugin-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plugin-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.plugin-version {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.plugin-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.plugin-badge.is-off {
+  border-color: var(--warning);
+  background: var(--warning-weak);
+  color: var(--warning);
+}
+
+.plugin-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.plugin-home:hover {
+  text-decoration: underline;
+}
+
+.plugin-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.plugin-desc {
+  margin: 0;
+  max-width: 72ch;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-regular);
+  overflow-wrap: anywhere;
+}
+
+.plugin-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.plugin-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--border-lighter);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.plugin-tag.is-muted {
+  color: var(--text-faint);
+}
+
+.plugin-tag.is-new {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+.plugin-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 2px;
+}
+
+.plugin-row-actions .el-button {
+  margin-left: 0;
+}
+
+.plugin-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.plugin-switch-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.plugin-details {
+  margin-top: 4px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border-lighter);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.plugin-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.plugin-root {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.plugin-docs-dialog-body {
+  max-height: calc(100vh - 180px);
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+/* —— 安装确认框 —— */
+.preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.preview-title-text {
+  min-width: 0;
+}
+
+.preview-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.preview-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.preview-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  font-size: 12px;
+}
+
+.preview-grid-label {
+  color: var(--text-muted);
+}
+
+.preview-grid-value {
+  color: var(--text-regular);
+  overflow-wrap: anywhere;
+}
+
+.preview-block {
+  min-width: 0;
+}
+
+.preview-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-regular);
+}
+
+.preview-new {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.preview-none {
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.preview-hosts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preview-host {
+  padding: 1px 6px;
+  border: 1px solid var(--border-lighter);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-regular);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.preview-host.is-new {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+.preview-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-regular);
+  overflow-wrap: anywhere;
+}
+
+.preview-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+/* —— 网络安装框 —— */
+.remote-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.remote-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.remote-label {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-regular);
+}
+
+@media (max-width: 640px) {
+  .plugin-row {
+    gap: 10px;
+  }
+
+  .plugin-switch {
+    margin-left: 0;
+  }
+}
+</style>

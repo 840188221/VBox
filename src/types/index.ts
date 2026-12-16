@@ -300,6 +300,13 @@ export type PlayerStatus =
   | 'error'
 
 /** 后端 `player_state` 返回 / `player-state` 事件载荷（camelCase） */
+/** 当前视频帧的静态截图（data URL），用于滚动期间覆盖原生视频区。 */
+export interface PlayerFrame {
+  dataUrl: string
+  width: number
+  height: number
+}
+
 export interface PlayerState {
   status: PlayerStatus
   /** 当前打开的媒体地址（idle 时为空串） */
@@ -1178,6 +1185,120 @@ export interface PluginOverview {
   /** 最近一次合成/应用失败的原因（空串表示正常） */
   lastError: string
   plugins: PluginInfo[]
+}
+
+/** 应用型插件在左侧导航里新增的入口 */
+export interface AppPluginNav {
+  id: string
+  title: string
+  icon: string | null
+  page: string
+  order: number
+}
+
+/** 应用型插件清单（后端 `ext_*` 返回的扁平化详情） */
+export interface AppPluginDetails {
+  id: string
+  name: string
+  version: string
+  /** 兼容的宿主 SDK 范围 */
+  sdk: string
+  /** 入口 HTML（相对插件目录） */
+  entry: string
+  /** data URL（png/webp/jpg），null 表示未提供 */
+  icon: string | null
+  description: string
+  author: string
+  authorUrl: string
+  homepage: string
+  license: string
+  permissions: string[]
+  net: string[]
+  nav: AppPluginNav[]
+}
+
+/** 已安装的应用型插件 */
+export interface AppPluginInfo extends AppPluginDetails {
+  enabled: boolean
+  installedAt: number
+  /** `local` 或安装来源 URL */
+  source: string
+}
+
+/** 待确认的插件包预览（安装前） */
+export interface AppPluginPreview extends AppPluginDetails {
+  /** 提交 / 取消本次导入的临时令牌 */
+  token: string
+  size: number
+  isUpdate: boolean
+  isDowngrade: boolean
+  oldVersion: string | null
+  /** 相对已安装版本的新增权限；全新安装时为空（应展示全部 permissions） */
+  addedPermissions: string[]
+  /** 相对已安装版本的新增主机白名单；全新安装时为空 */
+  addedNet: string[]
+  source: string
+}
+
+/** 应用型插件总览（后端 `ext_overview`） */
+export interface AppPluginOverview {
+  /** `<app_data_dir>/extensions` 绝对路径 */
+  root: string
+  /** `<app_data_dir>/extensions-data` 绝对路径 */
+  dataRoot: string
+  /** 宿主提供的插件 SDK 版本 */
+  sdkVersion: string
+  /** 安全模式：`VBOX_DISABLE_APP_PLUGINS=1` 时为 true */
+  disabled: boolean
+  lastError: string
+  plugins: AppPluginInfo[]
+}
+
+/** 运行时打开的插件会话（已安装插件或开发插件） */
+export interface ExtSessionInfo {
+  sessionId: string
+  /** 安装插件为插件 ID；开发插件为 dev- 开头的临时 key */
+  key: string
+  pluginId: string
+  name: string
+  version: string
+  entry: string
+  isDev: boolean
+  permissions: string[]
+  net: string[]
+  contributes: {
+    nav: AppPluginNav[]
+  }
+}
+
+/** 正在运行的开发插件（本地目录，不复制、不安装） */
+export interface ExtDevSessionInfo {
+  key: string
+  root: string
+  pluginId: string
+  name: string
+  version: string
+  entry: string
+  permissions: string[]
+  net: string[]
+  contributes: {
+    nav: AppPluginNav[]
+  }
+}
+
+/** 经宿主代理完成的 HTTP 响应（body 为 base64） */
+export interface ExtNetResponse {
+  status: number
+  statusText: string
+  headers: Record<string, string>
+  bodyBase64: string
+  url: string
+}
+
+/** 插件存储读取结果 */
+export interface ExtStorageResult {
+  found: boolean
+  value?: unknown
 }
 
 /** 按 catvod 稳定码聚合的失败统计（设置页「错误码分布」） */

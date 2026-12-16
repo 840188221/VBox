@@ -428,6 +428,8 @@ export function usePlayer() {
       lastHoleKey = 'closed'
       style.setProperty('--vbox-hole-w', '0px')
       style.setProperty('--vbox-hole-h', '0px')
+      style.setProperty('--vbox-hole-content-w', '0px')
+      style.setProperty('--vbox-hole-content-h', '0px')
       return
     }
     const px = (value: number) => `${Math.round(value * 100) / 100}px`
@@ -442,6 +444,13 @@ export function usePlayer() {
     style.setProperty('--vbox-hole-y', y)
     style.setProperty('--vbox-hole-w', width)
     style.setProperty('--vbox-hole-h', height)
+    // .app-content 不是从窗口原点开始（右侧避开侧栏、下方避开标题栏），
+    // 它自己的裁剪坐标系要以元素盒子为原点，所以单独换算一份相对坐标。
+    const content = document.querySelector<HTMLElement>('.app-content')?.getBoundingClientRect()
+    style.setProperty('--vbox-hole-content-x', px(rect.x - (content?.left ?? 0)))
+    style.setProperty('--vbox-hole-content-y', px(rect.y - (content?.top ?? 0)))
+    style.setProperty('--vbox-hole-content-w', width)
+    style.setProperty('--vbox-hole-content-h', height)
   }
 
   /** 同步 videoRect（teleport 浮层定位用；避免逐帧触发无意义的重渲染） */

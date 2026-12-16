@@ -1,0 +1,27 @@
+{
+  "manifestVersion": 1,
+  "id": "com.example.hello-vbox",
+  "name": "VBox 能力演示",
+  "version": "1.0.0",
+  "sdk": "^1.0.0",
+  "entry": "index.html",
+  "description": "调用 window.vbox 全部能力的示例插件：网络、媒体、播放器、下载、滤镜、存储、登录、界面、日志与主题。",
+  "author": {
+    "name": "VBox Plugins"
+  },
+  "homepage": "https://github.com/",
+  "license": "MIT",
+  "permissions": ["net", "media", "player", "download", "filters", "storage", "auth"],
+  "net": ["httpbin.org", "interactive-examples.mdn.mozilla.net"],
+  "contributes": {
+    "nav": [
+      {
+        "id": "home",
+        "title": "能力演示",
+        "icon": "box",
+        "page": "home",
+        "order": 100
+      }
+    ]
+  }
+}

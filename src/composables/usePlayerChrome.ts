@@ -112,6 +112,12 @@ export function usePlayerChrome(options: {
    */
   function markSurfaceOwned() {
     if (!isTauri) return
+    // Windows 上 mpv 仍画在主窗口原生表面，由透明 WebView 的挖洞露出视频；
+    // 现在保留外壳的亚克力透明效果，不再切换成不透明主题色。
+    if (/Windows/i.test(navigator.userAgent)) {
+      document.documentElement.classList.remove('player-shell-solid')
+      return
+    }
     document.documentElement.classList.add('player-shell-solid')
   }
 

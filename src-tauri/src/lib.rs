@@ -1,5 +1,6 @@
 // VBox 桌面端 Tauri 应用主体
 mod app_update;
+mod app_plugins;
 mod capture;
 mod commands;
 mod commands_cloud;
@@ -291,9 +292,18 @@ pub fn run() {
                 download_store.cache_dir().join("hls"),
                 playback_cache.clone(),
             ));
+            // 应用型插件：<app_data_dir>/extensions/<id>/（静态 HTML 站点 + plugin.json），
+            // 数据目录 extensions-data/，启用状态与安装来源 extensions.json。
+            // 先创建 store 并把它会话表句柄交给本地服务，之后再将 store 托管进 Tauri。
+            let ext_store = app_plugins::ExtStore::new(&data_dir);
+            let ext_runtime = ext_store.runtime();
 
             // 本地 /file、/proxy、/hls 服务（等价 TVBox 9978 的最小集合 + HLS 代理）
-            match local_server::start(data_dir.join("clan"), hls_proxy.clone()) {
+            match local_server::start_with_plugins(
+                data_dir.join("clan"),
+                hls_proxy.clone(),
+                ext_runtime,
+            ) {
                 Ok(server) => {
                     if let Ok(mut slot) = state.local_base.lock() {
                         *slot = Some(server.base_url.clone());
@@ -334,6 +344,8 @@ pub fn run() {
             // 内置 Anime4K 也以插件形式随包分发：启动时安装/校正到插件目录，
             // 之后和用户插件一样扫描、校验、启用、选预设。
             let _ = plugins::install_bundled_plugin(app.handle());
+
+            app.manage(ext_store);
 
             // 搜索设置：<app_data_dir>/search.json（跨源搜索线程数），
             // 缺失或损坏时回退默认值（12 线程）。
@@ -520,6 +532,28 @@ pub fn run() {
             plugins::plugin_set_preset,
             plugins::plugin_open_dir,
             plugins::plugin_open_url,
+            app_plugins::ext_overview,
+            app_plugins::ext_cancel,
+            app_plugins::ext_pick_package,
+            app_plugins::ext_inspect_archive,
+            app_plugins::ext_download,
+            app_plugins::ext_commit,
+            app_plugins::ext_set_enabled,
+            app_plugins::ext_uninstall,
+            app_plugins::ext_open_dir,
+            app_plugins::ext_session_open,
+            app_plugins::ext_session_close,
+            app_plugins::ext_dev_overview,
+            app_plugins::ext_dev_pick,
+            app_plugins::ext_dev_open,
+            app_plugins::ext_dev_refresh,
+            app_plugins::ext_dev_close,
+            app_plugins::ext_net_request,
+            app_plugins::ext_storage_get,
+            app_plugins::ext_storage_set,
+            app_plugins::ext_storage_remove,
+            app_plugins::ext_storage_clear,
+            app_plugins::ext_storage_keys,
             player::player_set_audio_track,
             player::player_set_subtitle_track,
             player::player_add_subtitle,
@@ -533,6 +567,7 @@ pub fn run() {
             player::player_set_chrome_overlay,
             player::player_drag_window,
             player::player_state,
+            player::player_capture_frame,
             player_host::player_stage_state,
             player_host::player_window_set_mode,
             player_host::player_window_settle,
