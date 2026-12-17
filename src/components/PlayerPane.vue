@@ -327,7 +327,7 @@ async function open(
   url: string,
   headers?: Record<string, string>,
   startSec?: number,
-  options?: { info?: DownloadFileInfo | null; forceDirect?: boolean },
+  options?: { info?: DownloadFileInfo | null; forceDirect?: boolean; decryptKey?: string },
 ) {
   // 起播后 mpv 接管主窗口表面：外壳改用不透明主题色，避免亚克力透出视频表面的黑色
   markSurfaceOwned()
@@ -342,6 +342,7 @@ async function open(
     intro !== null && start < intro ? intro : startSec,
     options?.info ?? saveInfo.value ?? undefined,
     options?.forceDirect,
+    options?.decryptKey,
   )
   // 起播后按开关补拉弹幕（player-state 稍后回填 url 时由 watch 兜底）
   void loadDanmakuForCurrent()

@@ -282,7 +282,7 @@ export function installDevMock() {
 
 - 浏览器 mock 的 `fetch` 受 CORS 限制，只适合本机或允许 CORS 的测试接口；真实 VBox 里由宿主代发请求，没有 CORS 问题，但受 `net` 白名单限制。
 - mock 不需要模拟全部 API，只模拟当前页面用到的部分即可；用 `Object.assign` 或 `as any` 写都行。
-- 开发者模式：在「设置 → 插件 → 开发者模式」中添加包含 `plugin.json` 的目录（例如 `examples/plugins/hello-vbox/`）。登记信息会持久化到 `<app_data_dir>/extensions.json`，重启 VBox 后自动恢复。推荐同时填写 Vite dev server 地址（如 `http://localhost:5173`，仅支持 `http://localhost` / `http://127.0.0.1`），也可以写在 `plugin.json` 的 `dev.url` 中；填写后 VBox 会从 dev server 加载入口页面并保留 Vite HMR，修改源码无需 build。留空时则加载目录中的 `dist/` 构建产物。
+- 开发者模式：在「设置 → 插件 → 开发者模式」中添加包含 `plugin.json` 的目录（例如 `examples/plugins/hello-vbox/`）；支持一次选择或粘贴多个目录批量登记，可同时登记多个开发插件。登记信息会持久化到 `<app_data_dir>/extensions.json`，重启 VBox 后自动恢复。推荐同时填写 Vite dev server 地址（如 `http://localhost:5173`，仅支持 `http://localhost` / `http://127.0.0.1`），也可以写在 `plugin.json` 的 `dev.url` 中；填写后 VBox 会从 dev server 加载入口页面并保留 Vite HMR，修改源码无需 build。留空时则加载目录中的 `dist/` 构建产物。一次添加多个目录时需留空 dev server 地址，添加后可在列表中为每个插件分别设置。
 - 修改 `plugin.json` 或目录模式下的入口文件后，VBox 会自动刷新清单并重载当前插件页，也可以手动点击「刷新清单」；插件页在开发服务器变化或清单变更后会自动重新载入。开发插件的 `vbox.app.isDev` 为 `true`，权限同样以清单为准；开发插件的 `vbox.storage` 数据隔离在 `<app_data_dir>/extensions-dev-data/<dev key>/`，不会污染同 id 的正式安装插件。
 
 ## 5. 网络：`vbox.net` 与 `vbox.media.image`

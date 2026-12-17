@@ -91,6 +91,9 @@ pub(crate) struct SourceInfo {
     pub force_direct: bool,
     /// 剧集元信息：重播/交接重新建 HLS 会话时继续写 manifest
     pub media_info: Option<crate::download::SavedFileInfo>,
+    /// 按源解密密钥（base64）。随播放源保留，供具备解密能力的插件/本地解密代理使用；
+    /// 宿主 mpv 不保证直接消费。
+    pub decrypt_key: Option<String>,
 }
 
 /// 槽位对应的渲染目标标签。
@@ -1041,6 +1044,7 @@ pub async fn player_open(
     start_sec: Option<f64>,
     media_info: Option<crate::download::SavedFileInfo>,
     force_direct: Option<bool>,
+    decrypt_key: Option<String>,
 ) -> Result<(), String> {
     if url.trim().is_empty() {
         return Err("播放地址为空".to_string());
@@ -1075,6 +1079,7 @@ pub async fn player_open(
         position: start.unwrap_or(0.0),
         force_direct: force_direct.unwrap_or(false),
         media_info: media_info.clone(),
+        decrypt_key: decrypt_key.clone(),
     });
 
     // HLS 走本地代理。注意：这里只建新会话，不先收尾旧会话——
@@ -1313,6 +1318,7 @@ pub async fn player_replay(app: AppHandle) -> Result<(), String> {
     let headers: HashMap<String, String> = source.headers.into_iter().collect();
     let force_direct = source.force_direct;
     let media_info = source.media_info;
+    let decrypt_key = source.decrypt_key;
     let result = player_open(
         app.clone(),
         source.url,
@@ -1320,6 +1326,7 @@ pub async fn player_replay(app: AppHandle) -> Result<(), String> {
         Some(0.0),
         media_info,
         Some(force_direct),
+        decrypt_key,
     )
     .await;
 

@@ -56,6 +56,15 @@ const devDialogBusy = ref(false)
 const devDialogTitle = computed(() =>
   devDialogMode.value === 'add' ? '添加开发插件' : '开发服务器地址',
 )
+const devDialogPathList = computed(() => {
+  if (devDialogMode.value === 'edit') return devDialogPath.value.trim() ? [devDialogPath.value.trim()] : []
+  return splitDevPathLines(devDialogPath.value)
+})
+const canSubmitDevDialog = computed(
+  () =>
+    !devDialogBusy.value &&
+    (devDialogMode.value === 'edit' || devDialogPathList.value.length > 0),
+)
 
 const remoteOpen = ref(false)
 const remoteUrl = ref('')
@@ -152,11 +161,25 @@ function openEditDevDialog(dev: ExtDevSessionInfo) {
   devDialogOpen.value = true
 }
 
-async function pickDevDialogDir() {
+function splitDevPathLines(raw: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const line of raw.split(/\r?\n/)) {
+    const value = line.trim()
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    out.push(value)
+  }
+  return out
+}
+
+async function pickDevDialogDirs() {
   if (devDialogBusy.value || devDialogMode.value !== 'add') return
   try {
-    const path = await api.appPluginDevPickDir()
-    if (path) devDialogPath.value = path
+    const picked = await api.appPluginDevPickDirs()
+    if (!picked.length) return
+    const merged = splitDevPathLines([...splitDevPathLines(devDialogPath.value), ...picked].join('\n'))
+    devDialogPath.value = merged.join('\n')
   } catch (error) {
     ui.notify('选择开发目录失败：' + api.formatError(error), 'error')
   }
@@ -164,30 +187,62 @@ async function pickDevDialogDir() {
 
 async function submitDevDialog() {
   if (devDialogBusy.value) return
-  const path = devDialogPath.value.trim()
   const server = devDialogServer.value.trim()
-  if (devDialogMode.value === 'add' && !path) {
-    ui.notify('请选择包含 plugin.json 的开发目录', 'warning')
+  if (devDialogMode.value === 'add') {
+    const paths = devDialogPathList.value
+    if (!paths.length) {
+      ui.notify('请选择包含 plugin.json 的开发目录', 'warning')
+      return
+    }
+    if (paths.length > 1 && server) {
+      ui.notify('一次添加多个目录时请留空 Dev Server 地址，可在添加后逐个设置', 'warning')
+      return
+    }
+    devDialogBusy.value = true
+    const added: ExtDevSessionInfo[] = []
+    const failed: Array<{ path: string; message: string }> = []
+    try {
+      for (const path of paths) {
+        try {
+          const info = await api.appPluginDevOpen(path, paths.length === 1 ? server || null : null)
+          added.push(info)
+        } catch (error) {
+          failed.push({ path, message: api.formatError(error) })
+        }
+      }
+      if (added.length && !failed.length) {
+        ui.notify(
+          added.length === 1
+            ? `已添加开发插件「${added[0].name}」`
+            : `已添加 ${added.length} 个开发插件`,
+          'success',
+        )
+        devDialogOpen.value = false
+      } else if (added.length && failed.length) {
+        ui.notify(
+          `已添加 ${added.length} 个开发插件，${failed.length} 个失败：${failed[0].message}`,
+          'warning',
+        )
+        devDialogPath.value = failed.map((item) => item.path).join('\n')
+      } else {
+        ui.notify(`添加开发插件失败：${failed[0]?.message ?? '未知错误'}`, 'error')
+      }
+    } finally {
+      devDialogBusy.value = false
+      await loadDev()
+      void plugins.refresh()
+    }
     return
   }
   devDialogBusy.value = true
   try {
-    if (devDialogMode.value === 'add') {
-      const info = await api.appPluginDevOpen(path, server || null)
-      ui.notify(`已添加开发插件「${info.name}」`, 'success')
-    } else {
-      const info = await api.appPluginDevSetServer(devDialogKey.value, server || null)
-      ui.notify(`已更新「${info.name}」的开发服务器`, 'success')
-    }
+    const info = await api.appPluginDevSetServer(devDialogKey.value, server || null)
+    ui.notify(`已更新「${info.name}」的开发服务器`, 'success')
     devDialogOpen.value = false
     await loadDev()
     void plugins.refresh()
   } catch (error) {
-    ui.notify(
-      (devDialogMode.value === 'add' ? '添加开发插件失败：' : '更新开发服务器失败：') +
-        api.formatError(error),
-      'error',
-    )
+    ui.notify('更新开发服务器失败：' + api.formatError(error), 'error')
   } finally {
     devDialogBusy.value = false
   }
@@ -480,7 +535,7 @@ onBeforeUnmount(() => {
           </el-button>
         </div>
         <p class="plugin-dev-desc">
-          登记包含 <code>plugin.json</code> 的本机目录，重启 VBox 后仍会保留。填写 Vite
+          登记包含 <code>plugin.json</code> 的本机目录（可一次选择多个目录），重启 VBox 后仍会保留。填写 Vite
           等开发服务器地址（如 <code>http://localhost:5173</code>）时直接从 dev server
           加载并保留 HMR，无需每次 build；留空则读取目录中的构建产物。保存
           <code>plugin.json</code> 或重新构建入口后会自动刷新清单并重载插件页。
@@ -560,7 +615,7 @@ onBeforeUnmount(() => {
         </ul>
         <p v-else class="plugin-dev-empty">
           还没有开发中的插件。点击「添加开发插件」，选择包含 <code>plugin.json</code>
-          的文件夹；如果使用 Vite，请填写 <code>npm run dev</code> 的本地地址。
+          的文件夹（可多选）；如果使用 Vite，请填写 <code>npm run dev</code> 的本地地址。
         </p>
       </div>
 
@@ -874,16 +929,18 @@ onBeforeUnmount(() => {
     >
       <div class="remote-body">
         <template v-if="devDialogMode === 'add'">
-          <label class="remote-label" for="vbox-dev-path">开发目录</label>
+          <label class="remote-label" for="vbox-dev-path">开发目录（每行一个，可同时添加多个）</label>
           <div class="dev-dialog-path">
             <el-input
               id="vbox-dev-path"
               v-model="devDialogPath"
-              placeholder="包含 plugin.json 的项目目录"
-              clearable
+              type="textarea"
+              :rows="3"
+              resize="vertical"
+              placeholder="包含 plugin.json 的项目目录；可点击「选择目录」一次选择多个，或每行填写一个目录"
               :disabled="devDialogBusy"
             />
-            <el-button :disabled="devDialogBusy" @click="pickDevDialogDir">选择目录</el-button>
+            <el-button :disabled="devDialogBusy" @click="pickDevDialogDirs">选择目录</el-button>
           </div>
         </template>
         <template v-else>
@@ -900,7 +957,8 @@ onBeforeUnmount(() => {
         <p class="remote-hint">
           仅支持 <code>http://localhost</code> 或 <code>http://127.0.0.1</code>（可省略
           <code>http://</code>）。留空时优先使用 <code>plugin.json</code> 的
-          <code>dev.url</code>，否则加载目录中的 <code>dist</code> 构建产物。
+          <code>dev.url</code>，否则加载目录中的 <code>dist</code> 构建产物。一次添加多个目录时请留空，
+          添加后可在列表中逐个设置。
         </p>
       </div>
       <template #footer>
@@ -908,7 +966,7 @@ onBeforeUnmount(() => {
         <el-button
           type="primary"
           :loading="devDialogBusy"
-          :disabled="devDialogMode === 'add' && !devDialogPath.trim()"
+          :disabled="!canSubmitDevDialog"
           @click="submitDevDialog"
         >
           {{ devDialogMode === 'add' ? '添加' : '保存' }}
@@ -1097,8 +1155,16 @@ onBeforeUnmount(() => {
 
 .dev-dialog-path {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
+}
+
+.dev-dialog-path :deep(.el-textarea) {
+  flex: 1 1 auto;
+}
+
+.dev-dialog-path :deep(.el-button) {
+  flex: none;
 }
 
 .plugin-dev-empty {

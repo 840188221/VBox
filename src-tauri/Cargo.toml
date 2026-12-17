@@ -55,6 +55,9 @@ percent-encoding = "2"
 # 可复用同一份编译产物；不用系统 OpenSSL，Windows 分发更省事）。
 # cookies：HLS 会话与字幕站需要会话 cookie。
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "cookies"] }
+# 应用插件 Cookie 容器：按插件隔离的登录态，可持久化到磁盘（含会话 cookie）
+cookie = "0.18"
+cookie_store = "0.22"
 
 # HLS 本地代理：URL 解析、分片地址哈希
 url = "2"

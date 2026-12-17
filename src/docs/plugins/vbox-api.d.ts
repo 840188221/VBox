@@ -23,6 +23,8 @@ interface VBoxSdk {
   readonly ui: VBoxUi
   readonly log: VBoxLog
   readonly net: VBoxNet
+  /** 同步加密/哈希原语（纯本地计算，无需权限、不走网络） */
+  readonly crypto: VBoxCrypto | null
   readonly media: VBoxMedia
   readonly player: VBoxPlayer
   readonly download: VBoxDownload
@@ -48,6 +50,7 @@ interface VBoxAppInfo {
 
 type VBoxCapability =
   | 'net'
+  | 'crypto'
   | 'media.image'
   | 'media.stream'
   | 'player.overlay'
@@ -83,6 +86,103 @@ type VBoxErrorCode =
 interface VBoxError extends Error {
   readonly code: VBoxErrorCode
   readonly details?: Record<string, unknown>
+}
+
+/* ---------------- 加密原语（同步、纯本地） ---------------- */
+
+/**
+ * 宿主 crypto.Buffer 返回的 Buffer 形态（buffer polyfill 子类）。
+ * 可按 Uint8Array 使用，同时支持常用 Node Buffer 读写/编码方法。
+ */
+interface VBoxCryptoBuffer extends Uint8Array<ArrayBuffer> {
+  toString(encoding?: string, start?: number, end?: number): string
+  equals(other: Uint8Array): boolean
+  compare(other: Uint8Array): number
+  copy(target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number): number
+  fill(value: number | string | Uint8Array, start?: number, end?: number, encoding?: string): this
+  write(string: string, offset?: number, length?: number, encoding?: string): number
+  readUInt8(offset?: number): number
+  readUInt16LE(offset?: number): number
+  readUInt16BE(offset?: number): number
+  readUInt32LE(offset?: number): number
+  readUInt32BE(offset?: number): number
+  readInt8(offset?: number): number
+  readInt16LE(offset?: number): number
+  readInt16BE(offset?: number): number
+  readInt32LE(offset?: number): number
+  readInt32BE(offset?: number): number
+  readFloatLE(offset?: number): number
+  readFloatBE(offset?: number): number
+  readDoubleLE(offset?: number): number
+  readDoubleBE(offset?: number): number
+  writeUInt8(value: number, offset?: number): number
+  writeUInt16LE(value: number, offset?: number): number
+  writeUInt16BE(value: number, offset?: number): number
+  writeUInt32LE(value: number, offset?: number): number
+  writeUInt32BE(value: number, offset?: number): number
+  writeInt8(value: number, offset?: number): number
+  writeInt16LE(value: number, offset?: number): number
+  writeInt16BE(value: number, offset?: number): number
+  writeInt32LE(value: number, offset?: number): number
+  writeInt32BE(value: number, offset?: number): number
+  writeFloatLE(value: number, offset?: number): number
+  writeFloatBE(value: number, offset?: number): number
+  writeDoubleLE(value: number, offset?: number): number
+  writeDoubleBE(value: number, offset?: number): number
+  swap16(): VBoxCryptoBuffer
+  swap32(): VBoxCryptoBuffer
+  swap64(): VBoxCryptoBuffer
+  indexOf(value: string | number | Uint8Array, byteOffset?: number, encoding?: string): number
+  includes(value: string | number | Uint8Array, byteOffset?: number, encoding?: string): boolean
+  slice(start?: number, end?: number): VBoxCryptoBuffer
+  subarray(start?: number, end?: number): VBoxCryptoBuffer
+}
+
+interface VBoxCryptoBufferConstructor {
+  from(arrayBuffer: ArrayBuffer, byteOffset?: number, length?: number): VBoxCryptoBuffer
+  from(data: Uint8Array | string | number[], encoding?: string): VBoxCryptoBuffer
+  alloc(size: number, fill?: number | string | Uint8Array, encoding?: string): VBoxCryptoBuffer
+  allocUnsafe(size: number): VBoxCryptoBuffer
+  concat(list: readonly Uint8Array[], totalLength?: number): VBoxCryptoBuffer
+  isBuffer(value: unknown): value is VBoxCryptoBuffer
+  byteLength(value: string | Uint8Array | ArrayBuffer, encoding?: string): number
+  compare(a: Uint8Array, b: Uint8Array): number
+}
+
+/**
+ * 宿主注入的同步加密/编码工具。全部为同步函数，不产生网络请求、不需要权限，
+ * 适合在签名算法中高频调用（不走 postMessage，避免异步往返开销）。
+ * 输入接受 Uint8Array / ArrayBuffer / string（按 UTF-8）；返回值是 Buffer，
+ * 即 Uint8Array 的子类，可直接当 Uint8Array 使用，也带 toString('hex'|'base64')
+ * 与 readUInt32LE / writeUInt32BE 等常用 Buffer 方法。
+ * 在浏览器环境下由宿主注入；用 vbox.supports('crypto') 检测，缺失时为 null。
+ */
+interface VBoxCrypto {
+  /** buffer polyfill 的 Buffer 构造器（可用于 concat/alloc/readUInt32LE 等） */
+  readonly Buffer: VBoxCryptoBufferConstructor
+  md5(data: Uint8Array | ArrayBuffer | string): VBoxCryptoBuffer
+  sha256(data: Uint8Array | ArrayBuffer | string): VBoxCryptoBuffer
+  sha512(data: Uint8Array | ArrayBuffer | string): VBoxCryptoBuffer
+  /** 国密 SM3（GB/T 32905-2016） */
+  sm3(data: Uint8Array | ArrayBuffer | string): VBoxCryptoBuffer
+  /** AES-CBC 加密，无填充（调用方自行 PKCS#7  padding） */
+  aesCbcEncryptNoPad(key: Uint8Array, iv: Uint8Array, data: Uint8Array): VBoxCryptoBuffer
+  /** AES-CBC 解密，无填充 */
+  aesCbcDecryptNoPad(key: Uint8Array, iv: Uint8Array, data: Uint8Array): VBoxCryptoBuffer
+  gzipSync(data: Uint8Array | ArrayBuffer | string, options?: { level?: number }): VBoxCryptoBuffer
+  gunzipSync(data: Uint8Array | ArrayBuffer): VBoxCryptoBuffer
+  /** 密码学安全随机字节；count 会被钳制到 0..1048576 */
+  randomBytes(count: number): VBoxCryptoBuffer
+  base64Encode(data: Uint8Array | ArrayBuffer | string): string
+  base64Decode(text: string): VBoxCryptoBuffer
+  hexEncode(data: Uint8Array | ArrayBuffer | string): string
+  hexDecode(text: string): VBoxCryptoBuffer
+  /** 生成 RFC 4122 v4 UUID */
+  uuid(): string
+  /** 32 位小端字节序 */
+  le32(n: number): VBoxCryptoBuffer
+  /** JSON.parse，但把 16 位以上的整数转成字符串避免精度丢失 */
+  parseExactJSON<T = unknown>(text: string): T
 }
 
 /* ---------------- 主题 ---------------- */
@@ -143,6 +243,7 @@ type VBoxQueryValue = string | number | boolean | null | undefined
 interface VBoxRequest {
   url: string
   method?: VBoxHttpMethod
+  /** 自定义请求头；Cookie / Host 等宿主管理的头会被忽略 */
   headers?: Record<string, string>
   /** 自动拼接到 URL 查询串；null / undefined 项跳过 */
   query?: Record<string, VBoxQueryValue>
@@ -151,6 +252,11 @@ interface VBoxRequest {
   responseType?: VBoxResponseType
   /** 毫秒，默认 15000，最大 60000 */
   timeoutMs?: number
+  /**
+   * 重定向策略，默认 'follow'（宿主自动跟随，每跳仍受 net 白名单约束）。
+   * 'manual' 时不跟随：直接返回 3xx 状态与 Location 响应头，由插件自行处理。
+   */
+  redirect?: 'follow' | 'manual'
 }
 
 type VBoxRequestInit = Omit<VBoxRequest, 'url' | 'responseType'>
@@ -169,6 +275,8 @@ interface VBoxNet {
   /**
    * 发起 HTTP 请求。request() 对 4xx/5xx 不 reject，由插件检查 status；
    * 网络失败、超时、白名单外地址等仍然 reject。
+   * 登录后的 Cookie 由宿主按插件会话自动附带、Set-Cookie 自动持久化，
+   * 插件无法读写 Cookie 明文（需登录时先用 vbox.auth.openLogin）。
    */
   request<T = string>(request: VBoxRequest): Promise<VBoxResponse<T>>
   /** request() 的便捷封装：返回解析后的 JSON；非 2xx 抛 E_HTTP */
@@ -188,18 +296,33 @@ interface VBoxMediaSource {
 }
 
 interface VBoxMediaStream {
-  /** 可直接放进 <video> / hls.js 的宿主代理地址 */
+  /**
+   * 可直接放进 <video> 或 hls.js 的宿主代理地址：
+   * HLS 源为本地 `/hls/...`（清单/分片/密钥地址已重写）；普通直链为 `/stream/<token>`（流式转发）。
+   * 两者均支持 Range，宿主自动附带登录态；无需插件自行代理。
+   */
   readonly url: string
-  /** 过期时间（毫秒时间戳）；过期前可继续用，过期后需重新申请 */
+  /** 过期时间（毫秒时间戳，默认签发后 1 小时）；过期后地址失效，需重新申请 */
   readonly expiresAt: number
-  /** 立即失效该地址并释放宿主资源 */
-  release(): void
+  /** 立即失效该地址并释放宿主会话（幂等，重复调用无副作用） */
+  release(): Promise<void>
 }
 
 interface VBoxMedia {
-  /** 把远程图片转成宿主可用的地址（给 <img> / CSS background）；规划：首期 */
+  /**
+   * 把远程图片转成宿主可用的地址（给 <img> / CSS background）。
+   * 图片域名必须命中插件 manifest 的 net 白名单；宿主会自动附带该插件
+   * 隔离 Cookie 容器里的登录态（前提：插件已通过 vbox.auth.openLogin 登录），
+   * 插件无法手动设置 Cookie。需要 Referer 的图床可用 referer / headers。
+   */
   image(source: string | VBoxMediaSource): Promise<string>
-  /** 为 <video> / hls.js 申请带鉴权与 Range 的流代理（规划：v1.1） */
+  /**
+   * 为 <video> / hls.js 申请带登录态的流代理地址。需要 `media` 权限。
+   * 源地址（含 m3u8 内分片域名）必须命中插件 net 白名单；宿主自动附带该插件
+   * 隔离 Cookie 容器里的登录态，插件无法手动设置 Cookie。
+   * 返回的 url 是本地代理地址并支持 Range；用毕调用 release() 释放。
+   * 单个插件可通过多次调用持有多个流（各自独立令牌）。
+   */
   stream(source: string | VBoxMediaSource): Promise<VBoxMediaStream>
 }
 
@@ -230,6 +353,11 @@ interface VBoxPlaySource {
   title?: string
   /** 起播位置（秒），默认 0 */
   startSec?: number
+  /**
+   * 按源解密密钥（base64）。随播放源保留，供具备解密能力的插件或未来的本地
+   * 解密代理使用；宿主 mpv 不保证直接消费该字段，加密流能否播放取决于其解码能力。
+   */
+  decryptKey?: string
   /** 外挂字幕（URL 需在 net 白名单内） */
   subtitles?: VBoxSubtitleTrack[]
 }
@@ -405,19 +533,35 @@ interface VBoxStorage {
   keys(): Promise<string[]>
 }
 
-/* ---------------- 登录（规划：v1.1） ---------------- */
+/* ---------------- 登录（v1.1 · auth.login 能力） ---------------- */
 
 interface VBoxAuthLoginOptions {
-  /** 登录页 URL，必须在 net 白名单内 */
+  /** 登录页 URL，必须在插件 net 白名单内 */
   url: string
-  title?: string
+  /** 判定登录成功的 Cookie 名，默认 "sessionid" */
+  readyCookie?: string
+  /** 等待登录的超时秒数，默认 180（范围 30–900） */
+  timeoutSecs?: number
+}
+
+interface VBoxAuthLoginResult {
+  /** 是否检测到登录成功 Cookie 并写入容器；false 表示用户取消或超时 */
+  success: boolean
+}
+
+interface VBoxAuthStatusResult {
+  /** 该插件的 Cookie 容器是否非空 */
+  loggedIn: boolean
 }
 
 interface VBoxAuth {
   /**
-   * 打开宿主管理的登录窗口（独立 Cookie 容器）。用户自行完成登录后
-   * 关闭窗口；Cookie 保存在宿主，插件无法读取，只会被宿主自动附带。
-   * 登录结果需要插件自己发一个请求验证。
+   * 打开宿主管理的登录窗口。用户扫码/登录后宿主自动把 Cookie 存入该插件
+   * 隔离的容器，后续 net.request 会带上；Cookie 明文不返回插件。
    */
-  openLogin(options: VBoxAuthLoginOptions): Promise<void>
+  openLogin(options: VBoxAuthLoginOptions): Promise<VBoxAuthLoginResult>
+  /** 查询当前是否已登录（容器非空）。 */
+  status(): Promise<VBoxAuthStatusResult>
+  /** 退出登录，清空该插件的 Cookie 容器。 */
+  logout(): Promise<void>
 }

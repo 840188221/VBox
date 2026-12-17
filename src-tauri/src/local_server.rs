@@ -209,8 +209,11 @@ fn handle_request(
     // 注意：路径只在此处 decode 一次，避免 %252e%252e 之类的二次解码绕过。
     match path.as_str() {
         "/health" | "/healthz" => respond_text(request, 200, "ok", "text/plain; charset=utf-8"),
-        "/img" => handle_img(request, &query),
+        "/img" => handle_img(request, &query, ext),
         "/proxy" => handle_proxy(request, &query),
+        _ if path.starts_with("/stream/") => {
+            handle_stream(request, ext, &path["/stream/".len()..])
+        }
         _ if HlsProxy::matches(&path) => hls.handle(request, &path),
         _ if path.starts_with("/ext/") => handle_ext(request, ext, &path["/ext/".len()..]),
         _ if path.starts_with("/file/") => {
@@ -685,7 +688,7 @@ fn image_client() -> Result<&'static reqwest::blocking::Client, String> {
 /// 所以统一走本地代理。默认不带 Referer：只有豆瓣图床补豆瓣 Referer，
 /// 其它图床（如美图 CDN）带豆瓣 Referer 会 403；URL 自带 `@Referer=` 标记时以标记为准。
 /// 只允许公网 http(s)，拒绝 loopback/私有网段，避免变成任意 SSRF 跳板。
-fn handle_img(request: Request, query: &str) -> Result<(), String> {
+fn handle_img(request: Request, query: &str, ext: &Arc<ExtRuntime>) -> Result<(), String> {
     let params = parse_query(query);
     let raw_url = params.get("url").map(String::as_str).unwrap_or("").trim();
     if raw_url.is_empty() {
@@ -712,6 +715,27 @@ fn handle_img(request: Request, query: &str) -> Result<(), String> {
             "text/plain; charset=utf-8",
         );
     }
+
+    // 应用型插件的 media.image 会带 sid：走插件会话的 net 白名单校验，
+    // 并注入该插件隔离 Cookie 容器里的登录态（收藏封面等需要）。
+    // 会话 Cookie 覆盖 URL 自带的 cookie 标记，防止插件绕过白名单伪造 Cookie；
+    // 无 sid 的老请求（影视源封面）保持原有行为不变。
+    if let Some(sid) = params.get("sid").filter(|v| !v.trim().is_empty()) {
+        match ext.image_cookie_header(sid, &fetch_url) {
+            Ok(session_cookie) => {
+                cookie_header = session_cookie;
+            }
+            Err(err) => {
+                return respond_text(
+                    request,
+                    403,
+                    format!("forbidden: {err}"),
+                    "text/plain; charset=utf-8",
+                );
+            }
+        }
+    }
+
     // 只有豆瓣图床需要默认 Referer（不带会 418）；别的图床带豆瓣 Referer 反而 403
     // （例如美图 CDN：`xiuxiu-pro-new.meitudata.com` 带 douban Referer 直接 403）。
     if ref_header.is_none() && is_douban_host(&fetch_url) {
@@ -1073,6 +1097,92 @@ fn handle_proxy_live(request: Request, params: &HashMap<String, String>) -> Resu
             "text/plain; charset=utf-8",
         ),
     }
+}
+
+/// `/stream/<token>`：应用型插件 `media.stream` 的直链流式代理。
+///
+/// 令牌由 ExtRuntime 在签发时登记（含原始地址、宿主注入的 Cookie/请求头、归属 sid 与过期）。
+/// 这里只按令牌取回信息，透传浏览器的 Range 头，边下边转发响应体（不落内存、无 10MB 上限），
+/// 让 iframe 里的 `<video>` 能带上插件登录态播放直链媒体。白名单与 Cookie 注入已在签发时完成。
+fn handle_stream(request: Request, ext: &Arc<ExtRuntime>, token: &str) -> Result<(), String> {
+    let token = token.trim();
+    let Some((url, headers)) = ext.direct_stream_info(token) else {
+        return respond_text(request, 403, "forbidden: invalid or expired stream token", "text/plain; charset=utf-8");
+    };
+
+    // 透传 Range（<video> 拖动进度依赖 206），其余鉴权头来自签发时注入的 headers。
+    let range = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Range"))
+        .map(|header| header.value.as_str().to_string());
+    let mut default_headers = reqwest::header::HeaderMap::new();
+    for (name, value) in headers {
+        if let (Ok(name), Ok(value)) = (
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+            reqwest::header::HeaderValue::from_str(&value),
+        ) {
+            default_headers.insert(name, value);
+        }
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(300))
+        .danger_accept_invalid_certs(true)
+        .user_agent(IMG_UA)
+        .default_headers(default_headers)
+        .build()
+        .map_err(|e| format!("create stream client failed: {e}"))?;
+    let mut req = client.get(&url);
+    if let Some(range) = range {
+        req = req.header(reqwest::header::RANGE, range);
+    }
+    let upstream = match req.send() {
+        Ok(response) => response,
+        Err(e) => {
+            return respond_text(request, 502, format!("stream fetch failed: {e}"), "text/plain; charset=utf-8")
+        }
+    };
+
+    let status = upstream.status().as_u16();
+    let content_type = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let content_range = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let content_length = upstream
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+
+    let mut resp_headers = vec![
+        Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes())
+            .map_err(|_| "invalid content-type".to_string())?,
+        Header::from_bytes(&b"Accept-Ranges"[..], b"bytes")
+            .map_err(|_| "invalid accept-ranges".to_string())?,
+    ];
+    if let Some(cr) = content_range.as_deref() {
+        resp_headers.push(
+            Header::from_bytes(&b"Content-Range"[..], cr.as_bytes())
+                .map_err(|_| "invalid content-range".to_string())?,
+        );
+    }
+    // reqwest::Response 实现 Read，直接作为响应体流式转发，避免整段读入内存。
+    let response = Response::new(
+        StatusCode(status),
+        resp_headers,
+        upstream,
+        content_length,
+        None,
+    )
+    .with_chunked_threshold(usize::MAX);
+    request.respond(response).map_err(|e| e.to_string())
 }
 
 /// `/proxy?do=js&...`：JS spider 代理回环入口。

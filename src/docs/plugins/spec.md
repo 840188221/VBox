@@ -216,7 +216,7 @@ form-action 'none';
 | `download` | `vbox.download.*` | 下载队列 |
 | `filters` | `vbox.filters.*` | 只对已安装滤镜包做选择，不能注入任意 GLSL / lavfi 字符串 |
 | `storage` | `vbox.storage.*` | 插件私有存储，有配额 |
-| `auth` | `vbox.auth.openLogin` | 规划 v1.1 |
+| `auth` | `vbox.auth.openLogin` / `status` / `logout` | 已实现 |
 
 - `vbox.ui`、`vbox.log`、`vbox.theme`、`vbox.app`、`vbox.supports()` 不需要权限；但 `openUrl()` 只接受 `http:` / `https:` 链接，且宿主可以在非用户手势时拒绝。
 - 权限在**安装或更新时**由用户确认；安装确认页必须逐项列出权限和对应能力、白名单主机列表、插件 `name`、`id`、`version`、作者。更新如果新增了权限或放宽了 `net` 白名单，必须重新确认；去掉权限/收紧白名单则直接生效。
@@ -234,18 +234,19 @@ form-action 'none';
 | 能力 | `supports` 键 | 状态 | 权限 |
 | --- | --- | --- | --- |
 | 网络请求 | `net` | 首期 | `net` |
+| 同步加密原语 | `crypto` | 已实现 | 无（纯本地计算） |
 | 图片代理 | `media.image` | 首期 | `media` |
-| 视频预览流代理 | `media.stream` | 规划 v1.1 | `media` |
+| 视频预览流代理 | `media.stream` | 已实现 | `media` |
 | 播放覆盖层 | `player.overlay` | 首期 | `player` |
 | 内嵌元素播放 | `player.embed` | 首期 | `player` |
 | 内嵌 mpv 表面 | `player.surface` | 规划 v1.1 | `player` |
 | 下载 | `download` | 首期 | `download` |
 | 滤镜 | `filters` | 规划 v1.1 | `filters` |
 | 存储 | `storage` | 首期 | `storage` |
-| 登录窗口 | `auth.login` | 规划 v1.1 | `auth` |
+| 登录窗口 | `auth.login` | 已实现 | `auth` |
 | 宿主 UI / 日志 / 主题 | `ui`、`log`、`theme` | 首期 | 无 |
 
-当前已包含 `player.embed`（`player.play` 的 `element` 选项）；不包含 `filters`、`media.stream`、`player.surface`、`auth.login`：需要这些能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
+当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）与 `media.stream`（带登录态的预览流代理，复用 HlsProxy）；不包含 `filters`、`player.surface`：需要这些能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
 
 ### 6.2 错误约定
 
@@ -334,9 +335,26 @@ const page = await vbox.net.text('https://www.example.com/page')
 - `body` 为 `URLSearchParams` 时，宿主自动序列化并在未指定 `Content-Type` 时补 `application/x-www-form-urlencoded`。`ArrayBuffer` / `Uint8Array` 按原始字节发送。
 - `query` 里的 `null` / `undefined` 会被跳过；其余值按 `encodeURIComponent` 编码。
 - 请求头：可设置 `Content-Type`、`Accept`、`Accept-Language`、`Referer`、`User-Agent`、`Range` 等业务需要且不在禁止列表中的头。**禁止**设置 `Host`、`Cookie`、`Content-Length`、`Connection`、`Proxy-Authorization`、`Transfer-Encoding`、`Upgrade` 等由宿主控制的头，否则以 `E_NOT_ALLOWED` 拒绝。
-- Cookie：宿主按插件 id 维护独立 Cookie 容器。允许域名下的响应 `Set-Cookie` 会被保存，后续 `vbox.net` / 媒体 / 播放 / 下载请求自动附带；插件**无法读取或写入 Cookie**（响应头里不包含 `set-cookie`）。登录由 `vbox.auth.openLogin()` 完成（规划）。
-- 重定向：每一跳都必须命中 `net` 白名单；最终 `res.url` 是跟随后的地址。
+- Cookie：宿主按插件 id 维护独立 Cookie 容器，持久化到 `extensions-data/<id>/cookies.json`（含会话 Cookie），后续 `vbox.net` / 媒体 / 播放 / 下载请求自动附带；插件**无法读取或写入 Cookie**（响应头里不包含 `set-cookie`，请求头里 `cookie` 被忽略）。登录由 `vbox.auth.openLogin()` 完成。
+- 重定向：默认自动跟随，每一跳都必须命中 `net` 白名单；最终 `res.url` 是跟随后的地址。传 `redirect: 'manual'` 时宿主不跟随，直接返回 3xx 状态与 `Location` 响应头，`res.url` 为当前请求地址，由插件自行决定是否发起下一跳（下一跳同样受白名单约束）。
 - 由于 CSP 的 `connect-src 'self'`，`fetch` / `XHR` 不可用于远程请求；所有网络必须走本节 API。插件无法控制 DNS、代理或 TLS 校验，宿主使用自己的网络栈（跟随 VBox 的网络设置）。
+
+#### vbox.crypto（同步加密原语）
+
+```ts
+// 无需 supports() 之外的权限：纯本地计算，不访问网络或宿主资源
+if (vbox.crypto) {
+  const digest = vbox.crypto.hexEncode(vbox.crypto.md5('abc'))
+  const key = vbox.crypto.base64Decode(keyBase64)
+  const plain = vbox.crypto.aesCbcDecryptNoPad(key, iv, body)
+}
+```
+
+- `vbox.crypto` 由宿主以本地脚本注入 iframe，是**同步** API（不走 `postMessage`），适合签名算法里成百上千次哈希调用；用 `vbox.supports('crypto')` 或判空检测，`null` 表示宿主未提供。
+- 提供：`Buffer`（buffer polyfill）、`md5` / `sha256` / `sha512` / `sm3`、`aesCbcEncryptNoPad` / `aesCbcDecryptNoPad`、`gzipSync` / `gunzipSync`、`randomBytes`、`base64Encode` / `base64Decode`、`hexEncode` / `hexDecode`、`uuid`、`le32`、`parseExactJSON`。
+- 所有字节函数接受 `Uint8Array` / `ArrayBuffer` / 字符串，返回 `Buffer`（`Uint8Array` 子类）。`parseExactJSON` 会把 16 位以上的整数转成字符串，避免大整数 ID 丢精度。
+- 该能力**不需要在 `permissions` 声明**，也不受 `net` 白名单约束；插件仍可用自己的算法库，`crypto` 只是免去重复打包常见原语。
+- 注意：这里只提供通用原语，不含任何平台私有签名（如字节系 Gorgon/Argus）；这类算法仍由插件自行实现。
 
 ### 7.3 vbox.media
 
@@ -347,20 +365,20 @@ const cover = await vbox.media.image({
 })
 // <img :src="cover" />
 
-// 规划 v1.1：用于 iframe 里的预览播放
+// 用于 iframe 里的预览播放
 if (vbox.supports('media.stream')) {
   const stream = await vbox.media.stream({
     url: 'https://www.douyin.com/aweme/v1/play/?video_id=...',
     referer: 'https://www.douyin.com/',
   })
   video.src = stream.url
-  // 页面结束或切换前 stream.release()
+  // 页面结束或切换前：await stream.release()
 }
 ```
 
-- `image()` 返回宿主代理地址，有效期至少 10 分钟；只用于图片（`<img>`、CSS `background-image`），不要用于 `<video>` / `<audio>`。`headers` / `referer` / `userAgent` 用于宿主拉取远程图片；Cookie 自动附带。
-- `stream()`（规划）返回 `<video>` 可用的代理地址：宿主代加请求头 / Cookie，支持 Range（206），并为 HLS 改写清单与分片地址；HLS 清单里出现的分片主机也必须在 `net` 白名单内，否则对应分片会被拒绝。把 `stream.url` 直接交给 `<video>` 或 hls.js，不要再拼接原始片源地址。
-- 流代理地址与会话/令牌绑定，过期后返回 403/410；重新调用 `stream()` 获取新地址。离开插件页面或调用 `release()` 后立即失效。
+- `image()` 返回宿主代理地址，有效期至少 10 分钟；只用于图片（`<img>`、CSS `background-image`），不要用于 `<video>` / `<audio>`。`headers` / `referer` / `userAgent` 用于宿主拉取远程图片。图片域名必须命中插件 `net` 白名单（与 `net.request` 同一套规则），否则宿主代理返回 403；宿主会自动附带该插件隔离 Cookie 容器中的登录态，插件**不能**通过 `headers` 手动设置 `Cookie`（会被忽略）。
+- `stream()` 返回 `<video>` 可用的代理地址：宿主代加请求头 / Cookie（来自该插件隔离 Cookie 容器），支持 Range（206）。HLS（`.m3u8`）源复用宿主 HlsProxy，返回 `/hls/...` 地址并改写清单与分片地址；普通直链（mp4 等）返回 `/stream/<token>` 流式转发地址。源地址必须命中插件 `net` 白名单；HLS 清单里出现的分片主机也必须在白名单内，否则对应分片会被拒绝。把 `stream.url` 直接交给 `<video>` 或 hls.js，不要再拼接原始片源地址。插件可通过 `headers` / `referer` / `userAgent` 补充请求头，但不能手动设置 `Cookie`（会被忽略）。
+- 流代理地址与插件会话签发的令牌绑定（默认 1 小时过期，以 `expiresAt` 为准）；重新调用 `stream()` 获取新地址。离开插件页面或调用 `release()` 后立即失效；`release()` 幂等。一个插件可持有多个独立流令牌。
 - `image()` / `stream()` 只解决跨域与防盗链，不会绕过站点登录：请求会自动带上插件 Cookie 容器中的 Cookie，但站点是否接受由站点决定。
 - 插件若需要在 iframe 内嵌原生 mpv 画面，不要用 `<video>` 模拟；请使用 `player.play(source, { element })`（`player.embed`，已实现）或规划中的 `player.mount()`。
 
@@ -387,6 +405,7 @@ handle.on('ended', () => { /* 自动下一个 */ })
 - `play()` resolve 表示覆盖层已经打开并进入起播流程；此时 handle 的 `state` 可能是 `opening` 或已进入 `playing`。真正致命错误（片源打不开）先通过 `error` 事件报告，并反映在 `state: 'error'`；`play()` 自身也可能直接 reject `E_PLAYER`（例如 URL 不合法）。
 - `handle.pause()` / `play()` / `toggle()` / `seek()` / `setVolume()` / `setMuted()` 控制覆盖层播放；`handle.stop()` 停止并关闭覆盖层，返回插件页面。
 - 用户点击覆盖层的关闭按钮、播放结束或切换片源时，句柄状态相应变化；`ended` 在自然播完时触发一次，`stop()` 不触发 `ended`。
+- `source.decryptKey`（base64 按源解密密钥）会随播放源一起保存，重播时不会丢失，供具备解密能力的插件或未来的本地解密代理使用。宿主 mpv **不保证直接消费该字段**：加密流能否播放取决于其自身的解码/解密能力，插件不应仅凭传入 `decryptKey` 就认定加密清晰度可播。
 - 覆盖层打开时插件页仍在后台存活；不要卸载 iframe，否则播放会被停止。
 
 #### 7.4.2 内嵌元素：`vbox.player.play(source, { element })`（`player.embed`）
@@ -519,21 +538,25 @@ const off = vbox.theme.onChange((mode) => {
 - `copyText` 复制纯文本；`openUrl` 仅接受 `http:` / `https:`，在用户手势内调用，宿主可用系统浏览器打开。
 - 主题：宿主在 iframe 文档上注入设计 token 与基础样式，并在 `<html>` 设置 `data-vbox-theme="light"` 或 `"dark"`；`vbox.theme.tokens` 是当前 token 的快照，`onChange` 在主题切换后触发。插件应只使用 token，不写死颜色（详见第 8 节）。
 
-### 7.9 vbox.auth（规划 v1.1）
+### 7.9 vbox.auth（auth.login 能力）
 
 ```ts
 // 仅当 supports('auth.login') 为 true 时可用
-await vbox.auth.openLogin({
+const { success } = await vbox.auth.openLogin({
   url: 'https://www.douyin.com/',
-  title: '登录抖音',
+  readyCookie: 'sessionid',   // 判定登录成功的 Cookie 名，默认 sessionid
+  timeoutSecs: 180,
 })
+if (!success) return  // 用户取消或超时
+const logged = await vbox.auth.status()   // { loggedIn: boolean }
 const me = await vbox.net.json('https://www.douyin.com/aweme/v1/web/aweme/me/')
+// 退出登录：await vbox.auth.logout()
 ```
 
-- 宿主打开一个由宿主 UI 承载的独立登录窗口（不是插件 iframe 内的页面），使用**按插件 id 隔离**的 Cookie/存储容器；用户自己完成扫码、验证码、登录等流程。窗口关闭后 `openLogin()` resolve，不论是否登录成功——插件需要发一个验证请求确认。
-- 登录窗口中的 Cookie 保存在宿主，插件无法读取、写入或导出；之后该插件在 `net` / 媒体 / 播放 / 下载中命中白名单的请求会自动附带这些 Cookie。
-- 登录窗口可导航的域名也必须命中 `net` 白名单；跨域 OAuth 跳转的域名需要提前写进 `net`，否则会被阻止。宿主应展示当前域名并在离开白名单时拦截或让用户确认。
-- 用户可以在 VBox 的插件管理里清除某插件的登录数据（规划）。v1 的 `auth` 权限在宿主实现该能力前不会出现在可选权限中。
+- 宿主打开一个由宿主 UI 承载的独立登录窗口（不是插件 iframe 内的页面），使用**按插件 id 隔离**的 Cookie 容器；用户自己完成扫码、验证码、登录等流程。宿主轮询 Cookie：发现 `readyCookie` 出现即视为登录成功并 resolve `{ success: true }`；用户关闭窗口 resolve `{ success: false }`；超时以 `E_TIMEOUT` 拒绝。
+- `openLogin()` 的 `url` 必须命中该插件 `net` 白名单，否则以 `E_NOT_ALLOWED` 拒绝。跨域 OAuth 跳转涉及的域名需提前写进 `net`。
+- 登录窗口中的 Cookie 保存在宿主（持久化到 `extensions-data/<id>/cookies.json`），插件无法读取、写入或导出；之后该插件在 `net` / 媒体 / 播放 / 下载中命中白名单的请求会自动附带这些 Cookie。`status()` / `logout()` 分别用于查询登录态和清除容器。
+- 插件应始终用 `vbox.net` 发一个自身业务请求来确认登录态可用，不要仅凭 `success` 判断业务接口权限。
 
 ### 7.10 示例：一次完整交互
 
@@ -706,4 +729,4 @@ button, input, select, textarea { font: inherit; color: inherit; }
 - 播放器是单实例单 mpv：现有命令 `player_open` 接收 URL 与请求头，`player_set_rect` 控制覆盖矩形的定位，Windows 用主窗口 HWND 起窗 + 透明 WebView 挖洞露画面，macOS 用子窗口贴合内容视图。`player.embed`（已实现）通过插件页里的占位元素矩形驱动同一套定位：SDK 逐帧测量元素并上报 `player.rect`，宿主把 mpv 的裁剪/挖洞放到背景层，保证 iframe 内的 DOM 覆盖层不会被裁掉；需要小心与页面切换、设置弹层、亚克力窗口、全屏的合成顺序。规划中的 `player.surface` 会把这套机制进一步抽象成独立的表面对象。
 - 网络请求应复用 VBox 既有 Rust HTTP 栈与代理/证书设置；本地媒体代理可扩展现有 `local_server.rs` 的 Range 文件服务，新增按令牌鉴权、按插件隔离的路由，并设置正确的 CSP 源与 CORS 头；严禁让现有仅按路径访问本地文件的代理路由暴露给插件。
 - 现有 `src-tauri/tauri.conf.json` 的 CSP 与 capabilities 需要为插件 iframe、SDK 桥和受控媒体源单独放行；不要为了插件把主窗口的来源限制整体放开。SDK 注入脚本由宿主从可信协议下发，插件不能伪造宿主侧 CSP。
-- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）已完成；`filters`、`media.stream`、`player.surface`、`auth.login`、仓库签名依次排在后面。
+- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）与带登录态的预览流代理（`media.stream`）已完成；`filters`、`player.surface`、仓库签名依次排在后面。
