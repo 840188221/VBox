@@ -1,0 +1,39 @@
+# 第三方来源与许可声明
+
+本插件（`hongguo-vbox`，VBox 插件 id `com.example.hongguo-vbox`）以 **GPL-3.0-only** 许可发布。
+`src/protocol/` 下的协议端口代码改编或提取自以下采用 GPL-3.0-only 的上游项目 / 发布物；分发本插件源码或二进制产物时应遵守 GPL-3.0-only 的相应义务（提供对应源码、保留许可与声明等）。GPL-3.0 全文见 <https://www.gnu.org/licenses/gpl-3.0.html>。
+
+## 上游来源
+
+1. **aston314/hongguo-tv-releases**（<https://github.com/aston314/hongguo-tv-releases>）
+   - 发布附件中的播放解析规则（`resolver-js` / `resolver-profile`，GPL-3.0-only 部分）以及 webOS 客户端包（`webos/service`）中的解析器逻辑。
+   - 用作 `passport-sign`、`playback-v5-sign`、`playback-v5-carrier`、`playback-v5-constants`、`passport-sign-constants`、`device-pure`、`model-pure`、`mobile-playback-v5`、`single-*`、`resolver` 等模块的行为参考与算法来源；其中的常量表、签名算法、设备封装与解析流程按上游实现端口为纯浏览器兼容的 TypeScript。
+   - 上游未提供独立的源码仓库许可证文件时，以发布物中标注的 GPL-3.0-only 代码部分为准；本插件不包含上游完整客户端、不含其安装包或未标注为 GPL-3.0-only 的资源。
+
+2. **N3urda/hongguoTV**（commit `18c37c2`）
+   - `Signer.kt` / `AesV3.kt` / `V5Constants.kt`（其自身派生自 `drpys` commit `22261ad`）。
+   - 用于 `src/protocol/playback-v5-sign.ts` 与 `src/protocol/playback-v5-carrier.ts` 的 v5 签名算法与常量（播放专用端口）。
+
+3. **OOIUa/hongguo-android**（v0.8.0，commit `12e373137e33f0155cbc33484dfdfdfa632c9906`，GPL-3.0-only）
+   - 匿名设备注册、完整 v5 查询与官方设备封装（`ttEncrypt` / `ttDecrypt`、`parseExactJSON`、官方签名自检向量等）。
+   - 用于 `src/protocol/official-playback.ts`、`src/protocol/playback-v5-sign.ts`、`src/protocol/device-pure.ts` 及 `tests/fixtures/goldens.json` 中的测试向量。
+
+## 第三方库
+
+| 库 | 用途 | 运行时是否进入 `dist/` | 许可证 |
+| --- | --- | --- | --- |
+| `vue` | 预编译 SFC 界面运行时 | 是 | MIT |
+| `@noble/hashes` | 离线测试 Node 侧 `vbox.crypto` 实现（MD5 / SHA-512） | 否（devDependency） | MIT |
+| `@noble/ciphers` | 离线测试 Node 侧 `vbox.crypto` 实现（AES-CBC 无填充） | 否（devDependency） | MIT |
+| `fflate` | 离线测试 Node 侧 `vbox.crypto` 实现与打包脚本（gzip / zip） | 否（devDependency；打包脚本只在本机运行） | MIT |
+| `buffer` | 离线测试 Node 侧 `vbox.crypto` 的 Buffer polyfill | 否（devDependency） | MIT |
+
+运行时加密原语（`md5` / `sha256` / `sha512` / `sm3` / AES-CBC / gzip / 随机数 / base64 / hex / Buffer / `parseExactJSON`）由 VBox 宿主注入的 `vbox.crypto` 提供，不随插件安装包分发。
+
+本插件自身新增代码（VBox 适配层、界面、样式、历史与展示辅助、测试）同样以 GPL-3.0-only 发布。
+
+## 测试向量与协议说明
+
+- `tests/fixtures/goldens.json` 收录了公开上游实现与签名自检的确定性输出，仅用于离线回归测试，不进入安装包。
+- 所有协议端点、主机白名单与签名流程均来自上述公开上游客户端的普通匿名解析行为；本插件不包含绕过登录、验证码、风控、DRM 或付费墙的逻辑。
+- 本项目与红果短剧 / 抖音 / 字节跳动及其关联公司无任何隶属或授权关系；相关商标与内容归其权利人所有。请遵守目标站点服务条款与当地版权法律，仅用于学习与个人合法用途。

@@ -1,0 +1,55 @@
+{
+  "v5rows": [
+    {
+      "ts": 1800000000,
+      "body": "",
+      "query": "aid=8662&app_name=novelread&version_code=74332&version_name=7.4.3.32&manifest_version_code=74332&channel=vivo_8662_64&device_platform=android&device_type=PGT-AN10&os_version=12&update_version_code=74332&iid=456&cdid=synthetic&device_id=123&_rticket=1800000000042",
+      "medusa": "BdJJay2ZBqFJp0QoP2fnRyK/hT0AAAABicogAACAAQgCWPwR1M/wnpUq/ZxavkLzwAYgKxvDHlXEGrja0l4UHee6Ry5b4Fj8MCPYfl3qNBfAHbhviDegwAtgycdxElXFN8N7hvYaQN+h+7EM2jkVaoms9zU6Mw1YgvKZ+sI25ppXyDhQDhMjbT/qcLDOKlKaLpi+RU75qBu8vf3VtYjwRfbh+1TWPeKEHgpNNalQL7Y6yM32itCeQys3qSwEZpHns/gGA4kfLRZKeHrcBQOKxZKRLIAGpb9xTKUrMPOXQLqhZ9f5lzWSdQmKpMuyNVbuy4pyaLx5EweKcWAT84pfpFFlehC5Ube5Eh3yQt2Yy3nOvRki+VLUSk1LuL/lZw4y1NoKgEq4fIvG1pPfHIz0nMck3g1CyfAtBoNiGyU2MFhgRJJNqKTQ1LDOlP9DSAdfaV/96J+J1InotBpK9M94pU33xZFE7X9Cp7XbxfTUqt7ElKHNUmyTAR2RXXezULnK64FAQSUzKsfiJcYSKvftpy13n1H1YlJ67lwPlx3lWpjDKOIVK8J9zy0nJRmRE3F/xTFsoTa6IQ0qf////3////8AgA==",
+      "helios": "AAAAgOldh6XkgPCcSOD+1hk6geYVwA9oX+NbtYeS3DNddvJe"
+    },
+    {
+      "ts": 1800000017,
+      "body": "7b2262697a5f706172616d223a7b2264657461696c5f706167655f76657273696f6e223a302c226465766963655f6c6576656c223a312c2264697361626c655f646967675f73746174223a66616c73652c226e6565645f616c6c5f766964656f5f646566696e6974696f6e223a747275652c22766964656f5f706c6174666f726d223a313032347d2c226d697865645f766964656f5f69645f6d6170223a7b2231303034223a5b2237363938333038303736303932323739383332225d7d2c2264725f7363656e65223a22706c61796572227d",
+      "query": "aid=8662&app_name=novelread&version_code=74332&version_name=7.4.3.32&manifest_version_code=74332&channel=vivo_8662_64&device_platform=android&device_type=PGT-AN10&os_version=12&update_version_code=74332&iid=456&cdid=synthetic&device_id=123&_rticket=1800000017005",
+      "medusa": "FNJJazyZBqFYp0QoLmfnRzO/hT0AAAABJcogABCEAVsFGLVwKROrHv/Pbc4IRsdBSRI4/7XeXFpq0qarO66au80Hl3uB5Ypzrhyh7EC4g9SMtvCP5/AveVeJ0JiCzHA4VSt8HxsA1ZH/D3u+RS8OvsSQ03B0NG9SJP+TpzbeXe1rMvmo6VSkbCdfFmr5qsqEWn3zv50Ietfikw9Kecgzl6yZGhYOXXUeqZ9e2e9GQbehXe32itQeQyt3iSQUYhHlsvgGA5kfLRRLOFrUBQOKx5PRDIgWob9xTKULMPOTQLihJ/f5lzESdQiKhMOyNVbsyspSYKx9kweKcWAT847fplAlehi5Vbe7El3SQt2cS3vPvRki+VLUSk1LuL/lZw4y1NoKgEq4fIvG1pPfHIz0nMck3g1CyfAtBoNiGyU2MFhgRJJNqKTQ1LDOlP9DSAdfaV/96J+J1InotBpK9M94pU33xZFE7X9Cp7XbxfTUqt7ElKHNUmyTAR2RXXezULnK64FAQSUzKsfiJcYSKvftpy13n1H1YlJ67lwPlx3lWpjDKOIVK8J9zy0nJRmRE3F/xTFsoTa6IQ0jf////3////8AgA==",
+      "helios": "AAAAgMbDYhVwLBmDl0mp5M+P/ocVwA9oX+NbtYeS3DNddvJe"
+    },
+    {
+      "ts": 1800000031,
+      "body": "ababababababababababababababababababababababababababababababababababababab",
+      "query": "aid=8662&app_name=novelread&version_code=74332&version_name=7.4.3.32&manifest_version_code=74332&channel=vivo_8662_64&device_platform=android&device_type=PGT-AN10&os_version=12&update_version_code=74332&iid=456&cdid=synthetic&device_id=123&_rticket=1800000031000",
+      "medusa": "GtJJazKZBqFWp0QoIGfnRz2/hT0AAAABiIogCBCEgaQJGAvG86NweLN3NO3mkOf0VK3utVl3BXdbDnK4D4rXMdsp9xtSX7xeicjcsk8KlTAIJMn1P7iFYjUxVU3JJUQ6uQyDgI7L1t6Hi9ZvLNVAbhUG1b5AX+DVqSq4Q24kYqSracKvditavHvNNlo570Nf7iv9vaZiImC/Yn5rCUMefxXtmHlpIhD+kqwtXWpqHTmwX+32mtSeQSo3iSQEYpHns7gmA5kfLRRKOHrcBQeKx5PRDIgGob9zTeULMOOXwLqgJ/f5lzGSdQmKhMOiMdbuyopyYKx5EwWKMUAb84pfplBlehC5Ube7E13ySt2Yy3vPvRki+VLUSk1LuL/lZw4y1NoKgEq4fIvG1pPfHIz0nMck3g1CyfAtBoNiGyU2MFhgRJJNqKTQ1LDOlP9DSAdfaV/96J+J1InotBpK9M94pU33xZFE7X9Cp7XbxfTUqt7ElKHNUmyTAR2RXXezULnK64FAQSUzKsfiJcYSKvftpy13n1H1YlJ67lwPlx3lWpjDKOIVK8J9zy0nJRmRE3F/xTFsoTa6IQ25f////3////8AgA==",
+      "helios": "AAAAgPH6mT5abZncQjJ8YGth59kVwA9oX+NbtYeS3DNddvJe"
+    }
+  ],
+  "signPlayback": {
+    "query": "_rticket=1800000123457&ac=wifi&aid=8662&app_name=novelread&cdid=synthetic-cdid&channel=update_64&compliance_status=0&device_brand=Redmi&device_id=1234567890123456&device_platform=android&device_type=25053RT47C&dpi=520&dragon_device_type=phone&host_abi=arm64-v8a&iid=6543210987654321&is_android_pad_screen=0&language=zh&manifest_version_code=71332&need_personal_recommend=1&os=android&os_api=36&os_version=16&player_so_load=1&pv_player=71332&resolution=1280%2A2772&ssmix=a&ts=1800000123&update_version_code=71332&version_code=71332&version_name=7.1.3.32",
+    "headers": {
+      "X-Khronos": "1800000123",
+      "X-SS-Req-Ticket": "1800000123457",
+      "X-Helios": "npo565FsKgGxOobNTu8CvoSxG6k6MO2zriRqL+i+hFmZ2YgS",
+      "X-Gorgon": "8404dc0440015739cb7d8f6a66b02a2fc191da98dc986f3e2137",
+      "X-SS-STUB": "798FFA7E8EB735CFF1CE713B3C41F453",
+      "X-Argus": "8oGwZRLe2V38m+1gfqIeLa2MoV9ZBWosW5Y0NXKHAB2aEYHRm0IL228JnBcKXIPe9tTPT7fQ9o4HbBxjV4KR3n4rd7URNU7cXzbFW85jZ3ZA3FoVBJqKIX36fPfVmOjiOziU0XNacioB5RvSjb8ynD77OlnEMLygK1IExgdOVB3TFimxBVeupINlddVmjq37S3GtcoYXntjjTxoKIPyvdrCHgu0ZAHu3UVLOG+CqQeimz6a4d1mMVlz0LQ+N66n9N+nRLgJtCtvxlmid7lgUVf2UzZRLrOz108aMMWCm9lm1Gg==",
+      "X-Ladon": "QDWc2blR99vLFjxg+zOvqDRzk8lEWRW9VJVaPlXjvjMFchNV",
+      "Sdk-Version": "2",
+      "X-Xs-From-Web": "0",
+      "X-Tt-Dt": "",
+      "X-Tt-Store-Region": "cn",
+      "X-Tt-Store-Region-Src": "did"
+    }
+  },
+  "signSingleRegistered": {
+    "query": "_rticket=1800000222333&ac=wifi&aid=8662&app_name=novelread&channel=update_64&device_brand=Redmi&device_id=1234567890123456&device_platform=android&device_type=25053RT47C&dpi=520&iid=6543210987654321&language=zh&manifest_version_code=73532&os=android&os_api=36&os_version=16&resolution=1280%2A2772&ssmix=a&update_version_code=73532&version_code=73532&version_name=7.3.5.32",
+    "headers": {
+      "X-Argus": "PMw9YFFxQvnBdpAk38eY06bGWxP+W+M7paJZSEMEa4naQ7DK7cUMk5+VtPB2mZbwDj6kiTs2tMpXPAv5Bt3qRzS52KLJKBpKeTGl/RnFBN+ktSe1b969WOwdiUiSewpLKxVj79UN3ONT0WrpUJZei6r/OQ2lsU3J1J1rdWblFn+FVr5bQahP/+4Ayx99P+36arTluFpgIAzROoWiwWYQKCbvSSnaF7yvRmPU3+Xz5M3HvMQRRRcr5rHaYqaDVdAal7ksww7G6S+OjeLapldQe/emg/roCIscVd8ob+5ssLRSAg==",
+      "X-Ladon": "ogLQjj/8fyG43naANJJcIZfI4aS/qCPholry5TTkd0MBb3JX",
+      "X-Gorgon": "8404401c0000fb80614456898b147022103fad22c9a92fd6499c",
+      "X-Khronos": "1800000222",
+      "X-SS-Req-Ticket": "1800000222333",
+      "X-SS-STUB": "0279C2498139150D25A85BE8DF2F7326"
+    }
+  },
+  "ttCipherB64": "dGMFEAAAWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo7pR1qBSHrZzSXkTtJVa5h3JJO4XI9rTPK9nkrK8WxqQBJyYU/tw9aYE4B/dDACtepEi6MGA4gS6n2Vod8M5GS1eUlY6GL2EQlGn+QBzykqw6zOoyT6+LuFGAH6dXNyVU13pfvvZ1uTmEuaJBD1oVZ7Q8tiiFycKOrzqZJdx8fJ7yBRUnSzE1t+VCudwBCN6Ny+rOe0lG1vbK61sG8uQj3BVNe0e4dY9VnfLM+KyTKWw==",
+  "ttPayload": "{\"magic_tag\":\"ss_app_log\",\"header\":{\"device_id\":1234567890123456},\"_gen_time\":1800000000000}"
+}
