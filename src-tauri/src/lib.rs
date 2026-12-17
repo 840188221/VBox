@@ -305,6 +305,9 @@ pub fn run() {
                 ext_runtime,
             ) {
                 Ok(server) => {
+                    if let Some(dev_base) = &server.dev_base_url {
+                        ext_store.set_dev_host_base(dev_base.clone());
+                    }
                     if let Ok(mut slot) = state.local_base.lock() {
                         *slot = Some(server.base_url.clone());
                     }
@@ -346,6 +349,7 @@ pub fn run() {
             let _ = plugins::install_bundled_plugin(app.handle());
 
             app.manage(ext_store);
+            app_plugins::start_dev_watcher(app.handle().clone());
 
             // 搜索设置：<app_data_dir>/search.json（跨源搜索线程数），
             // 缺失或损坏时回退默认值（12 线程）。
@@ -544,8 +548,10 @@ pub fn run() {
             app_plugins::ext_session_open,
             app_plugins::ext_session_close,
             app_plugins::ext_dev_overview,
-            app_plugins::ext_dev_pick,
+            app_plugins::ext_dev_pick_dir,
             app_plugins::ext_dev_open,
+            app_plugins::ext_dev_set_server,
+            app_plugins::ext_dev_set_enabled,
             app_plugins::ext_dev_refresh,
             app_plugins::ext_dev_close,
             app_plugins::ext_net_request,

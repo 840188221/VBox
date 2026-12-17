@@ -55,6 +55,10 @@ pub struct LocalServer {
     pub port: u16,
     pub handle: JoinHandle<()>,
     stop: Arc<AtomicBool>,
+    /// 隔离的 dev host：只提供 Vite dev server 会话的入口 HTML，不承载主服务的任何端点。
+    pub dev_base_url: Option<String>,
+    dev_handle: Option<JoinHandle<()>>,
+    dev_stop: Option<Arc<AtomicBool>>,
 }
 
 impl LocalServer {
@@ -63,6 +67,12 @@ impl LocalServer {
     pub fn shutdown(self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.handle.join();
+        if let Some(stop) = &self.dev_stop {
+            stop.store(true, Ordering::SeqCst);
+        }
+        if let Some(handle) = self.dev_handle {
+            let _ = handle.join();
+        }
     }
 }
 
@@ -122,11 +132,47 @@ pub fn start_with_plugins(
         }
     });
 
+    // 隔离的 dev host：Vite dev server 页面从独立回环端口加载，允许同源模块脚本/HMR，
+    // 同时不暴露主本地服务的 /proxy、/file 等端点。
+    let dev_listener = Server::http(("127.0.0.1", 0)).ok();
+    let mut dev_base_url = None;
+    let mut dev_handle = None;
+    let mut dev_stop = None;
+    if let Some(dev_server) = dev_listener {
+        if let Some(dev_port) = dev_server.server_addr().to_ip().map(|addr| addr.port()) {
+            dev_base_url = Some(format!("http://127.0.0.1:{dev_port}"));
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_stop = Arc::clone(&stop);
+            let thread_ext = Arc::clone(&ext);
+            let handle = std::thread::spawn(move || {
+                while !thread_stop.load(Ordering::SeqCst) {
+                    match dev_server.recv_timeout(Duration::from_millis(200)) {
+                        Ok(Some(request)) => {
+                            let ext = Arc::clone(&thread_ext);
+                            std::thread::spawn(move || {
+                                if let Err(err) = handle_dev_request(request, &ext) {
+                                    eprintln!("[vbox-dev-host] 请求处理失败: {err}");
+                                }
+                            });
+                        }
+                        Ok(None) => {}
+                        Err(_) => break,
+                    }
+                }
+            });
+            dev_handle = Some(handle);
+            dev_stop = Some(stop);
+        }
+    }
+
     Ok(LocalServer {
         base_url,
         port,
         handle,
         stop,
+        dev_base_url,
+        dev_handle,
+        dev_stop,
     })
 }
 
@@ -174,6 +220,56 @@ fn handle_request(
             handle_file(request, root, &cache_root, &path["/file/".len()..])
         }
         _ => respond_text(request, 404, "not found", "text/plain; charset=utf-8"),
+    }
+}
+
+/// 隔离 dev host：只处理 `/ext/{sessionId}/{entry}`，仅允许 Vite dev server 开发会话。
+fn handle_dev_request(request: Request, ext: &Arc<ExtRuntime>) -> Result<(), String> {
+    if request.method() != &Method::Get {
+        return respond_text(
+            request,
+            405,
+            "method not allowed",
+            "text/plain; charset=utf-8",
+        );
+    }
+    let (raw_path, _query) = split_url(request.url());
+    let path = match percent_decode_str(&raw_path).decode_utf8() {
+        Ok(path) => path.into_owned(),
+        Err(_) => {
+            return respond_text(
+                request,
+                400,
+                "path is not valid UTF-8",
+                "text/plain; charset=utf-8",
+            );
+        }
+    };
+    let Some(rest) = path.strip_prefix("/ext/") else {
+        return respond_text(request, 404, "not found", "text/plain; charset=utf-8");
+    };
+    let (sid, rel) = rest.split_once('/').unwrap_or((rest, ""));
+    if sid.is_empty() {
+        return respond_text(
+            request,
+            404,
+            "plugin resource not found",
+            "text/plain; charset=utf-8",
+        );
+    }
+    let range_header = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Range"))
+        .map(|header| header.value.as_str().to_string());
+    match ext.serve_dev_document(sid, rel) {
+        Ok((bytes, mime)) => respond_ext(request, bytes, mime, range_header),
+        Err(err) => respond_text(
+            request,
+            502,
+            format!("VBox 开发服务器加载失败：{err}"),
+            "text/plain; charset=utf-8",
+        ),
     }
 }
 

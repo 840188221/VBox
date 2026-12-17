@@ -2,7 +2,7 @@
       开发文档通过标题旁的说明按钮以弹窗打开。插件包格式 .vboxpkg（ZIP + plugin.json），
       后端目录 <app_data_dir>/extensions/<id>/，数据目录 extensions-data/。 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import * as api from '@/api'
@@ -47,6 +47,15 @@ const expanded = ref<string[]>([])
 const devSessions = ref<ExtDevSessionInfo[]>([])
 const devBusy = ref('')
 const devError = ref('')
+const devDialogOpen = ref(false)
+const devDialogMode = ref<'add' | 'edit'>('add')
+const devDialogKey = ref('')
+const devDialogPath = ref('')
+const devDialogServer = ref('')
+const devDialogBusy = ref(false)
+const devDialogTitle = computed(() =>
+  devDialogMode.value === 'add' ? '添加开发插件' : '开发服务器地址',
+)
 
 const remoteOpen = ref(false)
 const remoteUrl = ref('')
@@ -125,20 +134,62 @@ async function loadDev() {
   }
 }
 
-async function pickDevDir() {
+function openAddDevDialog() {
   if (devBusy.value || busy.value) return
-  devBusy.value = 'pick'
+  devDialogMode.value = 'add'
+  devDialogKey.value = ''
+  devDialogPath.value = ''
+  devDialogServer.value = ''
+  devDialogOpen.value = true
+}
+
+function openEditDevDialog(dev: ExtDevSessionInfo) {
+  if (devBusy.value || busy.value) return
+  devDialogMode.value = 'edit'
+  devDialogKey.value = dev.key
+  devDialogPath.value = dev.root
+  devDialogServer.value = dev.devServer ?? ''
+  devDialogOpen.value = true
+}
+
+async function pickDevDialogDir() {
+  if (devDialogBusy.value || devDialogMode.value !== 'add') return
   try {
-    const info = await api.appPluginDevPick()
-    if (info) {
+    const path = await api.appPluginDevPickDir()
+    if (path) devDialogPath.value = path
+  } catch (error) {
+    ui.notify('选择开发目录失败：' + api.formatError(error), 'error')
+  }
+}
+
+async function submitDevDialog() {
+  if (devDialogBusy.value) return
+  const path = devDialogPath.value.trim()
+  const server = devDialogServer.value.trim()
+  if (devDialogMode.value === 'add' && !path) {
+    ui.notify('请选择包含 plugin.json 的开发目录', 'warning')
+    return
+  }
+  devDialogBusy.value = true
+  try {
+    if (devDialogMode.value === 'add') {
+      const info = await api.appPluginDevOpen(path, server || null)
       ui.notify(`已添加开发插件「${info.name}」`, 'success')
+    } else {
+      const info = await api.appPluginDevSetServer(devDialogKey.value, server || null)
+      ui.notify(`已更新「${info.name}」的开发服务器`, 'success')
     }
+    devDialogOpen.value = false
     await loadDev()
     void plugins.refresh()
   } catch (error) {
-    ui.notify('选择开发目录失败：' + api.formatError(error), 'error')
+    ui.notify(
+      (devDialogMode.value === 'add' ? '添加开发插件失败：' : '更新开发服务器失败：') +
+        api.formatError(error),
+      'error',
+    )
   } finally {
-    devBusy.value = ''
+    devDialogBusy.value = false
   }
 }
 
@@ -147,11 +198,25 @@ async function refreshDev(dev: ExtDevSessionInfo) {
   devBusy.value = `refresh:${dev.key}`
   try {
     const info = await api.appPluginDevRefresh(dev.key)
-    ui.notify(`已重新读取「${info.name}」的插件清单`, 'success')
+    ui.notify(`已重新读取「${info.name || '开发插件'}」的插件清单`, 'success')
+  } catch (error) {
+    ui.notify('刷新插件清单失败：' + api.formatError(error), 'error')
+  } finally {
+    devBusy.value = ''
+    await loadDev()
+    void plugins.refresh()
+  }
+}
+
+async function toggleDevEnabled(dev: ExtDevSessionInfo, enabled: boolean) {
+  if (devBusy.value || busy.value) return
+  devBusy.value = `toggle:${dev.key}`
+  try {
+    await api.appPluginDevSetEnabled(dev.key, enabled)
     await loadDev()
     void plugins.refresh()
   } catch (error) {
-    ui.notify('刷新插件清单失败：' + api.formatError(error), 'error')
+    ui.notify('切换开发插件状态失败：' + api.formatError(error), 'error')
   } finally {
     devBusy.value = ''
   }
@@ -172,6 +237,7 @@ async function closeDev(dev: ExtDevSessionInfo) {
 }
 
 function openDev(dev: ExtDevSessionInfo) {
+  if (!dev.enabled || !dev.available) return
   const page = dev.contributes.nav[0]?.page
   void router.push({
     name: 'plugin',
@@ -333,8 +399,26 @@ async function openHomepage(plugin: AppPluginInfo) {
   }
 }
 
+let devChangedUnlisten: (() => void) | null = null
+
 onMounted(() => {
   void load()
+  void (async () => {
+    try {
+      const { listen } = await import('@tauri-apps/api/event')
+      devChangedUnlisten = await listen('ext:dev-changed', () => {
+        void loadDev()
+        void plugins.refresh()
+      })
+    } catch {
+      // 浏览器预览没有 Tauri 事件系统
+    }
+  })()
+})
+
+onBeforeUnmount(() => {
+  devChangedUnlisten?.()
+  devChangedUnlisten = null
 })
 </script>
 
@@ -384,35 +468,44 @@ onMounted(() => {
         <div class="plugin-dev-head">
           <div class="plugin-dev-heading">
             <p class="plugin-dev-title">开发者模式</p>
-            <span class="plugin-dev-badge">本地目录</span>
+            <span class="plugin-dev-badge">持久化 · Vite Dev Server</span>
           </div>
           <el-button
             :loading="devBusy === 'pick'"
             :disabled="!!busy || !!devBusy"
-            @click="pickDevDir"
+            @click="openAddDevDialog"
           >
             <template #icon><SolarIcon name="folder-open" /></template>
-            添加开发目录
+            添加开发插件
           </el-button>
         </div>
         <p class="plugin-dev-desc">
-          直接加载本机目录中的 <code>plugin.json</code> 与页面文件，在 VBox 运行时中调试
-          <code>window.vbox</code>，无需先打包安装。修改文件后点击「刷新清单」重新读取，并重新进入插件页生效。
+          登记包含 <code>plugin.json</code> 的本机目录，重启 VBox 后仍会保留。填写 Vite
+          等开发服务器地址（如 <code>http://localhost:5173</code>）时直接从 dev server
+          加载并保留 HMR，无需每次 build；留空则读取目录中的构建产物。保存
+          <code>plugin.json</code> 或重新构建入口后会自动刷新清单并重载插件页。
         </p>
         <HintBar v-if="devError" variant="error">读取开发插件失败：{{ devError }}</HintBar>
         <ul v-if="devSessions.length" class="plugin-dev-list">
           <li v-for="dev in devSessions" :key="dev.key" class="plugin-dev-row">
             <div class="plugin-dev-main">
               <div class="plugin-title-line">
-                <span class="plugin-name">{{ dev.name }}</span>
-                <span class="plugin-version">v{{ dev.version }}</span>
+                <span class="plugin-name">{{ dev.name || '（清单不可用）' }}</span>
+                <span v-if="dev.version" class="plugin-version">v{{ dev.version }}</span>
                 <span class="plugin-badge">开发中</span>
+                <span v-if="dev.devServer" class="plugin-badge">Vite · {{ dev.devServer }}</span>
+                <span v-if="!dev.enabled" class="plugin-badge is-off">已停用</span>
+                <span v-if="!dev.available" class="plugin-badge is-off">不可用</span>
                 <span v-if="dev.contributes.nav.length" class="plugin-badge">
                   {{ dev.contributes.nav.length }} 个导航入口
                 </span>
               </div>
-              <p class="plugin-dev-meta">{{ dev.pluginId }} · {{ dev.entry }}</p>
+              <p class="plugin-dev-meta">
+                {{ dev.pluginId || '—' }} · {{ dev.entry || '—' }} ·
+                {{ dev.devServer ? '开发服务器模式（HMR）' : '目录静态文件模式' }}
+              </p>
               <p class="plugin-dev-path" :title="dev.root">{{ dev.root }}</p>
+              <HintBar v-if="dev.error" variant="error">{{ dev.error }}</HintBar>
               <div v-if="dev.permissions.length" class="plugin-tags">
                 <span v-for="permission in dev.permissions" :key="permission" class="plugin-tag">
                   {{ permissionLabel(permission) }}
@@ -420,9 +513,21 @@ onMounted(() => {
               </div>
             </div>
             <div class="plugin-dev-row-actions">
-              <el-button link type="primary" @click="openDev(dev)">
+              <el-button
+                link
+                type="primary"
+                :disabled="!dev.enabled || !dev.available"
+                @click="openDev(dev)"
+              >
                 <template #icon><SolarIcon name="square-arrow-right-up" /></template>
                 打开
+              </el-button>
+              <el-button
+                link
+                :disabled="!!busy || !!devBusy"
+                @click="openEditDevDialog(dev)"
+              >
+                开发地址
               </el-button>
               <el-button
                 link
@@ -441,12 +546,21 @@ onMounted(() => {
               >
                 移除
               </el-button>
+              <div class="plugin-switch">
+                <span class="plugin-switch-label">{{ dev.enabled ? '启用中' : '已停用' }}</span>
+                <el-switch
+                  :model-value="dev.enabled"
+                  :disabled="overview.disabled || !!busy || !!devBusy"
+                  :aria-label="`启用或停用 ${dev.name || dev.root}`"
+                  @change="(value) => toggleDevEnabled(dev, Boolean(value))"
+                />
+              </div>
             </div>
           </li>
         </ul>
         <p v-else class="plugin-dev-empty">
-          还没有开发中的插件目录。点击「添加开发目录」，选择包含 <code>plugin.json</code>
-          的文件夹，即可在 VBox 内直接调试。
+          还没有开发中的插件。点击「添加开发插件」，选择包含 <code>plugin.json</code>
+          的文件夹；如果使用 Vite，请填写 <code>npm run dev</code> 的本地地址。
         </p>
       </div>
 
@@ -749,6 +863,58 @@ onMounted(() => {
         </el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="devDialogOpen"
+      :title="devDialogTitle"
+      width="560px"
+      :close-on-click-modal="!devDialogBusy"
+      :close-on-press-escape="!devDialogBusy"
+      :show-close="!devDialogBusy"
+    >
+      <div class="remote-body">
+        <template v-if="devDialogMode === 'add'">
+          <label class="remote-label" for="vbox-dev-path">开发目录</label>
+          <div class="dev-dialog-path">
+            <el-input
+              id="vbox-dev-path"
+              v-model="devDialogPath"
+              placeholder="包含 plugin.json 的项目目录"
+              clearable
+              :disabled="devDialogBusy"
+            />
+            <el-button :disabled="devDialogBusy" @click="pickDevDialogDir">选择目录</el-button>
+          </div>
+        </template>
+        <template v-else>
+          <p class="remote-hint">目录：<code>{{ devDialogPath }}</code></p>
+        </template>
+        <label class="remote-label" for="vbox-dev-server">Dev Server 地址（可选）</label>
+        <el-input
+          id="vbox-dev-server"
+          v-model="devDialogServer"
+          placeholder="http://localhost:5173"
+          clearable
+          :disabled="devDialogBusy"
+        />
+        <p class="remote-hint">
+          仅支持 <code>http://localhost</code> 或 <code>http://127.0.0.1</code>（可省略
+          <code>http://</code>）。留空时优先使用 <code>plugin.json</code> 的
+          <code>dev.url</code>，否则加载目录中的 <code>dist</code> 构建产物。
+        </p>
+      </div>
+      <template #footer>
+        <el-button :disabled="devDialogBusy" @click="devDialogOpen = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="devDialogBusy"
+          :disabled="devDialogMode === 'add' && !devDialogPath.trim()"
+          @click="submitDevDialog"
+        >
+          {{ devDialogMode === 'add' ? '添加' : '保存' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -927,6 +1093,12 @@ onMounted(() => {
 
 .plugin-dev-row-actions .el-button {
   margin-left: 0;
+}
+
+.dev-dialog-path {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .plugin-dev-empty {

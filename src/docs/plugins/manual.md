@@ -59,6 +59,7 @@ export default defineConfig({
 - 使用 Vue 的预编译 SFC，不要引入带运行时模板编译器的构建；CSP 禁止 `eval` / `new Function`。
 - 路由用 hash 路由：Vue Router 用 `createWebHashHistory()`，React Router 用 `createHashRouter()` 或手动监听 `hashchange`。不要用 history 模式。
 - 字体、图标、图片随包构建，不要引用外部 CDN（CSP 不允许）。
+- 开发阶段无需额外修改 Vite 配置：在 VBox 开发者模式中把目录和 `http://localhost:5173` 一起登记即可走 dev server（`npm run dev`），VBox 会自动注入 `window.vbox`、保持 Vite HMR，并监听 `plugin.json` 变化自动重载。
 
 ### 2.3 入口 HTML
 
@@ -113,6 +114,7 @@ export default defineConfig({
 - `sdk` 写成宿主 SDK 的语义范围，例如 `^1.0.0`。
 - `permissions` 只写真正用到的；`net` 只写真正访问的主机。权限越多、白名单越宽，用户的安装确认页越不信任。
 - `contributes.nav` 的 `page` 决定侧栏点击后 iframe 的 hash 路由（`#/home`）。一个插件可以提供多个导航项，共用一个 SPA。
+- 开发期可在清单里加 `"dev": { "url": "http://localhost:5173" }` 指定 Vite dev server；VBox 开发者模式里填写的地址优先级更高。打包发布时该字段可保留或删除，正式安装运行不会使用它。
 
 ## 3. 页面骨架与导航
 
@@ -280,7 +282,8 @@ export function installDevMock() {
 
 - 浏览器 mock 的 `fetch` 受 CORS 限制，只适合本机或允许 CORS 的测试接口；真实 VBox 里由宿主代发请求，没有 CORS 问题，但受 `net` 白名单限制。
 - mock 不需要模拟全部 API，只模拟当前页面用到的部分即可；用 `Object.assign` 或 `as any` 写都行。
-- 开发者模式：在「设置 → 插件 → 开发者模式」中添加包含 `plugin.json` 的目录（例如 `examples/plugins/hello-vbox/`），VBox 会以运行时直接加载该目录，不会复制或签名文件；修改入口页面或清单后，点「刷新清单」并重新打开插件页即可看到变化。开发插件的 `vbox.app.isDev` 为 `true`，其权限同样以清单为准。
+- 开发者模式：在「设置 → 插件 → 开发者模式」中添加包含 `plugin.json` 的目录（例如 `examples/plugins/hello-vbox/`）。登记信息会持久化到 `<app_data_dir>/extensions.json`，重启 VBox 后自动恢复。推荐同时填写 Vite dev server 地址（如 `http://localhost:5173`，仅支持 `http://localhost` / `http://127.0.0.1`），也可以写在 `plugin.json` 的 `dev.url` 中；填写后 VBox 会从 dev server 加载入口页面并保留 Vite HMR，修改源码无需 build。留空时则加载目录中的 `dist/` 构建产物。
+- 修改 `plugin.json` 或目录模式下的入口文件后，VBox 会自动刷新清单并重载当前插件页，也可以手动点击「刷新清单」；插件页在开发服务器变化或清单变更后会自动重新载入。开发插件的 `vbox.app.isDev` 为 `true`，权限同样以清单为准；开发插件的 `vbox.storage` 数据隔离在 `<app_data_dir>/extensions-dev-data/<dev key>/`，不会污染同 id 的正式安装插件。
 
 ## 5. 网络：`vbox.net` 与 `vbox.media.image`
 

@@ -43,6 +43,7 @@ export const usePluginsStore = defineStore('plugins', {
         }
       }
       for (const session of state.dev) {
+        if (!session.enabled || !session.available) continue
         for (const nav of session.contributes.nav) {
           entries.push({
             key: session.key,

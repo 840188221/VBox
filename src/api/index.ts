@@ -1005,14 +1005,33 @@ export function appPluginDevOverview(): Promise<ExtDevSessionInfo[]> {
   return core.extDevOverview()
 }
 
-export function appPluginDevPick(): Promise<ExtDevSessionInfo | null> {
+export function appPluginDevPickDir(): Promise<string | null> {
   if (demoMode) return pluginRuntimeUnavailable()
-  return core.extDevPick()
+  return core.extDevPickDir()
 }
 
-export function appPluginDevOpen(path: string): Promise<ExtDevSessionInfo> {
+export function appPluginDevOpen(
+  path: string,
+  devServer?: string | null,
+): Promise<ExtDevSessionInfo> {
   if (demoMode) return pluginRuntimeUnavailable()
-  return core.extDevOpen(path)
+  return core.extDevOpen(path, devServer)
+}
+
+export function appPluginDevSetServer(
+  key: string,
+  devServer?: string | null,
+): Promise<ExtDevSessionInfo> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extDevSetServer(key, devServer)
+}
+
+export function appPluginDevSetEnabled(
+  key: string,
+  enabled: boolean,
+): Promise<ExtDevSessionInfo> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extDevSetEnabled(key, enabled)
 }
 
 export function appPluginDevRefresh(key: string): Promise<ExtDevSessionInfo> {
