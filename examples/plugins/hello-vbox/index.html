@@ -154,7 +154,7 @@
           </header>
           <div class="button-row">
             <button type="button" class="btn small" id="media-image">通过代理加载图片</button>
-            <button type="button" class="btn small" id="media-stream">请求视频流（规划中）</button>
+            <button type="button" class="btn small" id="media-stream">请求视频流</button>
           </div>
           <img
             id="media-image-view"
@@ -165,7 +165,7 @@
           <pre class="output" id="media-result">尚未调用</pre>
           <p class="hint">
             <code>media.image</code> 返回宿主本地代理地址，可绕过浏览器的跨域与防盗链限制；
-            <code>media.stream</code> 供信息流里的 &lt;video&gt; 使用，目前尚未开放。
+            <code>media.stream</code> 返回带登录态的本地流代理地址，供信息流里的 &lt;video&gt; / hls.js 使用；HLS 与直链均支持，用毕调用 <code>release()</code>。
           </p>
         </article>
 

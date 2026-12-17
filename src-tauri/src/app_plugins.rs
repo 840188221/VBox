@@ -9,18 +9,19 @@
 // 运行时在后续阶段接入。
 
 use base64::Engine as _;
+use cookie_store::CookieStore as CookieStoreImpl;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
 pub const SDK_VERSION: &str = "1.0.0";
@@ -313,6 +314,7 @@ impl ExtStore {
         let state_path = data_dir.join(STATE_NAME);
         let state = ExtState::load(&state_path);
         let runtime = Arc::new(ExtRuntime::new());
+        runtime.set_cookie_roots(data_root.clone(), dev_data_root.clone());
         for entry in &state.dev {
             if entry.path.trim().is_empty() {
                 continue;
@@ -774,6 +776,7 @@ const MAX_STORAGE_KEY_CHARS: usize = 128;
 const MAX_NET_BODY_BYTES: usize = 10 * 1024 * 1024;
 const MAX_NET_REDIRECTS: usize = 5;
 const SDK_SOURCE: &str = include_str!("plugin_sdk.js");
+const CRYPTO_SOURCE: &str = include_str!("plugin_crypto.js");
 
 fn coded_error(code: &str, message: impl Into<String>) -> String {
     format!("{code}: {}", message.into())
@@ -814,6 +817,163 @@ pub struct ExtDevSessionInfo {
     contributes: ExtContributes,
 }
 
+/* ---------------- 插件 Cookie 容器 ---------------- */
+
+/// 按插件隔离的 Cookie 容器。
+///
+/// - `net.request` 通过 `cookie_provider` 挂到 reqwest Client 上，响应里的
+///   `Set-Cookie` 由 reqwest 自动回调 `set_cookies` 存入，后续请求自动带上
+///   `Cookie` 头；插件 JS 无法直接读到明文 Cookie。
+/// - 落盘用 `cookie_store` 的 JSON 序列化，并刻意使用
+///   `save_incl_expired_and_nonpersistent` + `load_all`，把不带 Expires 的会话
+///   Cookie（抖音 sessionid 等）也持久化——否则退出应用就得重新扫码。
+/// - 文件权限与网盘凭据一致：Unix 下收紧到 0o600。
+#[derive(Debug)]
+struct PluginCookieJar {
+    store: Mutex<CookieStoreImpl>,
+    path: PathBuf,
+    dirty: AtomicBool,
+}
+
+impl PluginCookieJar {
+    fn load(path: PathBuf) -> Self {
+        let store = match File::open(&path) {
+            Ok(file) => match cookie_store::serde::json::load_all(BufReader::new(file)) {
+                Ok(store) => store,
+                Err(err) => {
+                    eprintln!(
+                        "[vbox] 插件 Cookie 文件解析失败（{}）: {err}，使用空容器",
+                        path.display()
+                    );
+                    CookieStoreImpl::default()
+                }
+            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound => CookieStoreImpl::default(),
+            Err(err) => {
+                eprintln!(
+                    "[vbox] 插件 Cookie 文件读取失败（{}）: {err}，使用空容器",
+                    path.display()
+                );
+                CookieStoreImpl::default()
+            }
+        };
+        Self {
+            store: Mutex::new(store),
+            path,
+            dirty: AtomicBool::new(false),
+        }
+    }
+
+    /// 把内存容器刷到磁盘。原子替换（写临时文件再 rename），避免中途崩溃写坏。
+    fn flush(&self) {
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        if let Some(parent) = self.path.parent() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                eprintln!("[vbox] 创建插件 Cookie 目录失败: {err}");
+                self.dirty.store(true, Ordering::Release);
+                return;
+            }
+        }
+        let tmp = self.path.with_extension("cookies.tmp");
+        let result = (|| -> io::Result<()> {
+            let file = File::create(&tmp)?;
+            let mut writer = io::BufWriter::new(file);
+            cookie_store::serde::json::save_incl_expired_and_nonpersistent(
+                &lock(&self.store),
+                &mut writer,
+            )
+            .map_err(|err| io::Error::other(format!("Cookie 序列化失败: {err}")))?;
+            writer.flush()?;
+            fs::rename(&tmp, &self.path)
+        })();
+        if let Err(err) = result {
+            eprintln!("[vbox] 保存插件 Cookie 失败: {err}");
+            let _ = fs::remove_file(&tmp);
+            self.dirty.store(true, Ordering::Release);
+        } else {
+            restrict_permissions(&self.path);
+        }
+    }
+
+    /// 取某个 URL 会携带的 Cookie 头（宿主代理请求 / 登录态探测用，不返回插件 JS）。
+    fn header_for(&self, url: &Url) -> Option<String> {
+        let store = lock(&self.store);
+        let text = store
+            .get_request_values(url)
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
+    /// 是否有任何 Cookie（用于判断插件是否已登录）。
+    fn is_empty(&self) -> bool {
+        lock(&self.store).iter_unexpired().next().is_none()
+    }
+
+    /// 从登录 WebView 导入一批 Cookie（domain/path 已随 Cookie 携带）。
+    fn import_cookies(&self, cookies: Vec<cookie::Cookie<'static>>, url: &Url) {
+        if cookies.is_empty() {
+            return;
+        }
+        lock(&self.store).store_response_cookies(cookies.into_iter(), url);
+        self.dirty.store(true, Ordering::Release);
+        self.flush();
+    }
+
+    /// 清空登录态。
+    fn clear(&self) {
+        *lock(&self.store) = CookieStoreImpl::default();
+        self.dirty.store(true, Ordering::Release);
+        if let Err(err) = fs::remove_file(&self.path) {
+            if err.kind() != io::ErrorKind::NotFound {
+                eprintln!("[vbox] 清除插件 Cookie 失败: {err}");
+            }
+        }
+        self.dirty.store(false, Ordering::Release);
+    }
+}
+
+impl reqwest::cookie::CookieStore for PluginCookieJar {
+    fn set_cookies(
+        &self,
+        cookie_headers: &mut dyn Iterator<Item = &reqwest::header::HeaderValue>,
+        url: &Url,
+    ) {
+        let cookies = cookie_headers.filter_map(|header| {
+            let text = header.to_str().ok()?;
+            cookie::Cookie::parse(text).ok().map(|cookie| cookie.into_owned())
+        });
+        lock(&self.store).store_response_cookies(cookies, url);
+        self.dirty.store(true, Ordering::Release);
+        self.flush();
+    }
+
+    fn cookies(&self, url: &Url) -> Option<reqwest::header::HeaderValue> {
+        self.header_for(url)
+            .and_then(|text| reqwest::header::HeaderValue::from_str(&text).ok())
+    }
+}
+
+/// Unix 下把敏感文件权限收紧到仅当前用户可读写。
+fn restrict_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
 #[derive(Debug, Clone)]
 struct RuntimeSession {
     session_id: String,
@@ -823,6 +983,8 @@ struct RuntimeSession {
     is_dev: bool,
     dev_server: Option<String>,
     dev_base: Option<String>,
+    /// 该插件会话隔离的 Cookie 容器（与 net / 宿主代理共享）。
+    cookie_jar: Arc<PluginCookieJar>,
 }
 
 impl RuntimeSession {
@@ -897,11 +1059,32 @@ struct DevSnapshot {
     available: bool,
 }
 
+/// `media.stream` 签发的流令牌。
+///
+/// - HLS 源：key 是 HlsProxy 会话 id，`url` 是本地 `/hls/...` 地址；流数据由 HlsProxy 承载。
+/// - 直链源：key 是随机 token，`url` 是原始远程地址，`headers` 含宿主注入的 Cookie；
+///   流数据由 local_server 的 `/stream` 路由按 token 代理转发（透传 Range）。
+#[derive(Debug, Clone)]
+struct StreamToken {
+    sid: String,
+    expires_at_ms: u128,
+    url: String,
+    /// 直链代理需要的请求头（含 Cookie）；HLS 会话令牌为空。
+    headers: Vec<(String, String)>,
+    /// true = 走本地 HLS 代理（无需 /stream 转发）；false = 直链需 /stream 转发。
+    local_hls: bool,
+}
+
 pub struct ExtRuntime {
     sessions: Mutex<HashMap<String, RuntimeSession>>,
     dev: Mutex<HashMap<String, DevPlugin>>,
     dev_host_base: Mutex<Option<String>>,
     storage_lock: Mutex<()>,
+    /// Cookie 容器根目录（正式 / 开发），由 ExtStore 在创建时注入。
+    cookie_root: Mutex<Option<PathBuf>>,
+    dev_cookie_root: Mutex<Option<PathBuf>>,
+    /// media.stream 令牌表：hls session id -> 归属 sid + 过期时间。
+    stream_tokens: Mutex<HashMap<String, StreamToken>>,
 }
 
 impl ExtRuntime {
@@ -911,11 +1094,34 @@ impl ExtRuntime {
             dev: Mutex::new(HashMap::new()),
             dev_host_base: Mutex::new(None),
             storage_lock: Mutex::new(()),
+            cookie_root: Mutex::new(None),
+            dev_cookie_root: Mutex::new(None),
+            stream_tokens: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn set_dev_host_base(&self, base: String) {
         *lock(&self.dev_host_base) = Some(base.trim_end_matches('/').to_string());
+    }
+
+    /// 注入 Cookie 持久化根目录；路径规则与 storage 一致，按插件 id / dev key 隔离。
+    pub fn set_cookie_roots(&self, data_root: PathBuf, dev_data_root: PathBuf) {
+        *lock(&self.cookie_root) = Some(data_root);
+        *lock(&self.dev_cookie_root) = Some(dev_data_root);
+    }
+
+    fn cookie_path(&self, key: &str, plugin_id: &str, is_dev: bool) -> PathBuf {
+        let root = if is_dev {
+            lock(&self.dev_cookie_root).clone()
+        } else {
+            lock(&self.cookie_root).clone()
+        };
+        let scope = if is_dev { key } else { plugin_id };
+        match root {
+            Some(root) => root.join(scope).join("cookies.json"),
+            // 独立空 runtime（dev host）不会走 net 请求，给个占位路径即可。
+            None => PathBuf::from("cookies.json"),
+        }
     }
 
     fn create_session(
@@ -942,6 +1148,7 @@ impl ExtRuntime {
             None
         };
         let session_id = next_token();
+        let cookie_path = self.cookie_path(&key, &manifest.id, is_dev);
         let session = RuntimeSession {
             session_id: session_id.clone(),
             key: key.clone(),
@@ -950,6 +1157,7 @@ impl ExtRuntime {
             is_dev,
             dev_server,
             dev_base,
+            cookie_jar: Arc::new(PluginCookieJar::load(cookie_path)),
         };
         let info = session.info();
         {
@@ -967,8 +1175,102 @@ impl ExtRuntime {
             .ok_or_else(|| coded_error("E_NOT_FOUND", "插件会话不存在或已关闭"))
     }
 
+    /// 宿主图片代理专用：校验图片 URL 命中该插件 net 白名单，并取出该会话
+    /// Cookie 容器对应该 URL 的 Cookie 头。只供 local_server 的 `/img` 使用，
+    /// 绝不把 Cookie 明文返回给插件 JS。
+    ///
+    /// - 会话不存在 → Err（代理应回 403，避免冒充其它插件）
+    /// - 域名不在白名单 → Err（与 net.request 同一套白名单规则）
+    /// - 校验通过 → Ok( Option<Cookie 头> )，没有匹配 Cookie 时为 None
+    pub fn image_cookie_header(
+        &self,
+        session_id: &str,
+        url: &str,
+    ) -> Result<Option<String>, String> {
+        let session = self.session(session_id)?;
+        let parsed = Url::parse(url)
+            .map_err(|err| coded_error("E_INVALID_ARGUMENT", format!("图片 URL 无效: {err}")))?;
+        if parsed.scheme() != "http" && parsed.scheme() != "https" {
+            return Err(coded_error(
+                "E_PERMISSION_DENIED",
+                "仅允许 http(s) 图片地址",
+            ));
+        }
+        if !net_host_allowed(&session.manifest.net, &parsed) {
+            return Err(coded_error(
+                "E_PERMISSION_DENIED",
+                "图片域名不在插件 net 白名单内",
+            ));
+        }
+        Ok(session.cookie_jar.header_for(&parsed))
+    }
+
     pub fn close_session(&self, session_id: &str) {
         lock(&self.sessions).remove(session_id);
+        // 会话关闭时把它签发的流令牌一并清理，避免残留令牌被复用；
+        // 对应 HlsProxy 会话的关闭在 ExtStore::stream_release / 命令层处理。
+        lock(&self.stream_tokens).retain(|_, token| token.sid != session_id);
+    }
+
+    /// 登记一个流令牌。HLS 令牌的 url 是本地 `/hls/...`、headers 为空、local_hls=true。
+    pub fn put_stream_token(
+        &self,
+        id: String,
+        sid: String,
+        expires_at_ms: u128,
+        url: String,
+        headers: Vec<(String, String)>,
+        local_hls: bool,
+    ) {
+        lock(&self.stream_tokens).insert(
+            id,
+            StreamToken {
+                sid,
+                expires_at_ms,
+                url,
+                headers,
+                local_hls,
+            },
+        );
+    }
+
+    /// 校验令牌归属与过期；通过后移除并返回令牌，供 release 判断是否为 HLS 会话。
+    pub fn take_stream_token(&self, id: &str, sid: &str) -> Result<StreamToken, String> {
+        let token = lock(&self.stream_tokens).remove(id).ok_or_else(|| {
+            coded_error("E_NOT_FOUND", "流令牌不存在或已释放")
+        })?;
+        if token.sid != sid {
+            return Err(coded_error(
+                "E_PERMISSION_DENIED",
+                "流令牌不属于当前插件会话",
+            ));
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        if now > token.expires_at_ms {
+            return Err(coded_error("E_NOT_FOUND", "流令牌已过期"));
+        }
+        Ok(token)
+    }
+
+    /// local_server `/stream` 专用：只读取出直链令牌的远程地址与请求头。
+    /// HLS 令牌（local_hls=true）不通过此路由，返回 None。
+    pub fn direct_stream_info(&self, id: &str) -> Option<(String, Vec<(String, String)>)> {
+        let tokens = lock(&self.stream_tokens);
+        let token = tokens.get(id)?;
+        if token.local_hls {
+            return None;
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        if now > token.expires_at_ms {
+            return None;
+        }
+        Some((token.url.clone(), token.headers.clone()))
     }
 
     fn remove_key(&self, key: &str) {
@@ -1209,6 +1511,11 @@ impl ExtRuntime {
             .and_then(Value::as_u64)
             .unwrap_or(15_000)
             .clamp(100, 60_000);
+        let manual_redirect = request
+            .get("redirect")
+            .and_then(Value::as_str)
+            .map(|mode| mode.eq_ignore_ascii_case("manual"))
+            .unwrap_or(false);
         let body_encoding = request
             .get("bodyEncoding")
             .and_then(Value::as_str)
@@ -1248,6 +1555,8 @@ impl ExtRuntime {
                         | "upgrade"
                         | "expect"
                         | "proxy-connection"
+                        // Cookie 由宿主容器统一管理，禁止插件直接注入（防止绕过隔离）。
+                        | "cookie"
                 ) {
                     continue;
                 }
@@ -1271,6 +1580,8 @@ impl ExtRuntime {
         let client = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_millis(timeout_ms))
+            // 挂上该插件会话隔离的 Cookie 容器：请求自动带 Cookie，响应 Set-Cookie 自动入库并落盘。
+            .cookie_provider(session.cookie_jar.clone())
             .build()
             .map_err(|err| coded_error("E_INTERNAL", format!("创建 HTTP 客户端失败: {err}")))?;
         let mut current_url = url;
@@ -1305,6 +1616,26 @@ impl ExtRuntime {
             })?;
             let status = response.status();
             if status.is_redirection() {
+                // manual 模式：不跟随重定向，把 3xx 状态与 Location 头原样交给插件。
+                // 响应头收集在下方统一处理，这里只需跳过跟随逻辑。
+                if manual_redirect {
+                    let mut response_headers = serde_json::Map::new();
+                    for (name, value) in response.headers() {
+                        if name.as_str().eq_ignore_ascii_case("set-cookie") {
+                            continue;
+                        }
+                        if let Ok(text) = value.to_str() {
+                            response_headers.insert(name.as_str().to_string(), Value::String(text.to_string()));
+                        }
+                    }
+                    return Ok(json!({
+                        "status": status.as_u16(),
+                        "statusText": status.canonical_reason().unwrap_or(""),
+                        "headers": response_headers,
+                        "bodyBase64": "",
+                        "url": current_url.to_string(),
+                    }));
+                }
                 if redirects >= MAX_NET_REDIRECTS {
                     return Err(coded_error("E_NETWORK", "重定向次数过多"));
                 }
@@ -1651,8 +1982,10 @@ fn plugin_boot_injection(session: &RuntimeSession) -> String {
         .to_string()
         .replace('<', "\\u003c")
         .replace('>', "\\u003e");
+    let crypto_source = CRYPTO_SOURCE;
+    let sdk_source = SDK_SOURCE;
     format!(
-        "<style id=\"vbox-plugin-base\">html,body{{background:transparent !important;}}</style><script>window.__VBOX_BOOT__={boot_text};</script><script>{SDK_SOURCE}</script>"
+        "<style id=\"vbox-plugin-base\">html,body{{background:transparent !important;}}</style><script>window.__VBOX_BOOT__={boot_text};</script><script>{crypto_source}</script><script>{sdk_source}</script>"
     )
 }
 
@@ -2166,6 +2499,181 @@ impl ExtStore {
         keys.sort();
         Ok(keys)
     }
+
+    /* ---------------- 账号与 Cookie ---------------- */
+
+    fn auth_session(&self, session_id: &str) -> Result<RuntimeSession, String> {
+        self.runtime_session_with_permission(session_id, "auth")
+    }
+
+    /// 是否有登录态（只看 Cookie 容器非空，不含明文）。
+    pub fn auth_status(&self, session_id: &str) -> Result<Value, String> {
+        let session = self.auth_session(session_id)?;
+        Ok(json!({ "loggedIn": !session.cookie_jar.is_empty() }))
+    }
+
+    /// 退出登录：清空该插件的 Cookie 容器。
+    pub fn auth_logout(&self, session_id: &str) -> Result<(), String> {
+        let session = self.auth_session(session_id)?;
+        session.cookie_jar.clear();
+        Ok(())
+    }
+
+    /// 读取登录页地址并校验：必须是 http/https、命中该插件 net 白名单。
+    fn validate_login_url(&self, session: &RuntimeSession, raw: &str) -> Result<Url, String> {
+        let url = Url::parse(raw)
+            .map_err(|err| coded_error("E_INVALID_ARGUMENT", format!("登录地址无效: {err}")))?;
+        if url.scheme() != "http" && url.scheme() != "https" {
+            return Err(coded_error("E_NOT_ALLOWED", "登录地址只允许 http/https"));
+        }
+        if !net_host_allowed(&session.manifest.net, &url) {
+            return Err(coded_error(
+                "E_NOT_ALLOWED",
+                format!(
+                    "登录地址不在 net 白名单内: {}",
+                    url.host_str().unwrap_or("?")
+                ),
+            ));
+        }
+        Ok(url)
+    }
+
+    /// 流令牌有效期：1 小时（过期后插件需重新签发）。
+    const STREAM_TOKEN_TTL_MS: u128 = 3_600_000;
+
+    /// 为应用插件签发一个带登录态的流代理地址（复用 HlsProxy 边下边播会话）。
+    ///
+    /// - 校验 `media` 权限与源地址 net 白名单；
+    /// - 合并插件自定义请求头，禁止插件伪造 Cookie/Host 等宿主控制头；
+    /// - 注入该插件隔离 Cookie 容器里匹配源地址的登录态；
+    /// - 返回本地 `/hls/<id>/playlist.m3u8` 令牌地址、会话 id 与过期时间。
+    pub fn stream_open(
+        &self,
+        session_id: &str,
+        source: &Value,
+        hls: &Arc<crate::hls_proxy::HlsProxy>,
+    ) -> Result<Value, String> {
+        let session = self.runtime_session_with_permission(session_id, "media")?;
+        let raw_url = source
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if raw_url.is_empty() {
+            return Err(coded_error("E_INVALID_ARGUMENT", "media.stream 需要有效的 URL"));
+        }
+        let url = Url::parse(raw_url)
+            .map_err(|err| coded_error("E_INVALID_ARGUMENT", format!("流地址无效: {err}")))?;
+        if url.scheme() != "http" && url.scheme() != "https" {
+            return Err(coded_error(
+                "E_PERMISSION_DENIED",
+                "media.stream 仅允许 http(s) 地址",
+            ));
+        }
+        if !net_host_allowed(&session.manifest.net, &url) {
+            return Err(coded_error(
+                "E_PERMISSION_DENIED",
+                format!(
+                    "流地址不在 net 白名单内: {}",
+                    url.host_str().unwrap_or("?")
+                ),
+            ));
+        }
+
+        // 合并请求头：插件自定义头（过滤宿主控制头）+ 会话 Cookie 容器。
+        let mut headers: Vec<(String, String)> = Vec::new();
+        if let Some(map) = source.get("headers").and_then(Value::as_object) {
+            for (name, value) in map {
+                let lower = name.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "host"
+                        | "cookie"
+                        | "content-length"
+                        | "connection"
+                        | "transfer-encoding"
+                        | "upgrade"
+                        | "expect"
+                        | "proxy-connection"
+                ) {
+                    continue;
+                }
+                let Some(value) = value.as_str() else {
+                    return Err(coded_error(
+                        "E_INVALID_ARGUMENT",
+                        format!("请求头 {name} 的值必须是字符串"),
+                    ));
+                };
+                headers.push((name.clone(), value.to_string()));
+            }
+        }
+        if let Some(referer) = source.get("referer").and_then(Value::as_str) {
+            if !referer.trim().is_empty() {
+                headers.push(("Referer".to_string(), referer.trim().to_string()));
+            }
+        }
+        if let Some(ua) = source.get("userAgent").and_then(Value::as_str) {
+            if !ua.trim().is_empty() {
+                headers.push(("User-Agent".to_string(), ua.trim().to_string()));
+            }
+        }
+        // 登录态由宿主容器注入，覆盖插件可能伪造的 Cookie。
+        if let Some(cookie) = session.cookie_jar.header_for(&url) {
+            headers.retain(|(name, _)| name.to_ascii_lowercase() != "cookie");
+            headers.push(("Cookie".to_string(), cookie));
+        }
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let expires_at = now + Self::STREAM_TOKEN_TTL_MS;
+
+        // HLS 源交给 HlsProxy（清单/分片重写 + 缓存 + Range）；普通直链走 /stream 流式转发。
+        let is_hls = crate::hls_proxy::is_hls_url(raw_url);
+        let (token_id, proxy_url) = if is_hls {
+            let created = hls
+                .create_session_with_meta(raw_url, &headers, None)
+                .map_err(|err| coded_error("E_INTERNAL", format!("创建流代理失败: {err}")))?;
+            (created.id.clone(), created.url)
+        } else {
+            let id = next_token();
+            let base = vbox_core::proxy::local_base()
+                .ok_or_else(|| coded_error("E_NOT_READY", "本地服务尚未就绪"))?;
+            let url = format!("{}/stream/{id}", base.trim_end_matches('/'));
+            (id, url)
+        };
+        self.runtime.put_stream_token(
+            token_id.clone(),
+            session_id.to_string(),
+            expires_at,
+            if is_hls { proxy_url.clone() } else { raw_url.to_string() },
+            if is_hls { Vec::new() } else { headers },
+            is_hls,
+        );
+
+        Ok(json!({
+            "url": proxy_url,
+            "sessionId": token_id,
+            "expiresAt": expires_at,
+        }))
+    }
+
+    /// 释放流令牌。HLS 令牌同时关闭对应 HlsProxy 会话；直链令牌只失效令牌。
+    /// 只能释放本插件会话签发的令牌。
+    pub fn stream_release(
+        &self,
+        session_id: &str,
+        token_id: &str,
+        hls: &Arc<crate::hls_proxy::HlsProxy>,
+    ) -> Result<(), String> {
+        // 先校验归属并取出令牌（失败时不关闭任何会话）。
+        let token = self.runtime.take_stream_token(token_id, session_id)?;
+        if token.local_hls {
+            hls.close_session(token_id);
+        }
+        Ok(())
+    }
 }
 
 /* ---------------- Tauri 命令 ---------------- */
@@ -2289,6 +2797,26 @@ pub async fn ext_dev_pick_dir() -> Result<Option<String>, String> {
     .map_err(|err| format!("选择插件目录失败: {err}"))?
 }
 
+/// 打开原生目录选择框（可多选），返回所选目录路径列表（取消返回空列表）。
+#[tauri::command]
+pub async fn ext_dev_pick_dirs() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = rfd::FileDialog::new()
+            .set_title("选择应用插件开发目录（可多选）")
+            .pick_folders();
+        Ok(picked
+            .map(|paths| {
+                paths
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default())
+    })
+    .await
+    .map_err(|err| format!("选择插件目录失败: {err}"))?
+}
+
 /// 登记或更新本地开发插件目录；dev_server 可覆盖清单中的 `dev.url`。
 #[tauri::command]
 pub async fn ext_dev_open(
@@ -2386,6 +2914,115 @@ pub fn ext_storage_clear(store: State<'_, ExtStore>, sid: String) -> Result<(), 
 #[tauri::command]
 pub fn ext_storage_keys(store: State<'_, ExtStore>, sid: String) -> Result<Vec<String>, String> {
     store.storage_keys(&sid)
+}
+
+/// 为应用插件签发带登录态的流代理地址（复用 HlsProxy 边下边播会话）。
+#[tauri::command]
+pub fn ext_media_stream(
+    store: State<'_, ExtStore>,
+    hls: State<'_, Arc<crate::hls_proxy::HlsProxy>>,
+    sid: String,
+    source: Value,
+) -> Result<Value, String> {
+    store.stream_open(&sid, &source, &hls)
+}
+
+/// 释放流令牌并关闭对应 HlsProxy 会话（仅本插件会话签发的令牌可释放）。
+#[tauri::command]
+pub fn ext_media_stream_release(
+    store: State<'_, ExtStore>,
+    hls: State<'_, Arc<crate::hls_proxy::HlsProxy>>,
+    sid: String,
+    token: String,
+) -> Result<(), String> {
+    store.stream_release(&sid, &token, &hls)
+}
+
+/// 查询插件登录态（只返回是否登录，不含 Cookie 明文）。
+#[tauri::command]
+pub fn ext_auth_status(store: State<'_, ExtStore>, sid: String) -> Result<Value, String> {
+    store.auth_status(&sid)
+}
+
+/// 退出插件登录态：清空该插件隔离的 Cookie 容器。
+#[tauri::command]
+pub fn ext_auth_logout(store: State<'_, ExtStore>, sid: String) -> Result<(), String> {
+    store.auth_logout(&sid)
+}
+
+/// 打开独立登录 WebView，等待登录成功后把 Cookie 写入该插件的 Cookie 容器。
+///
+/// `options` 可含：
+/// - `url`：登录页地址（必须命中该插件 net 白名单）；
+/// - `readyCookie`：判定登录成功的 Cookie 名，默认 `sessionid`；
+/// - `timeoutSecs`：等待秒数，默认 180，范围 30–900。
+///
+/// 返回 `true` 表示登录成功并已导入 Cookie，`false` 表示用户取消；不含 Cookie 明文。
+#[tauri::command]
+pub async fn ext_auth_open_login(
+    app: AppHandle,
+    store: State<'_, ExtStore>,
+    sid: String,
+    options: Value,
+) -> Result<bool, String> {
+    let session = store.auth_session(&sid)?;
+    let raw_url = options
+        .get("url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if raw_url.is_empty() {
+        return Err(coded_error("E_INVALID_ARGUMENT", "缺少登录地址 url"));
+    }
+    let url = store.validate_login_url(&session, raw_url)?;
+    let ready_cookie = options
+        .get("readyCookie")
+        .and_then(Value::as_str)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("sessionid")
+        .trim()
+        .to_ascii_lowercase();
+    let timeout_secs = options
+        .get("timeoutSecs")
+        .and_then(Value::as_u64)
+        .unwrap_or(180)
+        .clamp(30, 900);
+
+    let label = format!("ext-login-{}", next_token());
+    let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.clone()))
+        .title("账号登录")
+        .inner_size(520.0, 720.0)
+        .build()
+        .map_err(|err| format!("打开登录窗口失败: {err}"))?;
+
+    let window_handle = window.clone();
+    let jar = session.cookie_jar.clone();
+    let poll = tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
+        loop {
+            std::thread::sleep(Duration::from_millis(800));
+            // 用户关闭窗口 → 取消。
+            let cookies = match window_handle.cookies() {
+                Ok(cookies) => cookies,
+                Err(_) => return Ok(false),
+            };
+            if cookies
+                .iter()
+                .any(|cookie| cookie.name().eq_ignore_ascii_case(&ready_cookie))
+            {
+                jar.import_cookies(cookies, &url);
+                return Ok(true);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(format!("等待登录超时（{timeout_secs} 秒）"));
+            }
+        }
+    })
+    .await
+    .map_err(|err| format!("登录任务失败: {err}"))?;
+
+    let _ = window.close();
+    poll
 }
 
 /* ---------------- 校验 ---------------- */
@@ -3088,6 +3725,157 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         TempDir(base)
+    }
+
+    #[test]
+    fn cookie_jar_matches_domain_and_persists_session_cookies() {
+        use reqwest::cookie::CookieStore as _;
+
+        let dir = temp_dir("cookies");
+        let path = dir.0.join("cookies.json");
+        let douyin = Url::parse("https://www.douyin.com/aweme/v1/web/me/").unwrap();
+        let other = Url::parse("https://example.com/").unwrap();
+
+        let jar = PluginCookieJar::load(path.clone());
+        assert!(jar.is_empty());
+
+        // 不带 Expires 的会话 Cookie 必须也能持久化（抖音 sessionid 就是这种）。
+        let set_cookie = reqwest::header::HeaderValue::from_static(
+            "sessionid=abc123; Domain=.douyin.com; Path=/; HttpOnly",
+        );
+        jar.set_cookies(&mut [&set_cookie].into_iter(), &douyin);
+        assert!(!jar.is_empty());
+        assert_eq!(
+            jar.header_for(&douyin).as_deref(),
+            Some("sessionid=abc123")
+        );
+        assert_eq!(jar.header_for(&other), None);
+
+        // 跨实例重新加载：会话 Cookie 仍在。
+        let reloaded = PluginCookieJar::load(path);
+        assert_eq!(
+            reloaded.header_for(&douyin).as_deref(),
+            Some("sessionid=abc123")
+        );
+
+        reloaded.clear();
+        assert!(PluginCookieJar::load(dir.0.join("cookies.json")).is_empty());
+    }
+
+    #[test]
+    fn image_cookie_header_checks_whitelist_and_returns_session_cookie() {
+        use reqwest::cookie::CookieStore as _;
+
+        let dir = temp_dir("img-cookie-auth");
+        let runtime = ExtRuntime::new();
+        runtime.set_cookie_roots(dir.0.join("data"), dir.0.join("dev"));
+        let manifest: ExtManifest = serde_json::from_str(&manifest_json(
+            "com.example.douyin",
+            "1.0.0",
+            &["media"],
+            &["*.douyincdn.com"],
+        ))
+        .unwrap();
+        let info = runtime
+            .create_session(
+                "img-auth-key".to_string(),
+                dir.0.clone(),
+                manifest,
+                false,
+                None,
+            )
+            .unwrap();
+        let sid = info.session_id;
+        let img = "https://p3.douyincdn.com/view/obj/abc.jpg";
+
+        // 空容器：白名单内但无 Cookie → Ok(None)
+        assert_eq!(runtime.image_cookie_header(&sid, img).unwrap(), None);
+
+        // 往会话 Cookie 容器塞一个仅对该 CDN 生效的会话 Cookie。
+        let session = runtime.session(&sid).unwrap();
+        let set_cookie = reqwest::header::HeaderValue::from_static(
+            "sessionid=xyz; Domain=.douyincdn.com; Path=/; HttpOnly",
+        );
+        session
+            .cookie_jar
+            .set_cookies(&mut [&set_cookie].into_iter(), &Url::parse(img).unwrap());
+
+        // 白名单内 → 返回会话 Cookie（宿主代理会用，不返回插件 JS）。
+        assert_eq!(
+            runtime.image_cookie_header(&sid, img).unwrap().as_deref(),
+            Some("sessionid=xyz")
+        );
+
+        // 白名单外 → Err（宿主代理回 403）。
+        assert!(runtime
+            .image_cookie_header(&sid, "https://evil.example.com/a.jpg")
+            .is_err());
+
+        // 未知会话 → Err。
+        assert!(runtime
+            .image_cookie_header("missing-sid", img)
+            .is_err());
+    }
+
+    #[test]
+    fn cookie_roots_are_isolated_per_plugin() {
+        let dir = temp_dir("cookie-roots");
+        let runtime = ExtRuntime::new();
+        runtime.set_cookie_roots(dir.0.join("data"), dir.0.join("dev"));
+        let stable = runtime.cookie_path("plugin-key", "com.example.douyin", false);
+        let dev = runtime.cookie_path("dev-key", "com.example.douyin", true);
+        assert!(stable.ends_with("data/com.example.douyin/cookies.json"));
+        assert!(dev.ends_with("dev/dev-key/cookies.json"));
+        assert_ne!(stable, dev);
+    }
+
+    #[test]
+    fn stream_tokens_are_scoped_and_expire() {
+        let runtime = ExtRuntime::new();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let put = |id: &str, sid: &str, exp: u128| {
+            runtime.put_stream_token(
+                id.into(),
+                sid.into(),
+                exp,
+                "https://cdn.example.com/v.mp4".into(),
+                Vec::new(),
+                false,
+            );
+        };
+
+        put("tok-a", "sid-a", now + 60_000);
+        // 归属正确、未过期 → 校验通过并消费。
+        let token = runtime.take_stream_token("tok-a", "sid-a").unwrap();
+        assert!(!token.local_hls);
+        // 重复释放 → 不存在。
+        assert!(runtime.take_stream_token("tok-a", "sid-a").is_err());
+
+        put("tok-b", "sid-b", now + 60_000);
+        // 其它会话不能释放别人的令牌。
+        assert!(runtime.take_stream_token("tok-b", "attacker").is_err());
+        // 校验失败不应消费令牌；归属正确仍可释放。
+        assert!(runtime.take_stream_token("tok-b", "sid-b").is_ok());
+
+        // 过期令牌视为不存在。
+        put("tok-old", "sid-c", now - 1);
+        assert!(runtime.take_stream_token("tok-old", "sid-c").is_err());
+
+        // 直链令牌可被 /stream 读取；HLS 令牌不可。
+        put("tok-direct", "sid-d", now + 60_000);
+        let info = runtime.direct_stream_info("tok-direct").unwrap();
+        assert_eq!(info.0, "https://cdn.example.com/v.mp4");
+        assert!(runtime.direct_stream_info("missing").is_none());
+
+        // 关闭会话会清理该 sid 的全部令牌，且不误伤其它会话。
+        put("tok-e", "sid-e", now + 60_000);
+        put("tok-f", "sid-e", now + 60_000);
+        runtime.close_session("sid-e");
+        assert!(runtime.take_stream_token("tok-e", "sid-e").is_err());
+        assert!(runtime.take_stream_token("tok-f", "sid-e").is_err());
     }
 
     fn manifest_json(

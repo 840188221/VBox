@@ -26,11 +26,14 @@
   var appliedTokens = new Set()
   var CAPABILITIES = [
     'net',
+    'crypto',
     'media.image',
+    'media.stream',
     'player.overlay',
     'player.embed',
     'download',
     'storage',
+    'auth.login',
     'ui',
     'log',
     'theme',
@@ -284,6 +287,7 @@
               bodyEncoding: encoded.bodyEncoding,
               timeoutMs: req.timeoutMs || 15000,
               responseType: responseType,
+              redirect: req.redirect === 'manual' ? 'manual' : 'follow',
             },
           })
         })
@@ -338,7 +342,19 @@
       if (!supports('media.stream')) {
         return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 media.stream'))
       }
-      return rpc('media.stream', { source: normalizeMediaSource(source) })
+      return rpc('media.stream', { source: normalizeMediaSource(source) }).then(function (result) {
+        var released = false
+        var token = result && result.sessionId ? result.sessionId : ''
+        return {
+          url: result ? result.url : '',
+          expiresAt: result ? result.expiresAt : 0,
+          release: function () {
+            if (released || !token) return Promise.resolve()
+            released = true
+            return rpc('media.streamRelease', { sessionId: token })
+          },
+        }
+      })
     },
   }
 
@@ -592,6 +608,7 @@
           referer: value.referer || undefined,
           userAgent: value.userAgent || undefined,
           title: value.title || undefined,
+          decryptKey: typeof value.decryptKey === 'string' ? value.decryptKey : undefined,
           startSec: value.startSec === undefined ? 0 : Number(value.startSec) || 0,
           subtitles: Array.isArray(value.subtitles) ? value.subtitles : [],
         },
@@ -674,13 +691,51 @@
   }
 
   var auth = {
+    /** 打开登录窗口，Promise  resolves { success: boolean }。Cookie 由宿主隔离保存，插件读不到明文。 */
     openLogin: function (options) {
       if (!supports('auth.login')) {
         return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 auth.login'))
       }
-      return rpc('auth.openLogin', { options: options || {} }).then(function () {})
+      return rpc('auth.openLogin', { options: options || {} })
+    },
+    /** 查询是否已登录：resolves { loggedIn: boolean }。 */
+    status: function () {
+      if (!supports('auth.login')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 auth.login'))
+      }
+      return rpc('auth.status', {})
+    },
+    /** 退出登录，清空本插件的 Cookie 容器。 */
+    logout: function () {
+      if (!supports('auth.login')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 auth.login'))
+      }
+      return rpc('auth.logout', {}).then(function () {})
     },
   }
+
+  var cryptoImpl = window.__VBOX_CRYPTO_IMPL__ || null
+  var crypto = cryptoImpl
+    ? Object.freeze({
+        Buffer: cryptoImpl.Buffer,
+        md5: cryptoImpl.md5,
+        sha256: cryptoImpl.sha256,
+        sha512: cryptoImpl.sha512,
+        sm3: cryptoImpl.sm3,
+        aesCbcEncryptNoPad: cryptoImpl.aesCbcEncryptNoPad,
+        aesCbcDecryptNoPad: cryptoImpl.aesCbcDecryptNoPad,
+        gzipSync: cryptoImpl.gzipSync,
+        gunzipSync: cryptoImpl.gunzipSync,
+        randomBytes: cryptoImpl.randomBytes,
+        base64Encode: cryptoImpl.base64Encode,
+        base64Decode: cryptoImpl.base64Decode,
+        hexEncode: cryptoImpl.hexEncode,
+        hexDecode: cryptoImpl.hexDecode,
+        uuid: cryptoImpl.uuid,
+        le32: cryptoImpl.le32,
+        parseExactJSON: cryptoImpl.parseExactJSON,
+      })
+    : null
 
   var ui = {
     toast: function (message, options) {
@@ -752,6 +807,7 @@
       ui: ui,
       log: log,
       net: net,
+      crypto: crypto,
       media: media,
       player: player,
       download: download,

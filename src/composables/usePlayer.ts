@@ -312,6 +312,7 @@ export function usePlayer() {
     startSec?: number,
     mediaInfo?: DownloadFileInfo | null,
     forceDirect?: boolean,
+    decryptKey?: string,
   ): Promise<void> {
     // 浏览器预览没有原生窗口：保留 idle，由 PlayerPane 展示占位说明
     // （Tauri mock 演示模式下 demoMode 同样为 true，但播放走真实 mpv，不能在这里拦）
@@ -337,7 +338,7 @@ export function usePlayer() {
       error: '',
     })
     try {
-      await api.playerOpen(url, headers, startSec, mediaInfo ?? undefined, forceDirect)
+      await api.playerOpen(url, headers, startSec, mediaInfo ?? undefined, forceDirect, decryptKey)
     } catch (e) {
       fail(e)
     }

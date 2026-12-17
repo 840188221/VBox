@@ -128,6 +128,8 @@ function enqueuePlayerOp<T>(operation: () => Promise<T> | T): Promise<T> {
 
 const downloads = new Map<string, PluginDownloadEntry>()
 let downloadTimer: number | undefined
+/** 防止同一会话并发打开多个登录窗口。 */
+let authLoginPending = false
 
 const entryPath = computed(() => {
   const current = session.value
@@ -686,6 +688,7 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
   }
   const options = asRecord(params.options) ?? {}
   const embedded = options.embedded === true
+  const decryptKey = asString(source?.decryptKey) || undefined
   if (activeHandle) await stopPluginPlayback(true)
   const handle: PlayerHandle = {
     id: `ph-${++handleSeq}`,
@@ -720,7 +723,7 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     } catch {
       // 原生窗口尚未就绪时由状态流程兜底
     }
-    handle.ready = embeddedPlayer.open(url, buildPlayHeaders(source), startSec).then(
+    handle.ready = embeddedPlayer.open(url, buildPlayHeaders(source), startSec, null, false, decryptKey).then(
       () => {
         void applyVolume()
       },
@@ -743,7 +746,7 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     overlayVisible.value = false
     throw rpcError('E_INTERNAL', '播放器组件未就绪')
   }
-  handle.ready = pane.open(url, buildPlayHeaders(source), startSec, {}).then(
+  handle.ready = pane.open(url, buildPlayHeaders(source), startSec, { decryptKey }).then(
     () => {
       void applyVolume()
     },
@@ -980,7 +983,8 @@ function buildImageProxy(params: Record<string, unknown>): string {
   }
   const base = localBase.value
   if (!base) throw rpcError('E_NOT_READY', '本地服务尚未启动')
-  const query = new URLSearchParams({ url })
+  const current = requireSession()
+  const query = new URLSearchParams({ url, sid: current.sessionId })
   const headers = asRecord(source.headers)
   const referer =
     asString(source.referer) ||
@@ -993,6 +997,31 @@ function buildImageProxy(params: Record<string, unknown>): string {
   if (referer) query.set('ref', referer)
   if (userAgent) query.set('ua', userAgent)
   return `${base}/img?${query.toString()}`
+}
+
+async function handleMediaStream(params: Record<string, unknown>) {
+  requirePermission('media')
+  const source = asRecord(params.source)
+  const url = asString(source?.url)
+  if (!source || !/^https?:\/\//i.test(url)) {
+    throw rpcError('E_INVALID_ARGUMENT', 'media.stream 需要有效的 URL')
+  }
+  const current = requireSession()
+  const result = await api.appPluginMediaStream(current.sessionId, source)
+  return {
+    url: result.url,
+    sessionId: result.sessionId,
+    expiresAt: result.expiresAt,
+  }
+}
+
+async function handleMediaStreamRelease(params: Record<string, unknown>) {
+  requirePermission('media')
+  const token = asString(params.sessionId)
+  if (!token) throw rpcError('E_INVALID_ARGUMENT', 'media.stream release 需要 sessionId')
+  const current = requireSession()
+  await api.appPluginMediaStreamRelease(current.sessionId, token)
+  return undefined
 }
 
 async function handleUiCall(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -1048,7 +1077,9 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
     case 'media.image':
       return buildImageProxy(params)
     case 'media.stream':
-      throw rpcError('E_NOT_SUPPORTED', '媒体流代理尚未开放（规划中）')
+      return handleMediaStream(params)
+    case 'media.streamRelease':
+      return handleMediaStreamRelease(params)
     case 'player.play':
       return handlePlayerPlay(params)
     case 'player.scroll':
@@ -1083,8 +1114,25 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
       return undefined
     case 'storage.keys':
       return api.appPluginStorageKeys(current.sessionId)
-    case 'auth.openLogin':
-      throw rpcError('E_NOT_SUPPORTED', '账号登录桥尚未开放（规划中）')
+    case 'auth.openLogin': {
+      requirePermission('auth')
+      if (authLoginPending) throw rpcError('E_BUSY', '已有登录窗口正在进行中')
+      const options = asRecord(params.options) ?? {}
+      authLoginPending = true
+      try {
+        const ok = await api.appPluginAuthOpenLogin(current.sessionId, options)
+        return { success: ok }
+      } finally {
+        authLoginPending = false
+      }
+    }
+    case 'auth.status':
+      requirePermission('auth')
+      return api.appPluginAuthStatus(current.sessionId)
+    case 'auth.logout':
+      requirePermission('auth')
+      await api.appPluginAuthLogout(current.sessionId)
+      return undefined
     case 'ui.toast':
     case 'ui.confirm':
     case 'ui.copyText':

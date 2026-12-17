@@ -5619,6 +5619,8 @@ dependencies = [
  "block2",
  "cbc",
  "cipher",
+ "cookie",
+ "cookie_store",
  "fs2",
  "hex",
  "md5",

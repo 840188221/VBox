@@ -910,7 +910,7 @@
               return tryStep('media.image', demoMediaImage)
             })
             .then(function () {
-              return tryStep('media.stream（规划中）', demoMediaStream, true)
+              return tryStep('media.stream', demoMediaStream)
             })
             .then(function () {
               $('storage-value').value = '你好，VBox'

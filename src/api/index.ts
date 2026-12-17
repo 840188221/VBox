@@ -621,9 +621,10 @@ export async function playerOpen(
   startSec?: number,
   mediaInfo?: DownloadFileInfo,
   forceDirect?: boolean,
+  decryptKey?: string,
 ): Promise<void> {
   if (!isTauri) return
-  await core.playerOpen({ url, headers, startSec, mediaInfo, forceDirect })
+  await core.playerOpen({ url, headers, startSec, mediaInfo, forceDirect, decryptKey })
 }
 
 export async function playerClose(): Promise<void> {
@@ -1010,6 +1011,11 @@ export function appPluginDevPickDir(): Promise<string | null> {
   return core.extDevPickDir()
 }
 
+export function appPluginDevPickDirs(): Promise<string[]> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extDevPickDirs()
+}
+
 export function appPluginDevOpen(
   path: string,
   devServer?: string | null,
@@ -1075,6 +1081,43 @@ export function appPluginStorageClear(sid: string): Promise<void> {
 export function appPluginStorageKeys(sid: string): Promise<string[]> {
   if (demoMode) return pluginRuntimeUnavailable()
   return core.extStorageKeys(sid)
+}
+
+export interface AppPluginMediaStream {
+  url: string
+  sessionId: string
+  expiresAt: number
+}
+
+export function appPluginMediaStream(
+  sid: string,
+  source: Record<string, unknown>,
+): Promise<AppPluginMediaStream> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extMediaStream(sid, source)
+}
+
+export function appPluginMediaStreamRelease(sid: string, token: string): Promise<void> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extMediaStreamRelease(sid, token)
+}
+
+export function appPluginAuthStatus(sid: string): Promise<{ loggedIn: boolean }> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extAuthStatus(sid)
+}
+
+export function appPluginAuthLogout(sid: string): Promise<void> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extAuthLogout(sid)
+}
+
+export function appPluginAuthOpenLogin(
+  sid: string,
+  options: Record<string, unknown>,
+): Promise<boolean> {
+  if (demoMode) return pluginRuntimeUnavailable()
+  return core.extAuthOpenLogin(sid, options)
 }
 
 /* ---------------- 播放缓存保留策略 ---------------- */

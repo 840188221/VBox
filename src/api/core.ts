@@ -318,6 +318,11 @@ export interface PlayerOpenParams {
   mediaInfo?: DownloadFileInfo
   /** true = 不创建 HLS 代理（离线 m3u8 直接由本地服务提供） */
   forceDirect?: boolean
+  /**
+   * 按源解密密钥（base64）。供具备解密能力的插件/未来本地解密代理使用；
+   * 宿主 mpv 不保证直接消费该字段，仅随播放源保留。
+   */
+  decryptKey?: string
 }
 
 // 打开直链（后端会替换当前媒体）
@@ -328,6 +333,7 @@ export function playerOpen(params: PlayerOpenParams) {
     startSec: params.startSec,
     mediaInfo: params.mediaInfo,
     forceDirect: params.forceDirect,
+    decryptKey: params.decryptKey,
   })
 }
 // 关闭并释放播放器
@@ -469,6 +475,11 @@ export function extDevPickDir() {
   return invoke<string | null>('ext_dev_pick_dir')
 }
 
+/** 选择本地目录（可多选），返回路径列表；取消返回空数组 */
+export function extDevPickDirs() {
+  return invoke<string[]>('ext_dev_pick_dirs')
+}
+
 /** 按路径登记或更新开发插件（目录内需要有 plugin.json；devServer 可覆盖清单 dev.url） */
 export function extDevOpen(path: string, devServer?: string | null) {
   return invoke<ExtDevSessionInfo>('ext_dev_open', { path, devServer: devServer ?? null })
@@ -525,6 +536,37 @@ export function extStorageClear(sid: string) {
 /** 列出插件私有存储的全部键 */
 export function extStorageKeys(sid: string) {
   return invoke<string[]>('ext_storage_keys', { sid })
+}
+
+export interface ExtMediaStream {
+  url: string
+  sessionId: string
+  expiresAt: number
+}
+
+/** 为插件签发带登录态的流代理地址 */
+export function extMediaStream(sid: string, source: Record<string, unknown>) {
+  return invoke<ExtMediaStream>('ext_media_stream', { sid, source })
+}
+
+/** 释放插件流令牌并关闭对应会话 */
+export function extMediaStreamRelease(sid: string, token: string) {
+  return invoke<void>('ext_media_stream_release', { sid, token })
+}
+
+/** 查询插件登录态（仅返回是否登录） */
+export function extAuthStatus(sid: string) {
+  return invoke<{ loggedIn: boolean }>('ext_auth_status', { sid })
+}
+
+/** 退出插件登录态（清空该插件的 Cookie 容器） */
+export function extAuthLogout(sid: string) {
+  return invoke<void>('ext_auth_logout', { sid })
+}
+
+/** 打开登录窗口，成功后把 Cookie 写入该插件容器；返回是否登录成功 */
+export function extAuthOpenLogin(sid: string, options: Record<string, unknown>) {
+  return invoke<boolean>('ext_auth_open_login', { sid, options })
 }
 // 上报视频区域矩形（物理像素，相对窗口客户区）
 export function playerSetRect(rect: { x: number; y: number; width: number; height: number }) {

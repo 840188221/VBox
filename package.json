@@ -14,6 +14,7 @@
     "tauri": "node scripts/clean-artifacts.mjs --quick && tauri",
     "tauri:build": "node scripts/clean-artifacts.mjs --quick && node scripts/build.mjs",
     "tauri:mock": "node scripts/tauri-mock.mjs",
+    "build:plugin-crypto": "node scripts/build-plugin-crypto.mjs",
     "clean": "node scripts/clean-artifacts.mjs --deep",
     "clean:quick": "node scripts/clean-artifacts.mjs --quick --force",
     "clean:dry": "node scripts/clean-artifacts.mjs --dry-run"
@@ -32,9 +33,14 @@
     "vue-router": "^4.4.0"
   },
   "devDependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
     "@tauri-apps/cli": "^2.0.0",
     "@types/node": "^22.0.0",
     "@vitejs/plugin-vue": "^6.0.0",
+    "buffer": "^6.0.3",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
     "sass": "^1.106.1",
     "typescript": "~6.0.0",
     "vite": "^8.0.0",

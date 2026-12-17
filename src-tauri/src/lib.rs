@@ -179,6 +179,7 @@ fn schedule_test_video(app: tauri::AppHandle) {
                 Some(0.0),
                 None,
                 Some(true),
+                None,
             ));
             if let Err(err) = result {
                 eprintln!("[vbox] 测试视频第 {attempt} 次打开失败: {err}");
@@ -550,6 +551,7 @@ pub fn run() {
             app_plugins::ext_session_close,
             app_plugins::ext_dev_overview,
             app_plugins::ext_dev_pick_dir,
+            app_plugins::ext_dev_pick_dirs,
             app_plugins::ext_dev_open,
             app_plugins::ext_dev_set_server,
             app_plugins::ext_dev_set_enabled,
@@ -561,6 +563,11 @@ pub fn run() {
             app_plugins::ext_storage_remove,
             app_plugins::ext_storage_clear,
             app_plugins::ext_storage_keys,
+            app_plugins::ext_media_stream,
+            app_plugins::ext_media_stream_release,
+            app_plugins::ext_auth_status,
+            app_plugins::ext_auth_logout,
+            app_plugins::ext_auth_open_login,
             player::player_set_audio_track,
             player::player_set_subtitle_track,
             player::player_add_subtitle,
