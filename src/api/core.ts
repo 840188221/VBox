@@ -922,6 +922,11 @@ export function windowBackdrop() {
   return invoke<boolean>('window_backdrop')
 }
 
+// 运行时开关原生毛玻璃：主动重设 DWM backdrop，避免仅靠 CSS 切换后整页发灰
+export function windowSetAcrylic(enabled: boolean) {
+  return invoke<boolean>('window_set_acrylic', { enabled })
+}
+
 /* ---------------- 本地媒体 ---------------- */
 
 // 本地媒体 HTTP 地址（支持 Range，供 mpv 按需读取）

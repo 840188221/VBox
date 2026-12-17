@@ -112,13 +112,15 @@ export function usePlayerChrome(options: {
    */
   function markSurfaceOwned() {
     if (!isTauri) return
-    // Windows 上 mpv 仍画在主窗口原生表面，由透明 WebView 的挖洞露出视频；
-    // 现在保留外壳的亚克力透明效果，不再切换成不透明主题色。
-    if (/Windows/i.test(navigator.userAgent)) {
-      document.documentElement.classList.remove('player-shell-solid')
-      return
-    }
+    // mpv 接管主窗口表面后，透明 WebView 的亚克力区域会透出 mpv 的黑色底，
+    // Windows 也必须切到不透明主题色，否则整个应用像蒙了一层灰/黑 mask。
     document.documentElement.classList.add('player-shell-solid')
+  }
+
+  /** 离开播放器后恢复亚克力外壳。 */
+  function clearSurfaceOwned() {
+    if (!isTauri) return
+    document.documentElement.classList.remove('player-shell-solid')
   }
 
   function clearBorderlessTimers() {
@@ -419,6 +421,7 @@ export function usePlayerChrome(options: {
     void setVisible(false)
     stopRectSync()
     clearFullscreenSyncTimers()
+    clearSurfaceOwned()
   })
 
   /* ---------------- 控制条 / 顶部信息条显隐 ---------------- */
@@ -664,5 +667,6 @@ export function usePlayerChrome(options: {
     onOverlayDblClick,
     prepareRelease,
     markSurfaceOwned,
+    clearSurfaceOwned,
   }
 }

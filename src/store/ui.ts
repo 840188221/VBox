@@ -2,6 +2,7 @@
 // 主题 class 的取值完全对齐 src/styles/theme.scss（听墨桌面端主题移植）：
 //   html.theme-<亮色主题>   /   html.dark.theme-<暗色主题>
 import { defineStore } from 'pinia'
+import { windowSetAcrylic } from '@/api'
 import type { ThemeHue, ThemeMode, ToastLevel, ToastMessage, UiPersist } from '@/types'
 
 const STORAGE_KEY = 'vbox.ui'
@@ -205,7 +206,11 @@ export const useUiStore = defineStore('ui', {
 
     /** 把亚克力开关同步到 <html>（acrylic-on 同时决定外壳与卡片半透明背景） */
     applyAcrylic() {
-      document.documentElement.classList.toggle('acrylic-on', this.acrylic)
+      const on = this.acrylic
+      document.documentElement.classList.toggle('acrylic-on', on)
+      // 同步原生 DWM backdrop：启动时关闭、运行中再打开必须重新 apply 一次，
+      // 否则 WebView2 会停在启动时的不透明合成状态，整页像蒙了一层灰。
+      void windowSetAcrylic(on)
     },
 
     /** 亚克力效果总开关 */

@@ -5707,6 +5707,7 @@ dependencies = [
  "libc",
  "serde",
  "thiserror 1.0.69",
+ "vbox_video",
 ]
 
 [[package]]

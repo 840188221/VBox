@@ -7,6 +7,7 @@ description = "VBox 播放内核：libmpv 薄封装（兼容 TVBox 播放页直�
 [dependencies]
 thiserror = "1"
 serde = { version = "1", features = ["derive"] }
+vbox_video = { path = "../vbox_video" }
 # libmpv 通过运行时 LoadLibrary/dlopen 动态加载（见 src/ffi.rs），不需要链接期 import library。
 
 # macOS / Linux 用 dlopen 动态加载 libmpv.dylib / libmpv.so

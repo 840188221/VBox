@@ -400,7 +400,7 @@ pub fn run() {
                 .get_webview_window("main")
                 .map(|window| window_effect::apply(&window))
                 .unwrap_or(false);
-            app.manage(window_effect::WindowBackdrop { acrylic });
+            app.manage(window_effect::WindowBackdrop::new(acrylic));
 
             // 兜底：窗口以 `visible: false` 创建，首屏绘制后由前端 `show()`；
             // 若前端始终加载失败，8 秒后强制显示，避免只有进程没有窗口。
@@ -418,6 +418,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             window_effect::window_backdrop,
+            window_effect::window_set_acrylic,
             // 应用更新：检查 / 后台下载 / 跨启动安装
             app_update::update_cached,
             app_update::update_check,

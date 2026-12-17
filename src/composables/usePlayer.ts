@@ -126,6 +126,109 @@ function pageScrollWrap(el: HTMLElement): HTMLElement | null {
   return el.closest<HTMLElement>('.page-scroll')?.querySelector<HTMLElement>('.el-scrollbar__wrap') ?? null
 }
 
+/** 把一组点格式化成 polygon() 里的坐标串（用于带圆角的内洞路径，支持单角半径）。 */
+function roundedHolePoints(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radii: number | { tl: number; tr: number; br: number; bl: number },
+): string {
+  const fmt = (value: number) => `${Math.round(value * 100) / 100}px`
+  const raw =
+    typeof radii === 'number'
+      ? { tl: radii, tr: radii, br: radii, bl: radii }
+      : radii
+  const clampR = (value: number) =>
+    Math.max(0, Math.min(Number.isFinite(value) ? value : 0, width / 2, height / 2))
+  const tl = clampR(raw.tl)
+  const tr = clampR(raw.tr)
+  const br = clampR(raw.br)
+  const bl = clampR(raw.bl)
+  const points: string[] = []
+  const push = (px: number, py: number) => points.push(`${fmt(px)} ${fmt(py)}`)
+  if (tl < 0.01 && tr < 0.01 && br < 0.01 && bl < 0.01) {
+    push(x, y)
+    push(x + width, y)
+    push(x + width, y + height)
+    push(x, y + height)
+    return points.join(', ')
+  }
+  const segments = 6
+  // 顶边 → 右上角
+  push(x + tl, y)
+  push(x + width - tr, y)
+  for (let i = 1; i <= segments; i++) {
+    const a = -Math.PI / 2 + (Math.PI / 2) * (i / segments)
+    push(x + width - tr + Math.cos(a) * tr, y + tr + Math.sin(a) * tr)
+  }
+  // 右边 → 右下角
+  push(x + width, y + height - br)
+  for (let i = 1; i <= segments; i++) {
+    const a = (Math.PI / 2) * (i / segments)
+    push(x + width - br + Math.cos(a) * br, y + height - br + Math.sin(a) * br)
+  }
+  // 底边 → 左下角
+  push(x + bl, y + height)
+  for (let i = 1; i <= segments; i++) {
+    const a = Math.PI / 2 + (Math.PI / 2) * (i / segments)
+    push(x + bl + Math.cos(a) * bl, y + height - bl + Math.sin(a) * bl)
+  }
+  // 左边 → 左上角
+  push(x, y + tl)
+  for (let i = 1; i <= segments; i++) {
+    const a = Math.PI + (Math.PI / 2) * (i / segments)
+    push(x + tl + Math.cos(a) * tl, y + tl + Math.sin(a) * tl)
+  }
+  return points.join(', ')
+}
+
+/** 被可视区域裁掉的边不再保留圆角（圆角只在元素原始四角上出现）。 */
+function cornerRadii(
+  full: { x: number; y: number; width: number; height: number },
+  clip: { x: number; y: number; width: number; height: number },
+  radius: number,
+): { tl: number; tr: number; br: number; bl: number } {
+  const r = Math.max(0, Number.isFinite(radius) ? radius : 0)
+  if (r < 0.01) return { tl: 0, tr: 0, br: 0, bl: 0 }
+  const eps = 0.5
+  const fullRight = full.x + full.width
+  const fullBottom = full.y + full.height
+  const clipRight = clip.x + clip.width
+  const clipBottom = clip.y + clip.height
+  const leftFull = clip.x <= full.x + eps
+  const rightFull = clipRight >= fullRight - eps
+  const topFull = clip.y <= full.y + eps
+  const bottomFull = clipBottom >= fullBottom - eps
+  return {
+    tl: leftFull && topFull ? r : 0,
+    tr: rightFull && topFull ? r : 0,
+    br: rightFull && bottomFull ? r : 0,
+    bl: leftFull && bottomFull ? r : 0,
+  }
+}
+
+function elementCornerRadius(el: HTMLElement): number {
+  try {
+    const cs = window.getComputedStyle(el)
+    const values = [
+      cs.borderTopLeftRadius,
+      cs.borderTopRightRadius,
+      cs.borderBottomRightRadius,
+      cs.borderBottomLeftRadius,
+    ]
+    let max = 0
+    for (const value of values) {
+      if (!value || !value.endsWith('px')) continue
+      const parsed = parseFloat(value)
+      if (Number.isFinite(parsed)) max = Math.max(max, parsed)
+    }
+    return max
+  } catch {
+    return 0
+  }
+}
+
 export function usePlayer() {
   const playback = usePlaybackStore()
   /** 播放器状态（唯一真相在 playback store；Tauri 下由 player-state 事件驱动） */
@@ -376,21 +479,27 @@ export function usePlayer() {
   let wantsVisible = false
   /** 上一次实际下发的可见性（与 wantsVisible/矩形可见性合成后） */
   let lastVisible = false
+  /** 外部直接提供的完整矩形与可见裁剪矩形（插件 iframe 上报时使用） */
+  let manualRect: { full: CssRect | null; clip: CssRect | null; radius: number } | null = null
 
-  /** 计算播放器窗格的可视矩形（CSS px / 视口坐标，裁剪到视口 + 内容滚动容器） */
-  function computeCssRect(el: HTMLElement): CssRect | null {
+  /** 元素完整矩形（CSS px / 视口坐标，允许负数或超出视口） */
+  function fullCssRect(el: HTMLElement): CssRect | null {
     const box = el.getBoundingClientRect()
-    // 只允许出现在内容滚动区内：避免浮层 fixed 定位时向上盖住 TitleBar / page-header。
-    // 滚动容器的视口矩形 = 内容区（在标题栏下方、侧栏右侧）的可见范围。
-    // 必须取播放器所在的 PageScroll，不能取 document 里第一个缓存页面的滚动区。
-    const host = el.closest<HTMLElement>('.page-scroll')?.getBoundingClientRect()
-    const left = Math.max(0, host?.left ?? 0, box.left)
-    const top = Math.max(0, host?.top ?? 0, box.top)
-    const right = Math.min(window.innerWidth, host?.right ?? window.innerWidth, box.right)
+    if (!(box.width >= 2 && box.height >= 2)) return null
+    return { x: box.left, y: box.top, width: box.width, height: box.height }
+  }
+
+  /** 把完整矩形裁剪到宿主可见区 + 窗口视口（用于 CSS 挖洞 / 冻结帧裁剪）。 */
+  function clipToHost(el: HTMLElement, rect: CssRect): CssRect | null {
+    const hostEl = el.closest<HTMLElement>('.page-scroll, .plugin-page')
+    const host = hostEl?.getBoundingClientRect()
+    const left = Math.max(0, host?.left ?? 0, rect.x)
+    const top = Math.max(0, host?.top ?? 0, rect.y)
+    const right = Math.min(window.innerWidth, host?.right ?? window.innerWidth, rect.x + rect.width)
     const bottom = Math.min(
       window.innerHeight,
       host?.bottom ?? window.innerHeight,
-      box.bottom,
+      rect.y + rect.height,
     )
     const width = right - left
     const height = bottom - top
@@ -420,7 +529,12 @@ export function usePlayer() {
   }
 
   /** 写 / 清 documentElement 上的视频洞变量（CSS px；值不变不重复写） */
-  function applyHole(rect: CssRect | null): void {
+  function applyHole(
+    rect: CssRect | null,
+    radii:
+      | number
+      | { tl: number; tr: number; br: number; bl: number } = 0,
+  ): void {
     if (!api.isTauri) return
     const style = document.documentElement.style
     if (!rect) {
@@ -430,6 +544,8 @@ export function usePlayer() {
       style.setProperty('--vbox-hole-h', '0px')
       style.setProperty('--vbox-hole-content-w', '0px')
       style.setProperty('--vbox-hole-content-h', '0px')
+      style.setProperty('--vbox-hole-clip', 'none')
+      style.setProperty('--vbox-hole-content-clip', 'none')
       return
     }
     const px = (value: number) => `${Math.round(value * 100) / 100}px`
@@ -437,7 +553,19 @@ export function usePlayer() {
     const y = px(rect.y)
     const width = px(rect.width)
     const height = px(rect.height)
-    const key = `${x},${y},${width},${height}`
+    const rawRadii =
+      typeof radii === 'number'
+        ? { tl: radii, tr: radii, br: radii, bl: radii }
+        : radii
+    const clampRadius = (value: number) =>
+      Number.isFinite(value) ? Math.round(Math.max(0, value) * 100) / 100 : 0
+    const safeRadii = {
+      tl: clampRadius(rawRadii.tl),
+      tr: clampRadius(rawRadii.tr),
+      br: clampRadius(rawRadii.br),
+      bl: clampRadius(rawRadii.bl),
+    }
+    const key = `${x},${y},${width},${height},${safeRadii.tl},${safeRadii.tr},${safeRadii.br},${safeRadii.bl}`
     if (key === lastHoleKey) return
     lastHoleKey = key
     style.setProperty('--vbox-hole-x', x)
@@ -447,10 +575,18 @@ export function usePlayer() {
     // .app-content 不是从窗口原点开始（右侧避开侧栏、下方避开标题栏），
     // 它自己的裁剪坐标系要以元素盒子为原点，所以单独换算一份相对坐标。
     const content = document.querySelector<HTMLElement>('.app-content')?.getBoundingClientRect()
-    style.setProperty('--vbox-hole-content-x', px(rect.x - (content?.left ?? 0)))
-    style.setProperty('--vbox-hole-content-y', px(rect.y - (content?.top ?? 0)))
+    const cx = rect.x - (content?.left ?? 0)
+    const cy = rect.y - (content?.top ?? 0)
+    style.setProperty('--vbox-hole-content-x', px(cx))
+    style.setProperty('--vbox-hole-content-y', px(cy))
     style.setProperty('--vbox-hole-content-w', width)
     style.setProperty('--vbox-hole-content-h', height)
+    // 圆角洞：外轮廓整窗 + evenodd 内洞（四角分别控制，被裁剪的边不再是圆角）。
+    const outer = '0px 0px, 100% 0px, 100% 100%, 0px 100%, 0px 0px'
+    const inner = roundedHolePoints(rect.x, rect.y, rect.width, rect.height, safeRadii)
+    style.setProperty('--vbox-hole-clip', `polygon(evenodd, ${outer}, ${inner})`)
+    const innerContent = roundedHolePoints(cx, cy, rect.width, rect.height, safeRadii)
+    style.setProperty('--vbox-hole-content-clip', `polygon(evenodd, ${outer}, ${innerContent})`)
   }
 
   /** 同步 videoRect（teleport 浮层定位用；避免逐帧触发无意义的重渲染） */
@@ -471,36 +607,48 @@ export function usePlayer() {
       setVideoRect(null)
       return
     }
-    const cssRect = computeCssRect(el)
-    // 洞开启条件：真实视频帧已输出 + 播放状态 + 期望可见 + 有效矩形。
+    // 完整矩形决定 mpv 里视频的尺寸与位置（不因滚出可视区而缩小）；
+    // clip 矩形只决定 CSS 挖洞 / 冻结帧的可见区域，越界部分被裁切。
+    const full = manualRect ? manualRect.full : fullCssRect(el)
+    const clip =
+      manualRect
+        ? manualRect.clip
+          ? clipToHost(el, manualRect.clip)
+          : null
+        : full
+          ? clipToHost(el, full)
+          : null
+    // 洞开启条件：真实视频帧已输出 + 播放状态 + 期望可见 + 有效可见矩形。
     // opening / 首次缓冲阶段 mpv 还没有画面，若此时开洞会露出透明窗口（看到桌面），
     // 所以必须等 videoReady（后端 VIDEO_RECONFIG 事件）后再挖洞。
     const holeOn =
-      Boolean(cssRect) &&
+      Boolean(clip) &&
       wantsVisible &&
       state.value.videoReady &&
       HOLE_STATUSES.includes(state.value.status)
-    applyHole(holeOn ? cssRect : null)
-    setVideoRect(holeOn ? cssRect : null)
+    const radius = manualRect ? manualRect.radius : elementCornerRadius(el)
+    const radii = holeOn && clip && full ? cornerRadii(full, clip, radius) : radius
+    applyHole(holeOn ? clip : null, radii)
+    setVideoRect(holeOn ? clip : null)
 
-    const rect = cssRect ? toPixelRect(cssRect) : null
+    const rect = full ? toPixelRect(full) : null
     // 滚出视口 / 尺寸为 0 时隐藏原生窗口，避免它悬在其它 UI 上
-    const visible = Boolean(rect) && wantsVisible
+    const visible = Boolean(clip) && wantsVisible
+    // 先下发完整位置，再切换可见性：滚动结束恢复时避免用旧 rect 亮一帧。
+    if (rect && !sameRect(rect, lastRect)) {
+      lastRect = rect
+      void api.playerSetRect(rect).catch(() => {
+        // 后端命令未就绪 / 窗口重建中：下一次节拍继续尝试
+      })
+    } else if (!rect) {
+      lastRect = null
+    }
     if (visible !== lastVisible) {
       lastVisible = visible
       void api.playerSetVisible(visible).catch(() => {
         // 后端命令未就绪：忽略
       })
     }
-    if (!rect) {
-      lastRect = null
-      return
-    }
-    if (sameRect(rect, lastRect)) return
-    lastRect = rect
-    void api.playerSetRect(rect).catch(() => {
-      // 后端命令未就绪 / 窗口重建中：下一次节拍继续尝试
-    })
   }
 
   /** rAF 节流：一帧最多上报一次 */
@@ -525,6 +673,7 @@ export function usePlayer() {
       scrollEl = null
     }
     targetEl = null
+    manualRect = null
     lastRect = null
     lastVisible = false
     // 组件卸载 / 目标切换：关闭视频洞，恢复 .app-shell 完整绘制
@@ -535,8 +684,12 @@ export function usePlayer() {
   /**
    * 开始/切换同步目标（播放器窗格）。
    * 位置变化来源：ResizeObserver、window resize、内容区滚动（capture）。
+   * `manual` 用于插件 iframe 主动上报的「完整矩形 + 可见裁剪矩形」。
    */
-  function syncRect(el: HTMLElement | null): void {
+  function syncRect(
+    el: HTMLElement | null,
+    manual?: { full: CssRect | null; clip: CssRect | null; radius?: number },
+  ): void {
     if (!api.isTauri) return
     if (!el) {
       detachRectTarget()
@@ -554,10 +707,12 @@ export function usePlayer() {
       document.addEventListener('scroll', scheduleRect, { passive: true, capture: true })
       scrollEl = pageScrollWrap(el)
       scrollEl?.addEventListener('scroll', scheduleRect, { passive: true, capture: true })
-    } else {
-      // 同一元素也可能因滚动/布局变化改了位置：强制重算
-      lastRect = null
     }
+    manualRect = manual
+      ? { full: manual.full, clip: manual.clip, radius: manual.radius ?? 0 }
+      : null
+    // 同一元素也可能因滚动/布局变化改了位置：强制重算
+    lastRect = null
     scheduleRect()
   }
 

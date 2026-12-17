@@ -1545,6 +1545,16 @@ export async function windowBackdrop(): Promise<boolean> {
   }
 }
 
+/** 运行时开关原生毛玻璃（Windows Acrylic）；非 Tauri 返回 false */
+export async function windowSetAcrylic(enabled: boolean): Promise<boolean> {
+  if (!isTauri) return false
+  try {
+    return await core.windowSetAcrylic(enabled)
+  } catch {
+    return false
+  }
+}
+
 /** 本地媒体 HTTP 地址（Range 流式）；失败时调用方回退到绝对路径 */
 export function localMediaUrl(path: string): Promise<string> {
   return core.localMediaUrl(path)

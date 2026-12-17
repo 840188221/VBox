@@ -120,7 +120,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   pointer-events: none;
   background: var(--shell-bg);
   transition: var(--transition-color);
-  clip-path: polygon(
+  clip-path: var(--vbox-hole-clip, polygon(
     evenodd,
     0 0,
     100% 0,
@@ -133,7 +133,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       calc(var(--vbox-hole-y, 0px) + var(--vbox-hole-h, 0px)),
     calc(var(--vbox-hole-x, 0px) + var(--vbox-hole-w, 0px)) var(--vbox-hole-y, 0px),
     var(--vbox-hole-x, 0px) var(--vbox-hole-y, 0px)
-  );
+  ));
 }
 
 .app-body {
@@ -177,7 +177,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   background: var(--content-bg);
   border-radius: inherit;
   transition: var(--transition-color);
-  clip-path: polygon(
+  clip-path: var(--vbox-hole-content-clip, polygon(
     evenodd,
     0 0,
     100% 0,
@@ -192,6 +192,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
     calc(var(--vbox-hole-content-x, 0px) + var(--vbox-hole-content-w, 0px))
       var(--vbox-hole-content-y, 0px),
     var(--vbox-hole-content-x, 0px) var(--vbox-hole-content-y, 0px)
-  );
+  ));
 }
 </style>
