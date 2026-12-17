@@ -1,0 +1,35 @@
+{
+  "manifestVersion": 1,
+  "id": "com.example.hongguo-vbox",
+  "name": "红果短剧解析",
+  "version": "1.0.0",
+  "sdk": "^1.0.0",
+  "entry": "dist/index.html",
+  "description": "红果短剧视频解析：按视频 ID 解析多清晰度播放地址与解密密钥，支持信息查看、播放、下载与历史记录。",
+  "author": {
+    "name": "hongguo-vbox contributors"
+  },
+  "license": "GPL-3.0-only",
+  "permissions": ["net", "player", "download", "storage"],
+  "net": [
+    "api5-normal-sinfonlinea.fqnovel.com",
+    "api5-normal-sinfonlineb.fqnovel.com",
+    "api5-normal-hl.fqnovel.com",
+    "log.snssdk.com",
+    "log5-applog-lf.fqnovel.com",
+    "log5-applog-lq.fqnovel.com",
+    "vas-lf-x.snssdk.com",
+    "*.qznovelvod.com"
+  ],
+  "contributes": {
+    "nav": [
+      {
+        "id": "home",
+        "title": "红果短剧",
+        "icon": "clapperboard",
+        "page": "home",
+        "order": 100
+      }
+    ]
+  }
+}

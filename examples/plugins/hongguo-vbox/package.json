@@ -1,0 +1,27 @@
+{
+  "name": "hongguo-vbox",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
+    "audit": "node tests/audit-dist.mjs",
+    "package": "node scripts/package.mjs",
+    "test": "tsx tests/protocol.test.ts && tsx tests/ui-logic.test.ts"
+  },
+  "dependencies": {
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@vitejs/plugin-vue": "^6.1.1",
+    "buffer": "^6.0.3",
+    "fflate": "^0.8.4",
+    "tsx": "^4.23.16",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.3.13"
+  }
+}

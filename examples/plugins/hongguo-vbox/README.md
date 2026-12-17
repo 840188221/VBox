@@ -1,0 +1,94 @@
+# 红果短剧解析（VBox 插件）
+
+VBox 应用型插件，插件 id：`com.example.hongguo-vbox`。输入红果短剧视频 ID，使用匿名协议解析可用清晰度的播放地址、编码、分辨率、时长与（加密清晰度的）解密密钥，并支持复制信息、调用 VBox 播放器播放、加入 VBox 下载队列与本地历史记录。
+
+协议算法与端点收集自公开上游客户端实现（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)），以纯浏览器兼容 TypeScript 端口到插件中。全部网络请求通过 `window.vbox.net.request` 发出；哈希、AES-CBC、gzip、随机数、Buffer 与精确 JSON 解析等同步加密原语通过 VBox SDK 的 `window.vbox.crypto`（`vbox.supports('crypto')`）执行，插件运行包不再打包 `@noble/*`、`fflate`、`buffer` 等算法库。
+
+## 功能
+
+- **解析**：输入视频 ID（1–32 位纯数字），可选清晰度模式（`default` 默认 / `auto` 自动 / `software` 软解仅 H.264）与内容类型（默认 `1004`）。
+- **协议编排**：依次尝试 `videoTab` → `mobileV5`（主 / 备 → `videoTab` 恢复）→ `legacy` → 注册单条 `registeredSingle` → `oldSingle`，含内存级匿名设备身份缓存与总超时（约 30 秒）。
+- **结果卡片**：展示清晰度、编码、分辨率、时长、播放地址与加密行的 `Key`；支持复制地址 / 密钥 / 单条信息 / 全部结果。
+- **播放**：先通过 `vbox.supports('player.embed')` 选择页面内嵌元素播放，不支持时回退到 `vbox.player.play(source)` 全屏覆盖层；加密清晰度会把 `Key` 作为播放源的 `decryptKey` 字段一并传给宿主（当前宿主 mpv 不保证直接解密）。同一时间仅一路播放，切换 / 停止 / 离开页面时释放句柄与监听。
+- **下载**：通过 `vbox.download.create` 加入 VBox 全局下载队列，按 URL 去重，展示进度并支持暂停 / 继续 / 取消 / 重试。
+- **历史**：通过 `vbox.storage`（键 `hongguo.state.v1`）保存最近 30 条解析元数据（视频 ID、模式、内容类型、时间、清晰度数量与摘要），**不保存**播放地址、密钥、设备标识或 Cookie；支持重新解析、删除与确认清空。
+- **降级**：缺失 `window.vbox` 时给出说明页；缺失 `net` / `crypto` / `player` / `download` / `storage` 能力或权限时禁用对应操作并提示（缺少 `vbox.crypto` 时无法解析签名请求）；复制失败、存储配额不足、宿主错误码均有提示。
+
+## 页面
+
+- `#/home`（默认）：解析表单、状态（加载 / 错误 / 空）、解析结果、播放控制、下载任务与说明。
+- `#/history`：解析历史列表与操作。
+
+## 权限与 `net` 白名单
+
+权限按实际调用最小化声明：
+
+| 权限 | 用途 |
+| --- | --- |
+| `net` | `vbox.net.request` 发起匿名设备身份 / 视频模型请求；`vbox.player` / `vbox.download` 加载白名单内媒体地址也需要 |
+| `player` | `vbox.player.play`（覆盖层或 `element` 内嵌播放） |
+| `download` | `vbox.download.create/list/pause/resume/cancel/retry/onChange` |
+| `storage` | `vbox.storage.get/set` 保存历史与偏好 |
+
+`net` 白名单（主机均来自协议常量，重定向每一跳同样受白名单约束）：
+
+- `api5-normal-sinfonlinea.fqnovel.com`、`api5-normal-sinfonlineb.fqnovel.com`、`api5-normal-hl.fqnovel.com`：`multi_video_model` / `video_model` / `legacy` 播放解析接口。
+- `log.snssdk.com`：匿名设备注册接口（`/service/2/device_register/`）。
+- `log5-applog-lf.fqnovel.com`、`log5-applog-lq.fqnovel.com`：`v5` 注册信封与单条注册接口。
+- `vas-lf-x.snssdk.com`：`fallback_api` 备用视频接口。
+- `*.qznovelvod.com`：最终媒体播放地址所在 CDN 主机（不同清晰度分布在不同 `v5-*.qznovelvod.com` 子域，无法逐个穷举，故使用子域通配；仅匹配子域，不匹配裸域）。
+
+不包含图片 / 海报主机：插件界面不加载任何远程图片，也不请求封面地址。`filters`、`media.stream`、`player.surface` 为规划能力，本插件不使用；`auth.login` 已由宿主实现但当前匿名解析不需要，未申请 `auth` 权限；`player.mount` 未调用。`vbox.crypto` 为无权限 SDK 能力，`player.embed` 播放源可携带 `decryptKey`（不保证 mpv 解密）。
+
+## 开发与构建
+
+要求 Node.js（已验证 v22）与 npm。插件源码位于 VBox 仓库 `examples/plugins/hongguo-vbox/`，不修改 VBox 宿主源码。
+
+```powershell
+npm install
+npm test                    # 离线单测（协议 20 项 + 适配/历史 9 项）
+npm run build               # vue-tsc --noEmit && vite build → dist/
+node tests/audit-dist.mjs   # 构建产物审计
+npx tsx tests/live-probe.ts # 可选：真实上游接口探活（访问公网，勿频繁运行）
+```
+
+- `vite.config.ts` 使用 `base: './'`、`sourcemap: false`、`modulePreload: false`（避免 Vite polyfill 注入全局 `fetch()`）。
+- 产物为 `dist/index.html` + `dist/assets/index-*.js` + `dist/assets/index-*.css`，无 mock、无测试、无 source map；运行包只打包 Vue，协议加密原语全部来自宿主注入的 `vbox.crypto`。
+- 离线测试通过 `tests/node-host-crypto.ts` 向 `src/protocol/host-crypto.ts` 注入与 `vbox.crypto` 同契约的 Node 实现；`@noble/*`、`fflate`、`buffer` 仅作为测试用 devDependencies，不进入 `dist/`。
+- Vue 3 仅使用预编译 SFC（`<script setup lang="ts">`）；样式仅使用 VBox 主题 token，`html, body` 透明。
+
+## 打包与安装
+
+`.vboxpkg` 是 ZIP 文件，根目录必须直接包含 `plugin.json` 与 `dist/`（不包含外层文件夹、测试、`node_modules` 或源码）。仓库提供基于 `fflate` 的打包脚本（同时输出 SHA-256）：
+
+```powershell
+npm run package
+```
+
+产物为插件根目录下的 `hongguo-vbox-1.0.0.vboxpkg`，结构如下：
+
+```text
+hongguo-vbox-1.0.0.vboxpkg
+├─ plugin.json
+└─ dist/
+   ├─ index.html
+   └─ assets/
+      ├─ index-*.js
+      └─ index-*.css
+```
+
+安装：在 VBox 插件管理中选择本地 `.vboxpkg` 文件，确认权限（`net`、`player`、`download`、`storage`）与 `net` 主机白名单后即可从侧栏「红果短剧」打开。
+
+## 已知限制与风险
+
+- 需要宿主支持 `vbox.crypto` 同步加密原语能力；旧版 VBox 没有该能力时页面会提示升级并禁用解析。
+- 上游接口、签名算法、设备注册流程与请求头可能随客户端更新而变化；接口也可能按视频、地区或风控策略返回业务错误或空数据。错误会以错误码与阶段展示，可稍后重试或切换清晰度模式。
+- 解析出的媒体地址通常有时效，且由第三方 CDN 提供；插件不托管或代理视频内容，历史记录也不保存地址与密钥。
+- 部分清晰度为加密行（带 `Key`）。播放时会将 `Key` 作为 `decryptKey` 传给宿主，但 VBox 当前 mpv 不保证直接解密消费该字段；能否直接播放加密行仍取决于宿主能力。界面提供密钥展示与复制，下载得到的是原始文件。H.265 / `bytevc1` 行能否播放同样取决于宿主解码能力，可选择「软解兼容（H.264）」仅保留 H.264。
+- 视频 ID 无效、已下架、受版权 / 地区限制或触发站点风控时会解析失败；本插件不规避这些限制。
+- 真实 VBox 宿主内的安装、权限确认、原生播放与下载仍以实际宿主验证为准（见交付说明的验证范围）；协议与构建产物已通过离线测试与产物审计。
+- 仅用于学习与个人合法用途，遵守目标站点服务条款与版权法律。
+
+## 许可
+
+GPL-3.0-only。上游来源与第三方库许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
