@@ -366,10 +366,10 @@
         return rpc('player.handle', { handleId: handleId, action: 'setMuted', value: Boolean(muted) })
       },
       stop: function () {
-        return rpc('player.handle', { handleId: handleId, action: 'stop' }).then(function (value) {
-          if (tracker) tracker.stop()
-          return value
-        })
+        // 立刻停掉 rect 追踪 / 冻结覆盖，避免切换视频时滚动事件又触发旧画面的冻结层。
+        if (tracker) tracker.stop()
+        cancelFreeze()
+        return rpc('player.handle', { handleId: handleId, action: 'stop' })
       },
       on: function (event, listener) {
         if (!listeners[event]) throw rpcError('E_INVALID_ARGUMENT', '未知事件: ' + event)
@@ -421,16 +421,19 @@
       // 否则之后的播放/滚动降级（player.scroll）都不会再触发。
       if (data === 'ended' || data === 'error') {
         if (record.tracker) record.tracker.stop()
+        cancelFreeze()
       }
     } else if (eventName === 'progress') {
       dispatchListeners(record.listeners.progress, data)
     } else if (eventName === 'ended') {
       record.handle.state = 'ended'
       if (record.tracker) record.tracker.stop()
+      cancelFreeze()
       dispatchListeners(record.listeners.ended)
     } else if (eventName === 'error') {
       record.handle.state = 'error'
       if (record.tracker) record.tracker.stop()
+      cancelFreeze()
       dispatchListeners(record.listeners.error, rpcError(data && data.code, data && data.message, data && data.details))
     }
   }
@@ -447,11 +450,64 @@
 
   function measureElement(element) {
     var rect = element.getBoundingClientRect()
+    // clip：元素被所有 overflow 裁剪祖先 + iframe 视口裁切后的可见区域。
+    // 宿主用它决定 CSS 挖洞 / 冻结帧的可见范围；完整 rect 仍用于 mpv 定位与缩放。
+    var x0 = Math.max(0, rect.left)
+    var y0 = Math.max(0, rect.top)
+    var x1 = Math.min(window.innerWidth || rect.right, rect.right)
+    var y1 = Math.min(window.innerHeight || rect.bottom, rect.bottom)
+    var radius = 0
+    var readRadius = function (cs) {
+      try {
+        var value = cs.borderTopLeftRadius || ''
+        if (value.indexOf('px') >= 0) {
+          var parsed = parseFloat(value)
+          if (isFinite(parsed) && parsed > radius) radius = parsed
+        }
+      } catch (error) {
+        /* 忽略无法解析的圆角 */
+      }
+    }
+    try {
+      readRadius(window.getComputedStyle(element))
+    } catch (error) {
+      /* 忽略 */
+    }
+    var node = element.parentElement
+    while (node && node !== document.documentElement) {
+      var cs = null
+      try {
+        cs = window.getComputedStyle(node)
+      } catch (error) {
+        cs = null
+      }
+      if (cs) {
+        var nr = node.getBoundingClientRect()
+        if (cs.overflowX && cs.overflowX !== 'visible') {
+          if (nr.left > x0) x0 = nr.left
+          if (nr.right < x1) x1 = nr.right
+          readRadius(cs)
+        }
+        if (cs.overflowY && cs.overflowY !== 'visible') {
+          if (nr.top > y0) y0 = nr.top
+          if (nr.bottom < y1) y1 = nr.bottom
+          readRadius(cs)
+        }
+      }
+      node = node.parentElement
+    }
     return {
       x: rect.left,
       y: rect.top,
       width: rect.width,
       height: rect.height,
+      radius: radius,
+      clip: {
+        x: x0,
+        y: y0,
+        width: Math.max(0, x1 - x0),
+        height: Math.max(0, y1 - y0),
+      },
     }
   }
 
@@ -459,11 +515,26 @@
     var active = true
     var last = initial
     function same(a, b) {
+      if (!a || !b) return a === b
+      if (
+        !(
+          Math.abs(a.x - b.x) <= 0.5 &&
+          Math.abs(a.y - b.y) <= 0.5 &&
+          Math.abs(a.width - b.width) <= 0.5 &&
+          Math.abs(a.height - b.height) <= 0.5
+        )
+      ) {
+        return false
+      }
+      var ac = a.clip
+      var bc = b.clip
+      if (!ac || !bc) return ac === bc
+      if (Math.abs((a.radius || 0) - (b.radius || 0)) > 0.5) return false
       return (
-        Math.abs(a.x - b.x) <= 0.5 &&
-        Math.abs(a.y - b.y) <= 0.5 &&
-        Math.abs(a.width - b.width) <= 0.5 &&
-        Math.abs(a.height - b.height) <= 0.5
+        Math.abs(ac.x - bc.x) <= 0.5 &&
+        Math.abs(ac.y - bc.y) <= 0.5 &&
+        Math.abs(ac.width - bc.width) <= 0.5 &&
+        Math.abs(ac.height - bc.height) <= 0.5
       )
     }
     function tick() {
@@ -484,6 +555,7 @@
       isActive: function () {
         return active
       },
+      element: element,
     }
   }
 
@@ -693,31 +765,207 @@
     enumerable: true,
   })
 
-  function hasActiveEmbeddedPlayer() {
-    var found = false
+  function getActiveEmbeddedElement() {
+    var found = null
     playerHandles.forEach(function (record) {
-      if (record.tracker && record.tracker.isActive()) found = true
+      if (record.tracker && record.tracker.isActive() && record.tracker.element) {
+        found = record.tracker.element
+      }
     })
     return found
   }
 
-  // 滚动降级：滚动开始时让宿主抓一帧静态图盖住视频区并隐藏原生窗口，
-  // 停止滚动一小段时间后再恢复原生 mpv 画面（位置由 rect 追踪器持续校正）。
+  function hasActiveEmbeddedPlayer() {
+    return getActiveEmbeddedElement() !== null
+  }
+
+  /* ---------------- 滚动冻结覆盖层（插件文档内同步跟随滚动） ---------------- */
+
+  var freezeOverlayEl = null
+  var freezeImageEl = null
+  var freezeOverlayHost = null
+  var freezePrevPosition = ''
+  var freezePositionChanged = false
+  var freezeActive = false
+  var freezeSeq = 0
+  var freezeElement = null
+  var precaptureInFlight = false
+  var lastPrecaptureAt = 0
+  var freezeFrameCache = typeof WeakMap !== 'undefined' ? new WeakMap() : null
+
+  function hideFreezeOverlay() {
+    if (freezeOverlayEl && freezeOverlayEl.parentNode) {
+      freezeOverlayEl.parentNode.removeChild(freezeOverlayEl)
+    }
+    if (freezeOverlayHost && freezePositionChanged) {
+      freezeOverlayHost.style.position = freezePrevPosition
+    }
+    freezeOverlayEl = null
+    freezeImageEl = null
+    freezeOverlayHost = null
+    freezePositionChanged = false
+    freezePrevPosition = ''
+  }
+
+  function attachFreezeOverlay(element) {
+    if (
+      freezeOverlayEl &&
+      freezeOverlayHost === element &&
+      element.contains(freezeOverlayEl)
+    ) {
+      return
+    }
+    hideFreezeOverlay()
+    if (!element || !element.isConnected) return
+    var computed = window.getComputedStyle(element)
+    if (computed.position === 'static') {
+      freezePrevPosition = element.style.position
+      element.style.position = 'relative'
+      freezePositionChanged = true
+    }
+    var wrap = document.createElement('div')
+    wrap.setAttribute('aria-hidden', 'true')
+    wrap.style.cssText =
+      'position:absolute;left:0;top:0;right:0;bottom:0;z-index:0;overflow:hidden;' +
+      'pointer-events:none;background:#000;border-radius:inherit;'
+    var img = document.createElement('img')
+    img.alt = ''
+    img.draggable = false
+    img.style.cssText =
+      'display:none;width:100%;height:100%;object-fit:contain;background:#000;' +
+      'pointer-events:none;user-select:none;-webkit-user-drag:none;'
+    wrap.appendChild(img)
+    element.appendChild(wrap)
+    freezeOverlayEl = wrap
+    freezeImageEl = img
+    freezeOverlayHost = element
+  }
+
+  function setFreezeImage(dataUrl) {
+    if (!freezeImageEl) return
+    if (dataUrl) {
+      freezeImageEl.src = dataUrl
+      freezeImageEl.style.display = 'block'
+    } else {
+      freezeImageEl.style.display = 'none'
+    }
+  }
+
+  function showFreezeOverlay(element, dataUrl) {
+    attachFreezeOverlay(element)
+    if (!freezeOverlayEl) return
+    freezeOverlayEl.style.display = 'block'
+    setFreezeImage(dataUrl || '')
+  }
+
+  function cancelFreeze() {
+    freezeSeq += 1
+    freezeActive = false
+    freezeElement = null
+    hideFreezeOverlay()
+  }
+
+  function onFrameResult(element, result) {
+    if (!result || !result.dataUrl) return
+    if (freezeFrameCache) freezeFrameCache.set(element, result.dataUrl)
+    if (freezeActive && freezeElement === element) {
+      var hasImage = freezeImageEl && freezeImageEl.style.display === 'block'
+      if (!hasImage) showFreezeOverlay(element, result.dataUrl)
+    }
+  }
+
+  function beginScrollFreeze() {
+    var element = getActiveEmbeddedElement()
+    if (!element) return
+    var seq = ++freezeSeq
+    freezeActive = true
+    freezeElement = element
+    var cached = freezeFrameCache ? freezeFrameCache.get(element) : ''
+    // 已有预抓帧时立刻同步覆盖；没有则等首个帧返回再显示，避免先闪一块黑底。
+    if (cached) showFreezeOverlay(element, cached)
+    rpc('player.scroll', { phase: 'start' })
+      .then(function (result) {
+        if (!freezeActive || seq !== freezeSeq || freezeElement !== element) return
+        onFrameResult(element, result)
+      })
+      .catch(function () {})
+  }
+
+  function precaptureFrame() {
+    if (freezeActive || precaptureInFlight) return
+    var element = getActiveEmbeddedElement()
+    if (!element) return
+    var now = Date.now()
+    if (now - lastPrecaptureAt < 350) return
+    lastPrecaptureAt = now
+    precaptureInFlight = true
+    rpc('player.scroll', { phase: 'precapture' })
+      .then(function (result) {
+        precaptureInFlight = false
+        onFrameResult(element, result)
+      })
+      .catch(function () {
+        precaptureInFlight = false
+      })
+  }
+
+  function endScrollFreeze() {
+    if (!freezeActive) return
+    var seq = freezeSeq
+    var element = freezeElement
+    var params = { phase: 'end' }
+    if (element && element.isConnected) {
+      try {
+        params.rect = measureElement(element)
+      } catch (error) {
+        /* 元素已失效时由宿主用最后上报矩形恢复 */
+      }
+    }
+    var finish = function () {
+      if (seq !== freezeSeq) return
+      freezeActive = false
+      freezeElement = null
+      hideFreezeOverlay()
+    }
+    rpc('player.scroll', params).then(finish, finish)
+  }
+
+  // 滚动降级：滚动开始先在插件页内同步覆盖冻结帧，宿主隐藏 mpv 并返回截图；
+  // 停止滚动后由宿主按最新洞位置恢复，再移除覆盖层。
   var scrollEndTimer = null
   function onDocumentScroll() {
     if (!hasActiveEmbeddedPlayer()) return
     if (scrollEndTimer === null) {
-      fire('player.scroll', { phase: 'start' })
+      beginScrollFreeze()
     } else {
       window.clearTimeout(scrollEndTimer)
       scrollEndTimer = null
     }
     scrollEndTimer = window.setTimeout(function () {
       scrollEndTimer = null
-      fire('player.scroll', { phase: 'end' })
-    }, 160)
+      endScrollFreeze()
+    }, 80)
   }
   window.addEventListener('scroll', onDocumentScroll, true)
+
+  // 滚动前兆时预抓一帧：拖拽 pointerdown / 滚轮 wheel / 触摸 / 翻页键盘。
+  // 真正开始滚动时就能立刻用当前帧覆盖，不需要先闪黑底等截图。
+  function onScrollHint(event) {
+    if (event.type === 'keydown') {
+      var key = event.key || ''
+      if (
+        ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].indexOf(key) < 0
+      ) {
+        return
+      }
+    }
+    precaptureFrame()
+  }
+  window.addEventListener('pointerdown', onScrollHint, { capture: true, passive: true })
+  window.addEventListener('wheel', onScrollHint, { capture: true, passive: true })
+  window.addEventListener('touchstart', onScrollHint, { capture: true, passive: true })
+  window.addEventListener('touchmove', onScrollHint, { capture: true, passive: true })
+  window.addEventListener('keydown', onScrollHint, true)
 
   postToHost({ source: 'vbox-plugin', type: 'ready' })
 })()

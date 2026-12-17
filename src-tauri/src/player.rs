@@ -129,6 +129,8 @@ pub struct PlayerHub {
     player: Mutex<Option<Arc<Player>>>,
     /// 前端上报的播放器窗格 rect（物理像素，相对窗口客户区）
     rect: Mutex<(i32, i32, i32, i32)>,
+    /// 最近一次已知的主窗口客户区尺寸（物理像素）；视频宽高比就绪后在事件线程重排用
+    window_size: Mutex<(u32, u32)>,
     /// 前端是否允许显示视频（滚出视口 / 离开页面时置 false）
     visible_allowed: Arc<std::sync::atomic::AtomicBool>,
     /// 当前 HLS 代理会话 id（非 HLS 播放时为 None）；关闭播放/换集时清理
@@ -167,6 +169,7 @@ impl Default for PlayerHub {
             state: Arc::new(Mutex::new(PlayerSnapshot::default())),
             player: Mutex::new(None),
             rect: Mutex::new((0, 0, 960, 540)),
+            window_size: Mutex::new((1280, 720)),
             visible_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             hls_session: Mutex::new(None),
             autosave: Mutex::new(None),
@@ -194,6 +197,20 @@ impl PlayerHub {
 
     fn set_rect(&self, rect: (i32, i32, i32, i32)) {
         *self.rect.lock().unwrap_or_else(|e| e.into_inner()) = rect;
+    }
+
+    fn window_size(&self) -> (u32, u32) {
+        *self
+            .window_size
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_window_size(&self, width: u32, height: u32) {
+        *self
+            .window_size
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = (width.max(1), height.max(1));
     }
 
     pub(crate) fn player(&self) -> Option<Arc<Player>> {
@@ -410,8 +427,28 @@ impl PlayerHub {
                 .lock()
                 .map(|guard| guard.status.clone())
                 .unwrap_or_default();
+            let prev_geometry = slot
+                .lock()
+                .map(|guard| (guard.video_ready, guard.width, guard.height))
+                .unwrap_or((false, 0, 0));
             if let Ok(mut guard) = slot.lock() {
                 *guard = state.clone();
+            }
+            // 视频宽高比 / 首帧就绪后重排一次视频布局：首帧前还不知道 aspect，
+            // 只能用 margin 兜底；拿到真实 aspect 后才用 zoom/pan 保持洞尺寸不缩放。
+            #[cfg(not(target_os = "macos"))]
+            if label == "main"
+                && state.video_ready
+                && state.width > 0
+                && state.height > 0
+                && prev_geometry != (state.video_ready, state.width, state.height)
+            {
+                let hub = app.state::<PlayerHub>();
+                if let Some(player) = hub.player() {
+                    let rect = hub.current_rect();
+                    let (ww, wh) = hub.window_size();
+                    apply_video_rect_with_size(&player, rect, ww, wh);
+                }
             }
             // 本集自然播放结束：HLS 自动保存不再等用户切集/关窗。
             // 导出期间会话保持打开（不影响重播），成功后标记 saved，关闭时再清理缓存。
@@ -646,7 +683,7 @@ fn apply_margins_for(app: &AppHandle, player: &Player, label: &str, rect: (i32, 
     apply_margins_by_ratio(app, player, label, rect);
 }
 
-/// Windows / Linux：用边距把画面限制在窗格里。独立播放窗口则铺满。
+/// Windows / Linux：把完整洞矩形交给播放层，由 mpv 自己按窗口裁切（洞滚出可视区不缩放）。
 #[cfg(not(target_os = "macos"))]
 fn apply_margins_by_ratio(
     app: &AppHandle,
@@ -656,7 +693,7 @@ fn apply_margins_by_ratio(
 ) {
     // 独立播放器窗口：视频铺满整个窗口，不需要挖洞留边。
     if label != "main" {
-        player.set_video_margins(0.0, 0.0, 0.0, 0.0);
+        player.reset_video_layout();
         return;
     }
     let Some(window) = app.get_webview_window("main") else {
@@ -667,9 +704,17 @@ fn apply_margins_by_ratio(
     };
     let width = size.width.max(1);
     let height = size.height.max(1);
+    if let Some(hub) = app.try_state::<PlayerHub>() {
+        hub.set_window_size(width, height);
+    }
+    apply_video_rect_with_size(player, rect, width, height);
+}
+
+/// 按已缓存的窗口尺寸下发视频布局（事件线程重排时不需要再访问窗口）。
+#[cfg(not(target_os = "macos"))]
+fn apply_video_rect_with_size(player: &Player, rect: (i32, i32, i32, i32), width: u32, height: u32) {
     let (x, y, w, h) = rect;
-    // 几何换算统一收敛到 vbox_video::rect（含越界裁剪与除零保护），平台无关、可单测。
-    let margins = vbox_video::rect::margins_for(
+    player.set_video_rect(
         vbox_video::rect::RectPx {
             x,
             y,
@@ -679,7 +724,6 @@ fn apply_margins_by_ratio(
         width,
         height,
     );
-    player.set_video_margins(margins.left, margins.top, margins.right, margins.bottom);
 }
 
 /// 后台释放实例：先尝试优雅关闭（stop → quit → 等 SHUTDOWN），再 drop。
@@ -2534,7 +2578,7 @@ pub async fn player_capture_frame(app: AppHandle) -> Result<serde_json::Value, S
         return Err("当前没有可截取的视频画面".to_string());
     }
     let path = std::env::temp_dir().join(format!(
-        "vbox-frame-{}-{}.png",
+        "vbox-frame-{}-{}.jpg",
         std::process::id(),
         FRAME_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
@@ -2545,11 +2589,16 @@ pub async fn player_capture_frame(app: AppHandle) -> Result<serde_json::Value, S
         player
             .screenshot_to_file(&path_text)
             .map_err(|e| format!("截取视频画面失败: {e}"))?;
-        const PNG_END: [u8; 12] = [0, 0, 0, 0, b'I', b'E', b'N', b'D', 174, 66, 96, 130];
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2000);
         let bytes = loop {
             if let Ok(bytes) = std::fs::read(&path_for_task) {
-                if bytes.len() >= 24 && bytes.ends_with(&PNG_END) {
+                // JPEG 以 FF D8 开头、FF D9 结尾；只有读到完整结束标记才算写完。
+                if bytes.len() >= 4
+                    && bytes[0] == 0xFF
+                    && bytes[1] == 0xD8
+                    && bytes[bytes.len() - 2] == 0xFF
+                    && bytes[bytes.len() - 1] == 0xD9
+                {
                     break bytes;
                 }
             }
@@ -2557,11 +2606,10 @@ pub async fn player_capture_frame(app: AppHandle) -> Result<serde_json::Value, S
                 let _ = std::fs::remove_file(&path_for_task);
                 return Err("截取视频画面超时".to_string());
             }
-            std::thread::sleep(std::time::Duration::from_millis(8));
+            std::thread::sleep(std::time::Duration::from_millis(2));
         };
         let _ = std::fs::remove_file(&path_for_task);
-        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        let (width, height) = jpeg_dimensions(&bytes).unwrap_or((0, 0));
         Ok((bytes, width, height))
     })
     .await
@@ -2569,10 +2617,43 @@ pub async fn player_capture_frame(app: AppHandle) -> Result<serde_json::Value, S
     let (bytes, width, height) = frame;
     let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
     Ok(serde_json::json!({
-        "dataUrl": format!("data:image/png;base64,{encoded}"),
+        "dataUrl": format!("data:image/jpeg;base64,{encoded}"),
         "width": width,
         "height": height,
     }))
+}
+
+/// 从 JPEG 头里解析宽高（SOF0/1/2… 段），失败返回 None。
+fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2usize;
+    while i + 9 < bytes.len() {
+        if bytes[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        let marker = bytes[i + 1];
+        if marker == 0xD8 || marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            i += 2;
+            continue;
+        }
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        let len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+        if len < 2 || i + 2 + len > bytes.len() {
+            break;
+        }
+        if matches!(
+            marker,
+            0xC0 | 0xC1 | 0xC2 | 0xC3 | 0xC5 | 0xC6 | 0xC7 | 0xC9 | 0xCA | 0xCB | 0xCD | 0xCE | 0xCF
+        ) {
+            let height = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+            let width = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
+            return Some((width, height));
+        }
+        i += 2 + len;
+    }
+    None
 }
 
 /* ---------------- 内部工具 ---------------- */

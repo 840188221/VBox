@@ -69,7 +69,6 @@ const overlayVisible = ref(false)
 const playerTitle = ref('')
 const playerPane = ref<InstanceType<typeof PlayerPane> | null>(null)
 const embedStageEl = ref<HTMLElement | null>(null)
-const embedSnapshot = ref('')
 let activeHandle: PlayerHandle | null = null
 let handleSeq = 0
 let sdkReady = false
@@ -81,6 +80,8 @@ let playerOp: Promise<unknown> = Promise.resolve()
 let embedFreezeActive = false
 let embedFreezeInFlight = false
 let embedFreezeToken = 0
+let embedResumeOnEnd = false
+let embedResumeHandleId = ''
 let embedVisibility: Promise<void> = Promise.resolve()
 
 function setEmbedVisible(visible: boolean): Promise<void> {
@@ -96,7 +97,24 @@ function resetEmbedFreeze(): void {
   embedFreezeToken += 1
   embedFreezeActive = false
   embedFreezeInFlight = false
-  embedSnapshot.value = ''
+  embedResumeOnEnd = false
+  embedResumeHandleId = ''
+}
+
+async function resumeEmbedIfNeeded(): Promise<void> {
+  const shouldResume = embedResumeOnEnd
+  const handleId = embedResumeHandleId
+  embedResumeOnEnd = false
+  embedResumeHandleId = ''
+  if (!shouldResume) return
+  if (!embeddedActive || activeHandle?.mode !== 'embedded' || activeHandle?.id !== handleId) return
+  const status = playback.snapshot.status
+  if (status === 'idle' || status === 'ended' || status === 'error') return
+  try {
+    await api.playerPlay()
+  } catch {
+    // 恢复播放失败时由下一次状态事件体现
+  }
 }
 
 function enqueuePlayerOp<T>(operation: () => Promise<T> | T): Promise<T> {
@@ -351,14 +369,28 @@ function isHandleLive(handle: PlayerHandle | null): handle is PlayerHandle {
 }
 
 watch(
-  () => playback.snapshot.status,
-  (status) => {
+  () => [playback.snapshot.status, playback.snapshot.videoReady] as const,
+  ([status, videoReady]) => {
     const handle = activeHandle
     if (!isHandleLive(handle)) return
     // 切换内嵌播放时，旧会话关闭或新会话初始化会短暂回到 idle；
     // 这时不能把 idle 发给新句柄，否则插件的 rect 追踪器会停止、视频画面丢失。
     if (status === 'idle') return
-    setHandleState(handle, mapPlaybackState(status))
+    // 首帧真正输出前不要报 playing：插件据此隐藏封面，过早隐藏会在开洞前露底闪烁。
+    const effective =
+      (status === 'playing' || status === 'buffering') && !videoReady
+        ? 'opening'
+        : mapPlaybackState(status)
+    if (effective === 'playing') {
+      // 等下一帧宿主先把视频洞打开再通知插件隐藏封面，避免先露底闪一下。
+      const targetHandle = handle
+      window.requestAnimationFrame(() => {
+        if (activeHandle !== targetHandle || !isHandleLive(targetHandle)) return
+        setHandleState(targetHandle, 'playing')
+      })
+      return
+    }
+    setHandleState(handle, effective)
   },
 )
 
@@ -414,6 +446,8 @@ async function stopPluginPlayback(notifySdk: boolean): Promise<void> {
       stage.style.top = '0px'
       stage.style.width = '0px'
       stage.style.height = '0px'
+      stage.style.clipPath = ''
+      stage.style.setProperty('-webkit-clip-path', '')
     }
   }
 
@@ -449,17 +483,36 @@ function buildPlayHeaders(source: Record<string, unknown>): Record<string, strin
   return headers
 }
 
-/** 把插件 iframe 里上报的占位元素矩形换算成窗口视口坐标并同步给原生播放器。 */
-function applyEmbeddedRect(rect: Record<string, unknown> | null): void {
+function intersectCssRect(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+) {
+  const x0 = Math.max(a.x, b.x)
+  const y0 = Math.max(a.y, b.y)
+  const x1 = Math.min(a.x + a.width, b.x + b.width)
+  const y1 = Math.min(a.y + a.height, b.y + b.height)
+  return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) }
+}
+
+function resetEmbeddedStage(): void {
   const stage = embedStageEl.value
-  if (!stage) return
-  const frame = iframeEl.value
-  if (!rect || !frame) {
+  if (stage) {
     stage.style.left = '0px'
     stage.style.top = '0px'
     stage.style.width = '0px'
     stage.style.height = '0px'
-    embeddedPlayer.syncRect(stage)
+    stage.style.clipPath = ''
+    stage.style.setProperty('-webkit-clip-path', '')
+  }
+  if (stage) embeddedPlayer.syncRect(stage, { full: null, clip: null })
+}
+
+/** 把插件 iframe 里上报的「完整元素矩形 + 可见裁剪矩形」换算成宿主坐标并同步。 */
+function applyEmbeddedRect(rect: Record<string, unknown> | null): void {
+  const stage = embedStageEl.value
+  const frame = iframeEl.value
+  if (!stage || !frame || !rect) {
+    resetEmbeddedStage()
     return
   }
   const fr = frame.getBoundingClientRect()
@@ -467,24 +520,52 @@ function applyEmbeddedRect(rect: Record<string, unknown> | null): void {
   const y = Number(rect.y)
   const width = Number(rect.width)
   const height = Number(rect.height)
-  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
-    stage.style.left = '0px'
-    stage.style.top = '0px'
-    stage.style.width = '0px'
-    stage.style.height = '0px'
-    embeddedPlayer.syncRect(stage)
+  if (![x, y, width, height].every(Number.isFinite) || width < 1 || height < 1) {
+    resetEmbeddedStage()
     return
   }
-  // 只允许落在插件 iframe 的可视区域内，避免插件借播放器洞遮挡其它界面。
-  const left = Math.max(fr.left, Math.min(fr.right, fr.left + x))
-  const top = Math.max(fr.top, Math.min(fr.bottom, fr.top + y))
-  const right = Math.max(left, Math.min(fr.right, fr.left + x + width))
-  const bottom = Math.max(top, Math.min(fr.bottom, fr.top + y + height))
-  stage.style.left = `${left}px`
-  stage.style.top = `${top}px`
-  stage.style.width = `${Math.max(0, right - left)}px`
-  stage.style.height = `${Math.max(0, bottom - top)}px`
-  embeddedPlayer.syncRect(stage)
+  // 完整矩形：决定 mpv 画面尺寸/位置（不裁剪到 iframe/视口，超出部分靠裁切）。
+  const full = { x: fr.left + x, y: fr.top + y, width, height }
+  // 可见裁剪矩形：来自 SDK 对 overflow 祖先 + iframe 视口的求交，并再与 iframe 求交。
+  const rawClip = asRecord(rect.clip)
+  let clip = full
+  if (rawClip) {
+    const cx = Number(rawClip.x)
+    const cy = Number(rawClip.y)
+    const cw = Number(rawClip.width)
+    const ch = Number(rawClip.height)
+    if ([cx, cy, cw, ch].every(Number.isFinite)) {
+      clip = { x: fr.left + cx, y: fr.top + cy, width: Math.max(0, cw), height: Math.max(0, ch) }
+    }
+  }
+  clip = intersectCssRect(clip, { x: fr.left, y: fr.top, width: fr.width, height: fr.height })
+  clip = intersectCssRect(clip, {
+    x: 0,
+    y: 0,
+    width: window.innerWidth,
+    height: window.innerHeight,
+  })
+  const visibleClip = clip.width >= 1 && clip.height >= 1 ? clip : null
+  const rawRadius = Number(rect.radius)
+  const radius = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 0
+
+  stage.style.left = `${full.x}px`
+  stage.style.top = `${full.y}px`
+  stage.style.width = `${full.width}px`
+  stage.style.height = `${full.height}px`
+  if (visibleClip) {
+    const top = Math.max(0, visibleClip.y - full.y)
+    const left = Math.max(0, visibleClip.x - full.x)
+    const right = Math.max(0, full.x + full.width - (visibleClip.x + visibleClip.width))
+    const bottom = Math.max(0, full.y + full.height - (visibleClip.y + visibleClip.height))
+    const clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`
+    stage.style.clipPath = clipPath
+    stage.style.setProperty('-webkit-clip-path', clipPath)
+  } else {
+    stage.style.clipPath = 'inset(100%)'
+    stage.style.setProperty('-webkit-clip-path', 'inset(100%)')
+  }
+  embeddedPlayer.syncRect(stage, { full, clip: visibleClip, radius })
 }
 
 function refreshEmbeddedRect() {
@@ -493,59 +574,93 @@ function refreshEmbeddedRect() {
 }
 
 /**
- * 滚动降级：iframe 内开始滚动时抓一帧铺在视频洞里，并隐藏原生 mpv 窗口；
- * 原生画面只在滚动结束、位置校正后恢复，避免拖动时视频层跟手错位/露出。
+ * 滚动降级：iframe 内检测到滚动时立刻暂停、隐藏原生画面并抓一帧返回给插件，
+ * 由插件在自己的 DOM 里同步覆盖冻结帧（随页面滚动/溢出裁剪零延迟）；
+ * 滚动结束后按最新洞位置恢复并继续播放。
  */
-async function beginEmbedFreeze(): Promise<void> {
-  if (embedFreezeActive || embedFreezeInFlight) return
-  if (!embeddedActive || activeHandle?.mode !== 'embedded') return
+async function beginEmbedFreeze(): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  if (embedFreezeActive || embedFreezeInFlight) return null
+  if (!embeddedActive || activeHandle?.mode !== 'embedded' || !activeHandle) return null
   const snap = playback.snapshot
   if (
     !snap.videoReady ||
     !['playing', 'paused', 'buffering', 'ended'].includes(snap.status)
   ) {
-    return
+    return null
   }
   embedFreezeInFlight = true
+  embedResumeHandleId = activeHandle.id
+  embedResumeOnEnd = !snap.paused && (snap.status === 'playing' || snap.status === 'buffering')
   const token = ++embedFreezeToken
+  // 立即关洞，不再等截图完成：避免滚动一开始旧洞位置滞后错位。
+  void setEmbedVisible(false)
+  const pendingPause = embedResumeOnEnd
+    ? api.playerPause().catch(() => {})
+    : Promise.resolve()
   let frame: Awaited<ReturnType<typeof api.playerCaptureFrame>> = null
   try {
     frame = await api.playerCaptureFrame()
   } catch {
     frame = null
   }
-  if (token !== embedFreezeToken) return
+  await pendingPause
+  if (token !== embedFreezeToken) return null
   embedFreezeInFlight = false
-  if (!frame?.dataUrl || !embeddedActive || activeHandle?.mode !== 'embedded') return
+  if (!frame?.dataUrl || !embeddedActive || activeHandle?.mode !== 'embedded') {
+    if (embeddedActive && activeHandle?.mode === 'embedded') {
+      await setEmbedVisible(true)
+    }
+    await resumeEmbedIfNeeded()
+    return null
+  }
   embedFreezeActive = true
-  embedSnapshot.value = frame.dataUrl
-  await setEmbedVisible(false)
+  return { dataUrl: frame.dataUrl, width: frame.width ?? 0, height: frame.height ?? 0 }
 }
 
 async function endEmbedFreeze(): Promise<void> {
-  if (!embedFreezeActive && !embedFreezeInFlight) {
-    embedSnapshot.value = ''
-    return
-  }
   embedFreezeToken += 1
-  embedFreezeInFlight = false
-  if (!embedFreezeActive) {
-    embedSnapshot.value = ''
-    return
-  }
+  const wasHidden = embedFreezeActive || embedFreezeInFlight
   embedFreezeActive = false
-  if (embeddedActive && activeHandle?.mode === 'embedded') {
+  embedFreezeInFlight = false
+  if (wasHidden && embeddedActive && activeHandle?.mode === 'embedded') {
     applyEmbeddedRect(lastEmbeddedRect)
     await setEmbedVisible(true)
   }
-  embedSnapshot.value = ''
+  await resumeEmbedIfNeeded()
 }
 
-async function handlePlayerScroll(params: Record<string, unknown>): Promise<void> {
+async function handlePlayerScroll(params: Record<string, unknown>): Promise<unknown> {
   requirePermission('player')
   const phase = asString(params.phase)
-  if (phase === 'start') await beginEmbedFreeze()
-  else if (phase === 'end') await endEmbedFreeze()
+  if (phase === 'precapture') {
+    if (!embeddedActive || activeHandle?.mode !== 'embedded') return null
+    if (embedFreezeActive || embedFreezeInFlight) return null
+    const snap = playback.snapshot
+    if (
+      !snap.videoReady ||
+      !['playing', 'paused', 'buffering', 'ended'].includes(snap.status)
+    ) {
+      return null
+    }
+    try {
+      const frame = await api.playerCaptureFrame()
+      if (!frame?.dataUrl) return null
+      return { dataUrl: frame.dataUrl, width: frame.width ?? 0, height: frame.height ?? 0 }
+    } catch {
+      return null
+    }
+  }
+  if (phase === 'start') return beginEmbedFreeze()
+  if (phase === 'end') {
+    const fresh = asRecord(params.rect)
+    if (fresh && embeddedActive && activeHandle?.mode === 'embedded') {
+      lastEmbeddedRect = fresh
+      applyEmbeddedRect(fresh)
+    }
+    await endEmbedFreeze()
+    return null
+  }
+  return null
 }
 
 /**
@@ -554,10 +669,9 @@ async function handlePlayerScroll(params: Record<string, unknown>): Promise<void
  * 这里同样补上，让外壳改用不透明主题色，避免整页出现黑色蒙层。
  */
 function markSurfaceOwned(): void {
-  // Windows 上 mpv 仍画在主窗口原生表面、由透明 WebView 的挖洞露出视频；
-  // 保留外壳的亚克力透明效果，不再把整个外壳切成实色。
+  // mpv 接管主窗口表面后必须用不透明外壳，否则亚克力会透出 mpv 的黑底形成蒙层。
   if (/Windows/i.test(navigator.userAgent)) {
-    document.documentElement.classList.remove('player-shell-solid')
+    document.documentElement.classList.add('player-shell-solid')
     return
   }
   document.documentElement.classList.add('player-shell-solid')
@@ -938,8 +1052,7 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
     case 'player.play':
       return handlePlayerPlay(params)
     case 'player.scroll':
-      await handlePlayerScroll(params)
-      return undefined
+      return handlePlayerScroll(params)
     case 'player.rect':
       handlePlayerRect(params)
       return undefined
@@ -1067,6 +1180,7 @@ onBeforeUnmount(() => {
   stopDownloadPolling()
   void stopPluginPlayback(false)
   closeCurrentSession()
+  document.documentElement.classList.remove('player-shell-solid')
 })
 
 watch(iframeEl, (el, prev) => {
@@ -1108,16 +1222,8 @@ watch(iframeEl, (el, prev) => {
       @load="onIframeLoad"
     />
 
-    <!-- 原生视频区的占位层：滚动降级时在这里铺一帧静态截图，位于 iframe 之下、背景之上。 -->
-    <div ref="embedStageEl" class="plugin-embed-stage" aria-hidden="true">
-      <img
-        v-if="embedSnapshot"
-        class="plugin-embed-snapshot"
-        :src="embedSnapshot"
-        alt=""
-        draggable="false"
-      />
-    </div>
+    <!-- 原生视频区的占位层：只提供位置同步（滚动冻结帧由插件 DOM 内同步绘制）。 -->
+    <div ref="embedStageEl" class="plugin-embed-stage" aria-hidden="true" />
 
     <div v-if="overlayVisible" class="plugin-player-overlay" aria-label="插件播放器">
       <PlayerPane ref="playerPane" :title="playerTitle" :has-media="true" window-mode />

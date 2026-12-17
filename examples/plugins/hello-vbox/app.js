@@ -1054,6 +1054,7 @@
           suppressClickUntil: 0,
           observer: null,
           handle: null,
+          graceHandle: null,
           playSeq: 0,
           startTimer: null,
           needsStart: false,
@@ -1093,7 +1094,6 @@
               '<div class="feed-screen" aria-hidden="true"></div>' +
               '<div class="feed-cover" aria-hidden="true"><img alt=""></div>' +
               '<div class="feed-gradient" aria-hidden="true"></div>' +
-              '<div class="feed-loading" role="status">正在打开原生播放器…</div>' +
               '<div class="feed-error" role="status">视频加载失败，继续滑动切换下一个</div>' +
               '<div class="feed-info">' +
               '  <strong class="feed-author"></strong>' +
@@ -1170,7 +1170,7 @@
           var slides = feedSlides()
           var slide = slides[index]
           if (!viewport || !slide) return false
-          return Math.abs(viewport.scrollTop - slide.offsetTop) <= Math.max(2, viewport.clientHeight * 0.04)
+          return Math.abs(viewport.scrollTop - slide.offsetTop) <= Math.max(1.5, viewport.clientHeight * 0.01)
         }
 
         function scheduleFeedPlayback(delay) {
@@ -1206,8 +1206,22 @@
             return
           }
           feedState.needsStart = false
-          slide.classList.remove('is-error', 'is-playing')
-          slide.classList.add('is-loading')
+          // 新视频开始接管前，再停掉上一段（滚动期间先保留旧画面冻结层，避免离开时闪一下）
+          var stale = feedState.graceHandle
+          feedState.graceHandle = null
+          if (stale) {
+            try {
+              void Promise.resolve(stale.stop()).catch(function () {})
+            } catch (error) {
+              /* 旧句柄已经随宿主切换释放 */
+            }
+          }
+          slides.forEach(function (item, slideIndex) {
+            if (slideIndex !== index) {
+              item.classList.remove('is-playing', 'is-loading', 'is-error')
+            }
+          })
+          slide.classList.remove('is-error', 'is-loading', 'is-playing')
           Promise.resolve()
             .then(function () {
               return vbox.player.play(
@@ -1275,18 +1289,22 @@
             var previous = feedState.handle
             feedState.handle = null
             if (previous) {
-              try {
-                void Promise.resolve(previous.stop()).catch(function () {})
-              } catch (error) {
-                /* 旧句柄已经随宿主切换释放 */
+              // 不立刻 stop：先留着旧句柄让滚动事件冻结旧画面，等新视频真正起播前再释放。
+              if (feedState.graceHandle && feedState.graceHandle !== previous) {
+                try {
+                  void Promise.resolve(feedState.graceHandle.stop()).catch(function () {})
+                } catch (error) {
+                  /* 忽略 */
+                }
               }
+              feedState.graceHandle = previous
             }
             slides.forEach(function (slide, slideIndex) {
               if (slideIndex === target) {
                 slide.classList.add('is-active')
                 return
               }
-              slide.classList.remove('is-active', 'is-loading', 'is-playing', 'is-error')
+              slide.classList.remove('is-active', 'is-loading', 'is-error')
             })
             var count = $('feed-count')
             var progress = $('feed-progress-bar')
@@ -1391,6 +1409,15 @@
           if (handle) {
             try {
               await Promise.resolve(handle.stop()).catch(function () {})
+            } catch (error) {
+              /* 播放器已经停止 */
+            }
+          }
+          var grace = feedState.graceHandle
+          feedState.graceHandle = null
+          if (grace) {
+            try {
+              await Promise.resolve(grace.stop()).catch(function () {})
             } catch (error) {
               /* 播放器已经停止 */
             }

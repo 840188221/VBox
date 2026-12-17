@@ -19,6 +19,7 @@ use std::time::Duration;
 use crate::ffi::{self, MpvApi, MpvEventEndFile};
 use crate::ready::{ReadyGate, ReadyOutcome};
 use crate::render::RenderTarget;
+use vbox_video::rect::{self as video_rect, RectPx, VideoLayout};
 
 /// 播放状态（与前端 `PlayerState.status` 对齐）
 pub const STATUS_IDLE: &str = "idle";
@@ -227,6 +228,8 @@ pub struct Player {
     wants_hosted_window: bool,
     /// `target-colorspace-hint` 上次写成功的值。-1 = 还没写过，0 = no，1 = yes。
     colorspace_hint: AtomicI8,
+    /// 上一次真正下发给 mpv 的视频布局；相同布局不重复写属性。
+    video_layout: Mutex<Option<VideoLayout>>,
     /// 销毁 mpv 核心之前调用（释放渲染上下文）。只在 Drop 里取走一次。
     embedded_cleanup: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -365,6 +368,7 @@ impl Player {
             callback,
             wants_hosted_window,
             colorspace_hint: AtomicI8::new(-1),
+            video_layout: Mutex::new(None),
             embedded_cleanup: Mutex::new(None),
         })
     }
@@ -424,6 +428,10 @@ impl Player {
         }
         // 新片从 1.0x 开始，避免上一部片的倍速残留
         let _ = self.api.set_property(self.handle, "speed", "1.0");
+        // 换源后宽高比可能变化：强制下一次布局重新下发。
+        if let Ok(mut guard) = self.video_layout.lock() {
+            *guard = None;
+        }
         self.api
             .command(self.handle, &["loadfile", url, "replace"])?;
         self.publish();
@@ -483,9 +491,156 @@ impl Player {
             .map(|_| ())
     }
 
-    /// 把视频输出限制在窗口内的一个子矩形（0..1 比例），用于把画面只画在播放器窗格里。
+    /// 当前视频的显示宽高比（宽/高）；没有有效视频参数时返回 None。
     ///
-    /// 依赖 mpv 的 ideo-margin-ratio-left/top/right/bottom（运行时属性，可随时改）。
+    /// 注意不能用 `video-params/aspect` / `dwidth/dheight`：活跃 VO 下它们可能是
+    /// 输出窗口/显示画布的比例（例如 16:9），不是片源宽高比。
+    pub fn video_aspect(&self) -> Option<f64> {
+        let w = self.api.get_i64(self.handle, "video-params/w").unwrap_or(0) as f64;
+        let h = self.api.get_i64(self.handle, "video-params/h").unwrap_or(0) as f64;
+        if !(w > 0.0 && h > 0.0) {
+            return None;
+        }
+        let par = self
+            .api
+            .get_double(self.handle, "video-params/par")
+            .filter(|p| p.is_finite() && *p > 0.0)
+            .unwrap_or(1.0);
+        let aspect = (w * par) / h;
+        if aspect.is_finite() && aspect > 0.0 {
+            Some(aspect)
+        } else {
+            None
+        }
+    }
+
+    /// 读取 mpv 原生视频尺寸（用于精确复刻其整数适配/缩放规则）。
+    pub fn video_dims(&self) -> Option<vbox_video::rect::VideoDims> {
+        let read = |name: &str| self.api.get_i64(self.handle, name).unwrap_or(0) as i32;
+        let src_w = read("video-params/w");
+        let src_h = read("video-params/h");
+        if src_w <= 0 || src_h <= 0 {
+            return None;
+        }
+        let par = self
+            .api
+            .get_double(self.handle, "video-params/par")
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0);
+        // 对齐 mp_image_params_get_dsize：SAR > 1 放大宽，SAR < 1 放大高。
+        let (d_w, d_h) = if par > 1.0 {
+            (((src_w as f64) * par).round().max(1.0) as i32, src_h)
+        } else if par > 0.0 && par < 1.0 {
+            (src_w, ((src_h as f64) / par).round().max(1.0) as i32)
+        } else {
+            (src_w, src_h)
+        };
+        let monitor_par = self
+            .api
+            .get_double(self.handle, "monitorpixelaspect")
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0);
+        Some(vbox_video::rect::VideoDims {
+            src_w,
+            src_h,
+            d_w,
+            d_h,
+            monitor_par,
+        })
+    }
+
+    /// 应用完整视频布局（margin + align + zoom + pan），相同布局不重复写属性。
+    pub fn apply_video_layout(&self, layout: VideoLayout) {
+        {
+            let mut guard = self
+                .video_layout
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
+            if *guard == Some(layout) {
+                return;
+            }
+            *guard = Some(layout);
+        }
+        let props: [(&str, f64); 9] = [
+            ("video-margin-ratio-left", layout.margin_left),
+            ("video-margin-ratio-top", layout.margin_top),
+            ("video-margin-ratio-right", layout.margin_right),
+            ("video-margin-ratio-bottom", layout.margin_bottom),
+            ("video-align-x", layout.align_x),
+            ("video-align-y", layout.align_y),
+            ("video-zoom", layout.zoom),
+            ("video-pan-x", layout.pan_x),
+            ("video-pan-y", layout.pan_y),
+        ];
+        for (name, value) in props {
+            let value = if value.is_finite() { value } else { 0.0 };
+            let _ = self
+                .api
+                .set_property(self.handle, name, &format!("{value:.8}"));
+        }
+    }
+
+    /// mpv 实际使用的输出窗口像素尺寸（`osd-width/osd-height`），读不到时用传入尺寸。
+    fn video_window_size(&self, fallback_w: u32, fallback_h: u32) -> (u32, u32) {
+        let w = self.api.get_i64(self.handle, "osd-width").unwrap_or(0);
+        let h = self.api.get_i64(self.handle, "osd-height").unwrap_or(0);
+        if w > 0 && h > 0 {
+            (w as u32, h as u32)
+        } else {
+            (fallback_w.max(1), fallback_h.max(1))
+        }
+    }
+
+    /// 把视频画到窗口坐标里的一个洞矩形（可越出窗口，越界部分由窗口裁切）。
+    ///
+    /// - 洞完整在窗口内：直接走 mpv 原生 margin 居中等比适配（与旧行为像素一致）；
+    /// - 洞越出窗口：改用 zoom/pan 保持完整洞尺寸不变，只裁切不缩放。
+    pub fn set_video_rect(&self, rect: RectPx, window_w: u32, window_h: u32) {
+        let (ww, wh) = self.video_window_size(window_w, window_h);
+        // WebView 的 CSS 坐标按 Tauri inner_size 物理像素换算；若 mpv 实际窗口尺寸
+        // 与之有细微差异（边框/DPI 取整），把矩形映射到 mpv 自己的客户区坐标系。
+        let sx = ww as f64 / window_w.max(1) as f64;
+        let sy = wh as f64 / window_h.max(1) as f64;
+        let mapped = if (sx - 1.0).abs() < 1e-9 && (sy - 1.0).abs() < 1e-9 {
+            rect
+        } else {
+            RectPx {
+                x: (rect.x as f64 * sx).round() as i32,
+                y: (rect.y as f64 * sy).round() as i32,
+                w: (rect.w as f64 * sx).round().max(1.0) as u32,
+                h: (rect.h as f64 * sy).round().max(1.0) as u32,
+            }
+        };
+        let layout = if let Some(aspect) = self.video_aspect() {
+            let w = mapped.w.max(1) as i64;
+            let h = mapped.h.max(1) as i64;
+            let x = mapped.x as i64;
+            let y = mapped.y as i64;
+            let inside = x >= 0 && y >= 0 && x + w <= ww as i64 && y + h <= wh as i64;
+            if inside {
+                VideoLayout::from_margins(video_rect::exact_margins_for(mapped, ww, wh))
+            } else {
+                let precise = self
+                    .video_dims()
+                    .and_then(|dims| video_rect::video_layout_for_dims(mapped, ww, wh, dims));
+                precise
+                    .or_else(|| video_rect::video_layout_for(mapped, ww, wh, aspect))
+                    .unwrap_or_else(|| {
+                        VideoLayout::from_margins(video_rect::exact_margins_for(mapped, ww, wh))
+                    })
+            }
+        } else {
+            VideoLayout::from_margins(video_rect::exact_margins_for(mapped, ww, wh))
+        };
+        self.apply_video_layout(layout);
+    }
+
+    /// 独立窗口 / 无洞：恢复全窗口铺满，不缩放不平移。
+    pub fn reset_video_layout(&self) {
+        self.apply_video_layout(VideoLayout::FULL);
+    }
+
+    /// 把视频输出限制在窗口内的一个子矩形（0..1 比例），用于把画面只画在播放器窗格里。
     pub fn set_video_margins(&self, left: f64, top: f64, right: f64, bottom: f64) {
         for (name, value) in [
             ("video-margin-ratio-left", left),
@@ -496,6 +651,9 @@ impl Player {
             let _ =
                 self.api
                     .set_property(self.handle, name, &format!("{:.6}", value.clamp(0.0, 1.0)));
+        }
+        if let Ok(mut guard) = self.video_layout.lock() {
+            *guard = None;
         }
     }
 
@@ -873,19 +1031,22 @@ fn event_loop(
                     guard.error.clear();
                 }
                 ffi::MPV_EVENT_PLAYBACK_RESTART => {
-                    // 首帧已输出（或 seek 完成）：交接可以在这个时刻切换音频与可见性。
+                    // 首帧已真正输出（或 seek 完成）：交接可以在这个时刻切换音频与可见性。
                     ready.playback_restart();
-                }
-                ffi::MPV_EVENT_VIDEO_RECONFIG => {
-                    // 视频输出已按真实帧配置（首帧解码后触发）：此时才可安全开洞。
-                    // 注意：结束/换源时 VO 拆除也会触发 RECONFIG，必须确认仍有真实帧（宽高 > 0），
-                    // 否则会把「已结束」误判为有画面，洞开着露出透明窗口。
-                    let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    // 首帧真正提交给 VO 后才算 video_ready；VIDEO_RECONFIG 只代表 VO 已按新格式
+                    // 重建，此时帧可能还没显示，过早开洞会闪一下页面背景/封面。
                     let has_frame = api.get_i64(handle, "video-params/w").unwrap_or(0) > 0
                         && api.get_i64(handle, "video-params/h").unwrap_or(0) > 0;
-                    if guard.loaded && has_frame && !guard.ended {
-                        guard.video_ready = true;
+                    if has_frame {
+                        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.loaded && !guard.ended {
+                            guard.video_ready = true;
+                        }
                     }
+                }
+                ffi::MPV_EVENT_VIDEO_RECONFIG => {
+                    // 视频输出已按真实帧配置（首帧解码后触发）。首帧呈现由
+                    // PLAYBACK_RESTART 确认；这里只保留事件分支，不再提前置 video_ready。
                 }
                 ffi::MPV_EVENT_END_FILE => {
                     let reason = if event.data.is_null() {
