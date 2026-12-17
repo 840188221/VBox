@@ -1257,13 +1257,15 @@ export interface AppPluginOverview {
 /** 运行时打开的插件会话（已安装插件或开发插件） */
 export interface ExtSessionInfo {
   sessionId: string
-  /** 安装插件为插件 ID；开发插件为 dev- 开头的临时 key */
+  /** 安装插件为插件 ID；开发插件为按目录生成的稳定 dev- key */
   key: string
   pluginId: string
   name: string
   version: string
   entry: string
   isDev: boolean
+  /** Vite dev server 会话使用的隔离文档源；目录开发插件为 null */
+  devBase: string | null
   permissions: string[]
   net: string[]
   contributes: {
@@ -1271,7 +1273,7 @@ export interface ExtSessionInfo {
   }
 }
 
-/** 正在运行的开发插件（本地目录，不复制、不安装） */
+/** 已登记的开发插件（本地目录，不复制、不安装；跨重启持久化） */
 export interface ExtDevSessionInfo {
   key: string
   root: string
@@ -1279,6 +1281,12 @@ export interface ExtDevSessionInfo {
   name: string
   version: string
   entry: string
+  /** 生效中的 Vite/dev server 地址；为空表示加载目录中的 dist 静态文件 */
+  devServer: string | null
+  enabled: boolean
+  available: boolean
+  /** 清单或目录不可用时的错误说明 */
+  error: string | null
   permissions: string[]
   net: string[]
   contributes: {

@@ -100,6 +100,7 @@ douyin-1.0.0.vboxpkg（ZIP）
 | `permissions` | string[] | 否 | 权限列表，见第 5 节；默认空数组 |
 | `net` | string[] | 否 | 网络主机白名单，见 3.3；使用 `net` / `media` / `player` / `download` / `auth` 权限时通常必填 |
 | `contributes` | object | 否 | 宿主界面扩展点，目前只有 `nav` |
+| `dev` | object | 否 | 仅开发模式使用的本地调试配置：`{ "url": "http://localhost:5173" }`。`url` 仅允许 `http://localhost` 或 `http://127.0.0.1`（不得带子路径/查询）；正式安装运行忽略该字段，VBox 中登记的开发地址优先级高于 `dev.url` |
 
 宿主对未知字段：**忽略**（便于未来小版本扩展）；对已知字段的非法值：**拒绝安装**。`plugin.json` 必须是 UTF-8 编码、合法 JSON，不允许注释和尾随逗号。
 
@@ -141,7 +142,7 @@ douyin-1.0.0.vboxpkg（ZIP）
 2. `plugin.json` 合法性、必填字段、类型、长度、版本格式。
 3. `entry` / `icon` 路径在包内存在。
 4. `sdk` 范围是否包含宿主 SDK 版本。
-5. `permissions` 是否只包含已知权限；`net` 格式；`nav` 字段与数量。
+5. `permissions` 是否只包含已知权限；`net` 格式；`nav` 字段与数量；`dev.url`（如提供）是否为本机回环地址。
 6. 包内不得包含可执行文件、原生库、安装脚本；宿主可只接受白名单扩展名的静态资源。
 
 ## 4. 运行模型与安全边界

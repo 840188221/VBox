@@ -464,14 +464,27 @@ export function extDevOverview() {
   return invoke<ExtDevSessionInfo[]>('ext_dev_overview')
 }
 
-/** 选择本地目录并登记为开发插件；取消返回 null */
-export function extDevPick() {
-  return invoke<ExtDevSessionInfo | null>('ext_dev_pick')
+/** 选择本地目录（仅返回路径）；取消返回 null */
+export function extDevPickDir() {
+  return invoke<string | null>('ext_dev_pick_dir')
 }
 
-/** 按路径登记开发插件（目录内需要有 plugin.json） */
-export function extDevOpen(path: string) {
-  return invoke<ExtDevSessionInfo>('ext_dev_open', { path })
+/** 按路径登记或更新开发插件（目录内需要有 plugin.json；devServer 可覆盖清单 dev.url） */
+export function extDevOpen(path: string, devServer?: string | null) {
+  return invoke<ExtDevSessionInfo>('ext_dev_open', { path, devServer: devServer ?? null })
+}
+
+/** 修改指定开发插件的 dev server 地址（传空则回退清单 dev.url / 目录模式） */
+export function extDevSetServer(key: string, devServer?: string | null) {
+  return invoke<ExtDevSessionInfo>('ext_dev_set_server', {
+    key,
+    devServer: devServer ?? null,
+  })
+}
+
+/** 启用 / 停用开发插件 */
+export function extDevSetEnabled(key: string, enabled: boolean) {
+  return invoke<ExtDevSessionInfo>('ext_dev_set_enabled', { key, enabled })
 }
 
 /** 重新读取开发插件目录中的清单与静态资源 */

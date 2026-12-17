@@ -72,7 +72,7 @@ const handle = await vbox.player.play({
 | `vbox.player.mount`、`vbox.media.stream` | 规划 | 规划为 v1.1：独立表面 API（更强的信息流控制）；供 `<video>` 的临时媒体流 |
 | `vbox.auth.openLogin` | 规划 | 规划为 v1.1：按插件隔离的登录窗口与 Cookie 容器 |
 
-**当前状态：插件管理、插件运行时与开发者模式已实现。** VBox 已支持应用型插件的本地/网络安装、启停与卸载（设置 → 插件），也支持在「开发者模式」中直接加载本地目录并在 VBox 运行时中调试（`vbox.app.isDev` 为 `true`）。插件通过 `vbox.supports(name)` 判断能力是否可用；规划能力目前会返回 `E_NOT_SUPPORTED`，调用前必须检测并准备降级界面（例如 `filters`、`auth.login` 不可用时给出提示）。插件页面根背景保持透明以继承 VBox 的 `.app-content` 背景（支持亚克力），只给卡片等局部容器设置背景；示例中的竖屏视频流用 `vbox.player.play` + `options.element`（`player.embed`）播放宿主 libmpv，并用 `scroll-snap` 做上下滑动切换，不使用 iframe 内 `<video>`。
+**当前状态：插件管理、插件运行时与开发者模式已实现。** VBox 已支持应用型插件的本地/网络安装、启停与卸载（设置 → 插件），也支持在「开发者模式」中持久化登记本地目录并在 VBox 运行时中调试（`vbox.app.isDev` 为 `true`）；可填写 Vite dev server 地址直接走 HMR 开发，清单/入口变化会自动刷新重载。插件通过 `vbox.supports(name)` 判断能力是否可用；规划能力目前会返回 `E_NOT_SUPPORTED`，调用前必须检测并准备降级界面（例如 `filters`、`auth.login` 不可用时给出提示）。插件页面根背景保持透明以继承 VBox 的 `.app-content` 背景（支持亚克力），只给卡片等局部容器设置背景；示例中的竖屏视频流用 `vbox.player.play` + `options.element`（`player.embed`）播放宿主 libmpv，并用 `scroll-snap` 做上下滑动切换，不使用 iframe 内 `<video>`。
 
 ## 阅读与维护约定
 

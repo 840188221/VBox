@@ -4,7 +4,7 @@
 
 **规范的效力顺序**：`spec.md`（行为契约）＞ `vbox-api.d.ts`（类型）＞ `manual.md`（实操）＞ 本文。任何文档与类型冲突时，以 `spec.md` 为准，并在插件仓库的 issue 里报告文档差异；不要自行猜测新接口。
 
-> 状态：插件管理、运行时、内嵌元素播放（`player.embed`）与开发者模式已实现。`filters`、`media.stream`、`player.surface`、`auth.login` 标注为「规划」。AI 不得把它们当成已经可用的能力，也不得为了「先跑起来」改用被禁止的替代方案。开发时可在「设置 → 插件 → 开发者模式」中直接加载本地目录，完整示例见 `examples/plugins/hello-vbox/`。
+> 状态：插件管理、运行时、内嵌元素播放（`player.embed`）与开发者模式已实现。`filters`、`media.stream`、`player.surface`、`auth.login` 标注为「规划」。AI 不得把它们当成已经可用的能力，也不得为了「先跑起来」改用被禁止的替代方案。开发时可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `examples/plugins/hello-vbox/`。
 
 ## 1. 给 AI 的固定输入
 

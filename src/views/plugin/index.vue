@@ -9,6 +9,7 @@ import * as api from '@/api'
 import PlayerPane from '@/components/PlayerPane.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { usePlaybackStore } from '@/store/playback'
+import { usePluginsStore } from '@/store/plugins'
 import { useUiStore } from '@/store/ui'
 import { copyToClipboard } from '@/utils/clipboard'
 import type {
@@ -53,6 +54,7 @@ const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const playback = usePlaybackStore()
+const plugins = usePluginsStore()
 const embeddedPlayer = usePlayer()
 
 const key = computed(() => String(route.params.key ?? ''))
@@ -117,9 +119,10 @@ const entryPath = computed(() => {
 
 const iframeSrc = computed(() => {
   const current = session.value
-  if (!current || !localBase.value) return ''
+  const base = current?.devBase || localBase.value
+  if (!current || !base) return ''
   const hash = page.value ? `#/${encodeURIComponent(page.value)}` : ''
-  return `${localBase.value}/ext/${encodeURIComponent(current.sessionId)}/${entryPath.value}${hash}`
+  return `${base.replace(/\/+$/, '')}/ext/${encodeURIComponent(current.sessionId)}/${entryPath.value}${hash}`
 })
 
 function rpcError(code: string, message: string, details?: unknown): RpcError {
@@ -289,13 +292,15 @@ async function init() {
       void api.appPluginSessionClose(info.sessionId).catch(() => {})
       return
     }
-    const base = await api.localBase()
-    if (!base) throw new Error('本地服务尚未启动')
-    if (seq !== loadSeq) {
-      void api.appPluginSessionClose(info.sessionId).catch(() => {})
-      return
+    if (!info.devBase) {
+      const base = await api.localBase()
+      if (!base) throw new Error('本地服务尚未启动')
+      if (seq !== loadSeq) {
+        void api.appPluginSessionClose(info.sessionId).catch(() => {})
+        return
+      }
+      localBase.value = base.replace(/\/+$/, '')
     }
-    localBase.value = base.replace(/\/+$/, '')
     session.value = info
   } catch (error) {
     if (seq === loadSeq) errorText.value = api.formatError(error)
@@ -1031,14 +1036,30 @@ function goBack() {
   router.push('/settings')
 }
 
+let devChangedUnlisten: (() => void) | null = null
+
 onMounted(() => {
   window.addEventListener('message', onMessage)
   window.addEventListener('resize', refreshEmbeddedRect)
   void init()
+  void (async () => {
+    try {
+      const { listen } = await import('@tauri-apps/api/event')
+      devChangedUnlisten = await listen<{ key?: string }>('ext:dev-changed', (event) => {
+        if (event.payload?.key !== key.value) return
+        void plugins.refresh()
+        void init()
+      })
+    } catch {
+      // 浏览器预览没有 Tauri 事件系统
+    }
+  })()
 })
 
 onBeforeUnmount(() => {
   loadSeq += 1
+  devChangedUnlisten?.()
+  devChangedUnlisten = null
   window.removeEventListener('message', onMessage)
   window.removeEventListener('resize', refreshEmbeddedRect)
   embeddedObserver?.disconnect()
@@ -1081,7 +1102,7 @@ watch(iframeEl, (el, prev) => {
       class="plugin-frame"
       :src="iframeSrc"
       title="应用插件"
-      sandbox="allow-scripts"
+      :sandbox="session.devBase ? 'allow-scripts allow-same-origin' : 'allow-scripts'"
       allow="autoplay; fullscreen; picture-in-picture"
       referrerpolicy="no-referrer"
       @load="onIframeLoad"

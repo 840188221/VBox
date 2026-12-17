@@ -18,15 +18,16 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use url::Url;
 
 pub const SDK_VERSION: &str = "1.0.0";
 
 const ROOT_NAME: &str = "extensions";
 const DATA_ROOT_NAME: &str = "extensions-data";
+const DEV_DATA_ROOT_NAME: &str = "extensions-dev-data";
 const STATE_NAME: &str = "extensions.json";
 const STATE_VERSION: u32 = 1;
 
@@ -82,6 +83,16 @@ struct ExtManifest {
     net: Vec<String>,
     #[serde(default)]
     contributes: ExtContributes,
+    /// 仅开发模式使用：本地 Vite 等开发服务器地址。可被 VBox 中登记的地址覆盖。
+    #[serde(default)]
+    dev: Option<ExtDevConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ExtDevConfig {
+    #[serde(default)]
+    url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -201,6 +212,9 @@ struct ExtState {
     version: u32,
     #[serde(default)]
     plugins: HashMap<String, ExtStateEntry>,
+    /// 开发者模式登记的本地目录（跨重启保留）。
+    #[serde(default)]
+    dev: Vec<ExtDevStateEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +226,18 @@ struct ExtStateEntry {
     installed_at: u64,
     #[serde(default)]
     source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtDevStateEntry {
+    #[serde(default)]
+    path: String,
+    #[serde(default = "default_true")]
+    enabled: bool,
+    /// 用户在 VBox 中显式填写的 dev server 地址；为空时回退清单里的 `dev.url`。
+    #[serde(default)]
+    dev_server: Option<String>,
 }
 
 fn state_version() -> u32 {
@@ -227,6 +253,7 @@ impl Default for ExtState {
         Self {
             version: STATE_VERSION,
             plugins: HashMap::new(),
+            dev: Vec::new(),
         }
     }
 }
@@ -267,6 +294,7 @@ impl ExtState {
 pub struct ExtStore {
     root: PathBuf,
     data_root: PathBuf,
+    dev_data_root: PathBuf,
     state_path: PathBuf,
     state: Mutex<ExtState>,
     /// 导入令牌 -> 来源（本地 / URL）。确认安装时写入状态。
@@ -278,17 +306,34 @@ impl ExtStore {
     pub fn new(data_dir: &Path) -> Self {
         let root = data_dir.join(ROOT_NAME);
         let data_root = data_dir.join(DATA_ROOT_NAME);
+        let dev_data_root = data_dir.join(DEV_DATA_ROOT_NAME);
         let _ = fs::create_dir_all(&root);
         let _ = fs::create_dir_all(&data_root);
+        let _ = fs::create_dir_all(&dev_data_root);
         let state_path = data_dir.join(STATE_NAME);
         let state = ExtState::load(&state_path);
+        let runtime = Arc::new(ExtRuntime::new());
+        for entry in &state.dev {
+            if entry.path.trim().is_empty() {
+                continue;
+            }
+            let key = dev_key_for_path(&entry.path);
+            let plugin = load_dev_plugin(
+                key,
+                PathBuf::from(&entry.path),
+                entry.dev_server.clone(),
+                entry.enabled,
+            );
+            runtime.upsert_dev(plugin);
+        }
         let store = Self {
             root,
             data_root,
+            dev_data_root,
             state_path,
             state: Mutex::new(state),
             sources: Mutex::new(HashMap::new()),
-            runtime: Arc::new(ExtRuntime::new()),
+            runtime,
         };
         store.cleanup_staging();
         store
@@ -299,6 +344,11 @@ impl ExtStore {
         Arc::clone(&self.runtime)
     }
 
+    /// 让 Vite dev server 会话从隔离的本地文档源加载（避免给主本地服务开放同源权限）。
+    pub fn set_dev_host_base(&self, base: String) {
+        self.runtime.set_dev_host_base(base);
+    }
+
     fn safe_mode() -> bool {
         std::env::var("VBOX_DISABLE_APP_PLUGINS")
             .map(|value| value == "1")
@@ -307,7 +357,7 @@ impl ExtStore {
 
     /// 启动时清理上次异常退出遗留的临时目录/文件，以及卸载残留的回收站目录。
     fn cleanup_staging(&self) {
-        for dir in [&self.root, &self.data_root] {
+        for dir in [&self.root, &self.data_root, &self.dev_data_root] {
             let Ok(entries) = fs::read_dir(dir) else {
                 continue;
             };
@@ -739,6 +789,8 @@ pub struct ExtSessionInfo {
     version: String,
     entry: String,
     is_dev: bool,
+    /// Vite dev server 会话使用的隔离文档源；目录开发插件为 null。
+    dev_base: Option<String>,
     permissions: Vec<String>,
     net: Vec<String>,
     contributes: ExtContributes,
@@ -753,6 +805,10 @@ pub struct ExtDevSessionInfo {
     name: String,
     version: String,
     entry: String,
+    dev_server: Option<String>,
+    enabled: bool,
+    available: bool,
+    error: Option<String>,
     permissions: Vec<String>,
     net: Vec<String>,
     contributes: ExtContributes,
@@ -765,6 +821,8 @@ struct RuntimeSession {
     root: PathBuf,
     manifest: ExtManifest,
     is_dev: bool,
+    dev_server: Option<String>,
+    dev_base: Option<String>,
 }
 
 impl RuntimeSession {
@@ -777,6 +835,7 @@ impl RuntimeSession {
             version: self.manifest.version.clone(),
             entry: self.manifest.entry.clone(),
             is_dev: self.is_dev,
+            dev_base: self.dev_base.clone(),
             permissions: self.manifest.permissions.clone(),
             net: self.manifest.net.clone(),
             contributes: self.manifest.contributes.clone(),
@@ -794,29 +853,54 @@ impl RuntimeSession {
 #[derive(Debug, Clone)]
 struct DevPlugin {
     key: String,
+    /// 登记时的规范路径（启动加载时即使目录消失也保留该字符串用于生成稳定 key）。
     root: PathBuf,
-    manifest: ExtManifest,
+    /// 用户在 VBox 里显式填写的 dev server 地址（持久化）。
+    override_server: Option<String>,
+    /// 生效中的 dev server 地址（显式地址优先，其次清单 `dev.url`）。
+    dev_server: Option<String>,
+    enabled: bool,
+    manifest: Option<ExtManifest>,
+    error: Option<String>,
 }
 
 impl DevPlugin {
     fn info(&self) -> ExtDevSessionInfo {
+        let manifest = self.manifest.as_ref();
         ExtDevSessionInfo {
             key: self.key.clone(),
             root: self.root.to_string_lossy().into_owned(),
-            plugin_id: self.manifest.id.clone(),
-            name: self.manifest.name.clone(),
-            version: self.manifest.version.clone(),
-            entry: self.manifest.entry.clone(),
-            permissions: self.manifest.permissions.clone(),
-            net: self.manifest.net.clone(),
-            contributes: self.manifest.contributes.clone(),
+            plugin_id: manifest.map(|m| m.id.clone()).unwrap_or_default(),
+            name: manifest.map(|m| m.name.clone()).unwrap_or_default(),
+            version: manifest.map(|m| m.version.clone()).unwrap_or_default(),
+            entry: manifest.map(|m| m.entry.clone()).unwrap_or_default(),
+            dev_server: self.dev_server.clone(),
+            enabled: self.enabled,
+            available: manifest.is_some(),
+            error: self.error.clone(),
+            permissions: manifest.map(|m| m.permissions.clone()).unwrap_or_default(),
+            net: manifest.map(|m| m.net.clone()).unwrap_or_default(),
+            contributes: manifest
+                .map(|m| m.contributes.clone())
+                .unwrap_or_default(),
         }
     }
+}
+
+#[derive(Debug, Clone)]
+struct DevSnapshot {
+    key: String,
+    root: PathBuf,
+    override_server: Option<String>,
+    dev_server: Option<String>,
+    entry: Option<String>,
+    available: bool,
 }
 
 pub struct ExtRuntime {
     sessions: Mutex<HashMap<String, RuntimeSession>>,
     dev: Mutex<HashMap<String, DevPlugin>>,
+    dev_host_base: Mutex<Option<String>>,
     storage_lock: Mutex<()>,
 }
 
@@ -825,8 +909,13 @@ impl ExtRuntime {
         Self {
             sessions: Mutex::new(HashMap::new()),
             dev: Mutex::new(HashMap::new()),
+            dev_host_base: Mutex::new(None),
             storage_lock: Mutex::new(()),
         }
+    }
+
+    pub fn set_dev_host_base(&self, base: String) {
+        *lock(&self.dev_host_base) = Some(base.trim_end_matches('/').to_string());
     }
 
     fn create_session(
@@ -835,6 +924,7 @@ impl ExtRuntime {
         root: PathBuf,
         manifest: ExtManifest,
         is_dev: bool,
+        dev_server: Option<String>,
     ) -> Result<ExtSessionInfo, String> {
         let root = root
             .canonicalize()
@@ -842,6 +932,15 @@ impl ExtRuntime {
         if !root.is_dir() {
             return Err("插件目录不存在".to_string());
         }
+        let dev_base = if dev_server.is_some() {
+            Some(
+                lock(&self.dev_host_base)
+                    .clone()
+                    .ok_or_else(|| "开发文档服务尚未启动，无法加载开发服务器会话".to_string())?,
+            )
+        } else {
+            None
+        };
         let session_id = next_token();
         let session = RuntimeSession {
             session_id: session_id.clone(),
@@ -849,6 +948,8 @@ impl ExtRuntime {
             root,
             manifest,
             is_dev,
+            dev_server,
+            dev_base,
         };
         let info = session.info();
         {
@@ -884,63 +985,111 @@ impl ExtRuntime {
         let dev = lock(&self.dev)
             .get(key)
             .cloned()
-            .ok_or_else(|| coded_error("E_NOT_FOUND", "开发插件不存在或已关闭"))?;
-        self.create_session(key.to_string(), dev.root, dev.manifest, true)
-    }
-
-    pub fn add_dev(&self, dir: &Path) -> Result<ExtDevSessionInfo, String> {
-        let root = dir
-            .canonicalize()
-            .map_err(|err| format!("无法读取插件目录 {}: {err}", dir.display()))?;
-        if !root.is_dir() {
-            return Err("选择的路径不是目录".to_string());
+            .ok_or_else(|| coded_error("E_NOT_FOUND", "开发插件不存在或已移除"))?;
+        if !dev.enabled {
+            return Err("开发插件已停用，请先在开发者模式中启用".to_string());
         }
-        let manifest = read_manifest_from_dir(&root)
-            .and_then(|manifest| validate_and_normalize(manifest, Some(&root)))?;
-        let key = format!("{DEV_KEY_PREFIX}{}", next_token());
-        let dev = DevPlugin {
-            key: key.clone(),
-            root,
-            manifest,
+        let Some(manifest) = dev.manifest.clone() else {
+            return Err(dev
+                .error
+                .clone()
+                .unwrap_or_else(|| "开发插件不可用，请检查 plugin.json 与目录".to_string()));
         };
-        let info = dev.info();
-        lock(&self.dev).insert(key, dev);
-        Ok(info)
+        if let Some(server) = dev.dev_server.as_deref() {
+            fetch_dev_entry_html(server, &manifest.entry).map_err(|err| {
+                format!("无法连接开发服务器 {server}：{err}。请确认 Vite dev server 已启动后重试")
+            })?;
+        }
+        self.create_session(
+            key.to_string(),
+            dev.root,
+            manifest,
+            true,
+            dev.dev_server.clone(),
+        )
     }
 
-    pub fn dev_overview(&self) -> Vec<ExtDevSessionInfo> {
-        let mut list: Vec<ExtDevSessionInfo> = lock(&self.dev).values().map(DevPlugin::info).collect();
-        list.sort_by(|a, b| a.name.cmp(&b.name));
-        list
+    pub fn upsert_dev(&self, plugin: DevPlugin) {
+        let key = plugin.key.clone();
+        self.remove_key(&key);
+        lock(&self.dev).insert(key, plugin);
     }
 
-    pub fn refresh_dev(&self, key: &str) -> Result<ExtDevSessionInfo, String> {
-        let root = lock(&self.dev)
-            .get(key)
-            .map(|dev| dev.root.clone())
-            .ok_or_else(|| "开发插件不存在".to_string())?;
-        let manifest = read_manifest_from_dir(&root)
-            .and_then(|manifest| validate_and_normalize(manifest, Some(&root)))?;
-        self.remove_key(key);
-        let mut devs = lock(&self.dev);
-        let entry = devs
-            .get_mut(key)
-            .ok_or_else(|| "开发插件不存在".to_string())?;
-        entry.manifest = manifest;
-        Ok(entry.info())
-    }
-
-    pub fn close_dev(&self, key: &str) -> Result<(), String> {
-        if lock(&self.dev).remove(key).is_none() {
+    pub fn remove_dev_entry(&self, key: &str) -> Result<(), String> {
+        let removed = lock(&self.dev).remove(key).is_some();
+        if !removed {
             return Err("开发插件不存在".to_string());
         }
         self.remove_key(key);
         Ok(())
     }
 
+    pub fn set_dev_enabled(&self, key: &str, enabled: bool) -> Result<ExtDevSessionInfo, String> {
+        let info = {
+            let mut devs = lock(&self.dev);
+            let entry = devs
+                .get_mut(key)
+                .ok_or_else(|| "开发插件不存在".to_string())?;
+            entry.enabled = enabled;
+            entry.info()
+        };
+        if !enabled {
+            self.remove_key(key);
+        }
+        Ok(info)
+    }
+
+    pub fn dev_overview(&self) -> Vec<ExtDevSessionInfo> {
+        let mut list: Vec<ExtDevSessionInfo> =
+            lock(&self.dev).values().map(DevPlugin::info).collect();
+        list.sort_by(|a, b| {
+            a.name
+                .cmp(&b.name)
+                .then_with(|| a.root.cmp(&b.root))
+        });
+        list
+    }
+
+    pub fn dev_snapshot(&self) -> Vec<DevSnapshot> {
+        lock(&self.dev)
+            .values()
+            .map(|dev| DevSnapshot {
+                key: dev.key.clone(),
+                root: dev.root.clone(),
+                override_server: dev.override_server.clone(),
+                dev_server: dev.dev_server.clone(),
+                entry: dev.manifest.as_ref().map(|m| m.entry.clone()),
+                available: dev.manifest.is_some(),
+            })
+            .collect()
+    }
+
+    /// 重新读取清单并更新运行时登记（不修改持久化状态）。失败时保留条目并记录错误。
+    pub fn reload_dev(&self, key: &str) -> Result<ExtDevSessionInfo, String> {
+        let (root, override_server, enabled) = {
+            let devs = lock(&self.dev);
+            let dev = devs
+                .get(key)
+                .ok_or_else(|| "开发插件不存在".to_string())?;
+            (dev.root.clone(), dev.override_server.clone(), dev.enabled)
+        };
+        let rebuilt = load_dev_plugin(key.to_string(), root, override_server, enabled);
+        let info = rebuilt.info();
+        let error = rebuilt.error.clone();
+        self.remove_key(key);
+        lock(&self.dev).insert(key.to_string(), rebuilt);
+        match error {
+            Some(err) => Err(err),
+            None => Ok(info),
+        }
+    }
+
     /// 读取插件包内的静态文件；HTML 入口会注入 boot 数据与 SDK。
     pub fn serve(&self, session_id: &str, rel: &str) -> Result<(Vec<u8>, &'static str), String> {
         let session = self.session(session_id)?;
+        if session.dev_server.is_some() {
+            return self.serve_dev_document_with_session(&session, rel);
+        }
         let rel = if rel.is_empty() {
             session.manifest.entry.clone()
         } else {
@@ -962,40 +1111,56 @@ impl ExtRuntime {
         if meta.len() > MAX_FILE_BYTES {
             return Err("插件资源超过大小上限".to_string());
         }
-        let mut bytes = fs::read(&canonical).map_err(|err| format!("读取插件资源失败: {err}"))?;
+        let bytes = fs::read(&canonical).map_err(|err| format!("读取插件资源失败: {err}"))?;
         let mime = plugin_asset_mime(&rel);
         let lower_rel = rel.to_ascii_lowercase();
         if lower_rel.ends_with(".html") || lower_rel.ends_with(".htm") {
-            let boot = json!({
-                "sessionId": session.session_id,
-                "key": session.key,
-                "pluginId": session.manifest.id,
-                "name": session.manifest.name,
-                "version": session.manifest.version,
-                "sdkVersion": SDK_VERSION,
-                "hostVersion": env!("CARGO_PKG_VERSION"),
-                "isDev": session.is_dev,
-                "permissions": session.manifest.permissions,
-            });
-            let boot_text = boot
-                .to_string()
-                .replace('<', "\\u003c")
-                .replace('>', "\\u003e");
-            let injection = format!(
-                "<style id=\"vbox-plugin-base\">html,body{{background:transparent !important;}}</style><script>window.__VBOX_BOOT__={boot_text};</script><script>{SDK_SOURCE}</script>"
-            );
             let text = String::from_utf8_lossy(&bytes).into_owned();
-            let lower = text.to_ascii_lowercase();
-            let injected = if let Some(pos) = lower.find("</head>") {
-                format!("{}{}{}", &text[..pos], injection, &text[pos..])
-            } else if let Some(pos) = lower.find("<body") {
-                format!("{}{}{}", &text[..pos], injection, &text[pos..])
-            } else {
-                format!("{injection}{text}")
-            };
-            bytes = injected.into_bytes();
+            let injected = inject_plugin_head(&text, &plugin_boot_injection(&session), None);
+            return Ok((injected.into_bytes(), mime));
         }
         Ok((bytes, mime))
+    }
+
+    /// 仅供隔离的 dev host 调用：只提供 dev server 会话的入口 HTML。
+    pub fn serve_dev_document(
+        &self,
+        session_id: &str,
+        rel: &str,
+    ) -> Result<(Vec<u8>, &'static str), String> {
+        let session = self.session(session_id)?;
+        self.serve_dev_document_with_session(&session, rel)
+    }
+
+    fn serve_dev_document_with_session(
+        &self,
+        session: &RuntimeSession,
+        rel: &str,
+    ) -> Result<(Vec<u8>, &'static str), String> {
+        if !session.is_dev {
+            return Err("仅开发插件可访问开发服务器".to_string());
+        }
+        let Some(server) = session.dev_server.as_deref() else {
+            return Err("该会话未配置开发服务器".to_string());
+        };
+        let requested = if rel.is_empty() {
+            session.manifest.entry.as_str()
+        } else {
+            rel
+        };
+        if requested != session.manifest.entry.as_str() {
+            return Err("资源不存在".to_string());
+        }
+        let html = fetch_dev_entry_html(server, &session.manifest.entry)?;
+        let injected = inject_plugin_head(
+            &html,
+            &plugin_boot_injection(session),
+            Some(&format!("{}/", server.trim_end_matches('/'))),
+        );
+        Ok((
+            injected.into_bytes(),
+            "text/html; charset=utf-8",
+        ))
     }
 
     pub fn net_request(&self, session_id: &str, request: &Value) -> Result<Value, String> {
@@ -1263,6 +1428,403 @@ fn plugin_asset_mime(rel: &str) -> &'static str {
     }
 }
 
+/* ---------------- 开发者模式：dev server / 自动监听 ---------------- */
+
+fn dev_key_for_path(path: &str) -> String {
+    let digest = Sha256::digest(path.as_bytes());
+    format!("{DEV_KEY_PREFIX}{}", hex::encode(&digest[..8]))
+}
+
+fn normalize_dev_server_input(raw: Option<&str>) -> Result<Option<String>, String> {
+    match raw.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(text) => normalize_dev_server(Some(text)),
+    }
+}
+
+/// 规范化本地开发服务器地址：仅允许 http://localhost 或 http://127.0.0.1，禁止路径/查询。
+fn normalize_dev_server(raw: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let text = raw.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let with_scheme = if text.contains("://") {
+        text.to_string()
+    } else {
+        format!("http://{text}")
+    };
+    let parsed = Url::parse(&with_scheme)
+        .map_err(|err| format!("dev server 地址无效: {err}"))?;
+    if parsed.scheme() != "http" {
+        return Err("dev server 只支持 http:// 本机地址".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("dev server 地址不能包含账号或密码".to_string());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("dev server 地址不能包含查询参数或片段".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .unwrap_or("")
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    if host != "localhost" && host != "127.0.0.1" {
+        return Err("dev server 只允许 localhost 或 127.0.0.1".to_string());
+    }
+    let path = parsed.path();
+    if !path.is_empty() && path != "/" {
+        return Err("dev server 地址暂不支持子路径".to_string());
+    }
+    let port = parsed
+        .port()
+        .map(|port| format!(":{port}"))
+        .unwrap_or_default();
+    Ok(Some(format!("http://{host}{port}")))
+}
+
+fn dev_entry_path(entry: &str) -> Result<String, String> {
+    let rel = entry.strip_prefix("dist/").unwrap_or(entry);
+    let rel = if rel.trim().is_empty() {
+        "index.html"
+    } else {
+        rel
+    };
+    validate_rel_path(rel, "entry")?;
+    Ok(rel.to_string())
+}
+
+fn load_dev_plugin(
+    key: String,
+    root: PathBuf,
+    override_server: Option<String>,
+    enabled: bool,
+) -> DevPlugin {
+    let raw_override = override_server.and_then(|text| {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    });
+    let normalized_override = match normalize_dev_server(raw_override.as_deref()) {
+        Ok(value) => value,
+        Err(err) => {
+            return DevPlugin {
+                key,
+                root,
+                override_server: raw_override,
+                dev_server: None,
+                enabled,
+                manifest: None,
+                error: Some(err),
+            };
+        }
+    };
+    let canonical_root = match root.canonicalize() {
+        Ok(path) if path.is_dir() => path,
+        Ok(_) => {
+            return DevPlugin {
+                key,
+                root,
+                override_server: normalized_override.clone(),
+                dev_server: normalized_override,
+                enabled,
+                manifest: None,
+                error: Some("开发插件路径不是目录".to_string()),
+            };
+        }
+        Err(err) => {
+            return DevPlugin {
+                key,
+                root: root.clone(),
+                override_server: normalized_override.clone(),
+                dev_server: normalized_override,
+                enabled,
+                manifest: None,
+                error: Some(format!("开发目录不存在或无法读取: {err}")),
+            };
+        }
+    };
+    let loaded = (|| -> Result<(ExtManifest, Option<String>), String> {
+        let raw = read_manifest_from_dir(&canonical_root)?;
+        let manifest_server = match raw.dev.as_ref().and_then(|dev| dev.url.as_deref()) {
+            Some(url) => normalize_dev_server(Some(url))?,
+            None => None,
+        };
+        let effective_server = normalized_override.clone().or(manifest_server);
+        let manifest = validate_and_normalize(
+            raw,
+            if effective_server.is_some() {
+                None
+            } else {
+                Some(canonical_root.as_path())
+            },
+        )?;
+        Ok((manifest, effective_server))
+    })();
+    match loaded {
+        Ok((manifest, effective_server)) => DevPlugin {
+            key,
+            root: canonical_root,
+            override_server: normalized_override.clone(),
+            dev_server: effective_server,
+            enabled,
+            manifest: Some(manifest),
+            error: None,
+        },
+        Err(err) => DevPlugin {
+            key,
+            root: canonical_root,
+            override_server: normalized_override.clone(),
+            dev_server: normalized_override,
+            enabled,
+            manifest: None,
+            error: Some(err),
+        },
+    }
+}
+
+fn dev_http_client() -> Result<reqwest::blocking::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(8))
+                .build()
+                .map_err(|err| format!("创建开发服务器请求客户端失败: {err}"))
+        })
+        .clone()
+}
+
+fn fetch_dev_entry_html(server: &str, entry: &str) -> Result<String, String> {
+    let rel = dev_entry_path(entry)?;
+    let base = Url::parse(&format!("{}/", server.trim_end_matches('/')))
+        .map_err(|err| format!("dev server 地址无效: {err}"))?;
+    let url = base
+        .join(&rel)
+        .map_err(|err| format!("拼接开发入口地址失败: {err}"))?;
+    let client = dev_http_client()?;
+    let response = client
+        .get(url.clone())
+        .send()
+        .map_err(|err| format!("请求 {url} 失败: {err}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("{url} 返回 HTTP {}", status.as_u16()));
+    }
+    if response
+        .content_length()
+        .map(|len| len > MAX_FILE_BYTES)
+        .unwrap_or(false)
+    {
+        return Err("开发服务器入口 HTML 超过大小上限".to_string());
+    }
+    let bytes = response
+        .bytes()
+        .map_err(|err| format!("读取 {url} 响应失败: {err}"))?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err("开发服务器入口 HTML 超过大小上限".to_string());
+    }
+    String::from_utf8(bytes.to_vec())
+        .map_err(|_| "开发服务器入口 HTML 不是 UTF-8 编码".to_string())
+}
+
+fn plugin_boot_injection(session: &RuntimeSession) -> String {
+    let boot = json!({
+        "sessionId": session.session_id.clone(),
+        "key": session.key.clone(),
+        "pluginId": session.manifest.id.clone(),
+        "name": session.manifest.name.clone(),
+        "version": session.manifest.version.clone(),
+        "sdkVersion": SDK_VERSION,
+        "hostVersion": env!("CARGO_PKG_VERSION"),
+        "isDev": session.is_dev,
+        "permissions": session.manifest.permissions.clone(),
+    });
+    let boot_text = boot
+        .to_string()
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e");
+    format!(
+        "<style id=\"vbox-plugin-base\">html,body{{background:transparent !important;}}</style><script>window.__VBOX_BOOT__={boot_text};</script><script>{SDK_SOURCE}</script>"
+    )
+}
+
+fn find_tag_end(lower: &str, tag: &str) -> Option<usize> {
+    let start = lower.find(tag)?;
+    let rest = &lower[start..];
+    let end = rest.find('>')?;
+    Some(start + end + 1)
+}
+
+fn inject_plugin_head(text: &str, injection: &str, base_href: Option<&str>) -> String {
+    let mut snippet = String::new();
+    if let Some(href) = base_href {
+        let escaped = href.replace('&', "&amp;").replace('"', "&quot;");
+        snippet.push_str(&format!("<base href=\"{escaped}\">"));
+    }
+    snippet.push_str(injection);
+    let lower = text.to_ascii_lowercase();
+    if let Some(pos) = find_tag_end(&lower, "<head") {
+        format!("{}{}{}", &text[..pos], snippet, &text[pos..])
+    } else if let Some(pos) = find_tag_end(&lower, "<html") {
+        format!("{}{}{}", &text[..pos], snippet, &text[pos..])
+    } else {
+        format!("{snippet}{text}")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    exists: bool,
+    len: u64,
+    modified: Option<u128>,
+}
+
+impl FileStamp {
+    fn missing() -> Self {
+        Self {
+            exists: false,
+            len: 0,
+            modified: None,
+        }
+    }
+}
+
+fn file_stamp(path: &Path) -> FileStamp {
+    match fs::metadata(path) {
+        Ok(meta) => FileStamp {
+            exists: true,
+            len: meta.len(),
+            modified: meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos()),
+        },
+        Err(_) => FileStamp::missing(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DevWatchStamp {
+    override_server: Option<String>,
+    dev_server: Option<String>,
+    available: bool,
+    manifest: FileStamp,
+    entry: FileStamp,
+}
+
+fn dev_watch_stamp(dev: &DevSnapshot) -> DevWatchStamp {
+    let manifest = file_stamp(&dev.root.join("plugin.json"));
+    let entry = if dev.available && dev.dev_server.is_none() {
+        dev.entry
+            .as_deref()
+            .map(|rel| file_stamp(&dev.root.join(rel)))
+            .unwrap_or_else(FileStamp::missing)
+    } else {
+        FileStamp::missing()
+    };
+    DevWatchStamp {
+        override_server: dev.override_server.clone(),
+        dev_server: dev.dev_server.clone(),
+        available: dev.available,
+        manifest,
+        entry,
+    }
+}
+
+/// 轮询已登记开发插件的 plugin.json / 目录入口变化，自动刷新清单并通知前端重载。
+pub fn start_dev_watcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last: HashMap<String, DevWatchStamp> = HashMap::new();
+        let mut seeded = false;
+        loop {
+            std::thread::sleep(Duration::from_millis(650));
+            if !seeded {
+                let store = app.state::<ExtStore>();
+                let snapshot = store.runtime().dev_snapshot();
+                last.clear();
+                for dev in snapshot {
+                    last.insert(dev.key.clone(), dev_watch_stamp(&dev));
+                }
+                seeded = true;
+                continue;
+            }
+            let store = app.state::<ExtStore>();
+            let snapshot = store.runtime().dev_snapshot();
+            let mut current_keys = HashSet::new();
+            for dev in snapshot {
+                let key = dev.key.clone();
+                current_keys.insert(key.clone());
+                let stamp = dev_watch_stamp(&dev);
+                let Some(prev) = last.get(&key).cloned() else {
+                    last.insert(key, stamp);
+                    continue;
+                };
+                if prev == stamp {
+                    continue;
+                }
+                let manifest_changed = prev.manifest != stamp.manifest
+                    || prev.override_server != stamp.override_server
+                    || prev.dev_server != stamp.dev_server
+                    || prev.available != stamp.available;
+                if manifest_changed {
+                    let result = store.dev_refresh(&key);
+                    let after = store
+                        .runtime()
+                        .dev_snapshot()
+                        .into_iter()
+                        .find(|item| item.key == key);
+                    if let Some(after) = after {
+                        last.insert(key.clone(), dev_watch_stamp(&after));
+                    } else {
+                        last.remove(&key);
+                    }
+                    let payload = match result {
+                        Ok(info) => json!({
+                            "key": key,
+                            "manifestChanged": true,
+                            "entryChanged": false,
+                            "available": true,
+                            "error": Value::Null,
+                            "devServer": info.dev_server,
+                        }),
+                        Err(err) => json!({
+                            "key": key,
+                            "manifestChanged": true,
+                            "entryChanged": false,
+                            "available": false,
+                            "error": err,
+                            "devServer": Value::Null,
+                        }),
+                    };
+                    let _ = app.emit("ext:dev-changed", payload);
+                } else if prev.entry != stamp.entry {
+                    last.insert(key.clone(), stamp);
+                    let payload = json!({
+                        "key": key,
+                        "manifestChanged": false,
+                        "entryChanged": true,
+                        "available": true,
+                        "error": Value::Null,
+                    });
+                    let _ = app.emit("ext:dev-changed", payload);
+                } else {
+                    last.insert(key, stamp);
+                }
+            }
+            last.retain(|key, _| current_keys.contains(key));
+        }
+    });
+}
+
 fn validate_storage_key(key: &str) -> Result<(), String> {
     if key.is_empty() {
         return Err(coded_error("E_INVALID_ARGUMENT", "存储键不能为空"));
@@ -1321,6 +1883,167 @@ fn write_storage_file(path: &Path, data: &HashMap<String, Value>) -> Result<(), 
 }
 
 impl ExtStore {
+    pub fn dev_overview(&self) -> Vec<ExtDevSessionInfo> {
+        self.runtime.dev_overview()
+    }
+
+    pub fn dev_add_or_update(
+        &self,
+        dir: &Path,
+        dev_server: Option<&str>,
+    ) -> Result<ExtDevSessionInfo, String> {
+        let override_server = normalize_dev_server_input(dev_server)?;
+        let root = dir
+            .canonicalize()
+            .map_err(|err| format!("无法读取插件目录 {}: {err}", dir.display()))?;
+        if !root.is_dir() {
+            return Err("选择的路径不是目录".to_string());
+        }
+        let path = root.to_string_lossy().into_owned();
+        let key = dev_key_for_path(&path);
+        let mut plugin = load_dev_plugin(key.clone(), root, override_server.clone(), true);
+        let Some(manifest) = plugin.manifest.as_ref() else {
+            return Err(plugin
+                .error
+                .clone()
+                .unwrap_or_else(|| "开发插件清单无效".to_string()));
+        };
+        if manifest.id.trim().is_empty() {
+            return Err("开发插件清单缺少 id".to_string());
+        }
+        {
+            let mut state = lock(&self.state);
+            let old_state = state.clone();
+            if let Some(entry) = state
+                .dev
+                .iter_mut()
+                .find(|entry| dev_key_for_path(&entry.path) == key)
+            {
+                plugin.enabled = entry.enabled;
+                entry.path = path;
+                entry.dev_server = override_server;
+            } else {
+                state.dev.push(ExtDevStateEntry {
+                    path,
+                    enabled: true,
+                    dev_server: override_server,
+                });
+            }
+            if let Err(err) = state.save(&self.state_path) {
+                *state = old_state;
+                return Err(err);
+            }
+        }
+        let info = plugin.info();
+        self.runtime.upsert_dev(plugin);
+        Ok(info)
+    }
+
+    pub fn dev_set_server(
+        &self,
+        key: &str,
+        dev_server: Option<&str>,
+    ) -> Result<ExtDevSessionInfo, String> {
+        let override_server = normalize_dev_server_input(dev_server)?;
+        let (path, enabled) = {
+            let state = lock(&self.state);
+            let entry = state
+                .dev
+                .iter()
+                .find(|entry| dev_key_for_path(&entry.path) == key)
+                .ok_or_else(|| "开发插件不存在".to_string())?;
+            (entry.path.clone(), entry.enabled)
+        };
+        let plugin = load_dev_plugin(
+            key.to_string(),
+            PathBuf::from(&path),
+            override_server.clone(),
+            enabled,
+        );
+        if plugin.manifest.is_none() {
+            return Err(plugin
+                .error
+                .clone()
+                .unwrap_or_else(|| "开发插件清单无效".to_string()));
+        }
+        {
+            let mut state = lock(&self.state);
+            let old_state = state.clone();
+            let entry = state
+                .dev
+                .iter_mut()
+                .find(|entry| dev_key_for_path(&entry.path) == key)
+                .ok_or_else(|| "开发插件不存在".to_string())?;
+            entry.dev_server = override_server;
+            if let Err(err) = state.save(&self.state_path) {
+                *state = old_state;
+                return Err(err);
+            }
+        }
+        let info = plugin.info();
+        self.runtime.upsert_dev(plugin);
+        Ok(info)
+    }
+
+    pub fn dev_set_enabled(
+        &self,
+        key: &str,
+        enabled: bool,
+    ) -> Result<ExtDevSessionInfo, String> {
+        let info = self.runtime.set_dev_enabled(key, enabled)?;
+        let save_result = {
+            let mut state = lock(&self.state);
+            let old_state = state.clone();
+            let result = match state
+                .dev
+                .iter_mut()
+                .find(|entry| dev_key_for_path(&entry.path) == key)
+            {
+                Some(entry) => {
+                    entry.enabled = enabled;
+                    state.save(&self.state_path)
+                }
+                None => Err("开发插件不存在".to_string()),
+            };
+            if result.is_err() {
+                *state = old_state;
+            }
+            result
+        };
+        if let Err(err) = save_result {
+            let _ = self.runtime.set_dev_enabled(key, !enabled);
+            return Err(err);
+        }
+        Ok(info)
+    }
+
+    pub fn dev_refresh(&self, key: &str) -> Result<ExtDevSessionInfo, String> {
+        self.runtime.reload_dev(key)
+    }
+
+    pub fn dev_remove(&self, key: &str) -> Result<(), String> {
+        let exists_state = lock(&self.state)
+            .dev
+            .iter()
+            .any(|entry| dev_key_for_path(&entry.path) == key);
+        if !exists_state {
+            return Err("开发插件不存在".to_string());
+        }
+        {
+            let mut state = lock(&self.state);
+            let old_state = state.clone();
+            state
+                .dev
+                .retain(|entry| dev_key_for_path(&entry.path) != key);
+            if let Err(err) = state.save(&self.state_path) {
+                *state = old_state;
+                return Err(err);
+            }
+        }
+        let _ = self.runtime.remove_dev_entry(key);
+        Ok(())
+    }
+
     pub fn open_session(&self, key: &str) -> Result<ExtSessionInfo, String> {
         if Self::safe_mode() {
             return Err(
@@ -1351,7 +2074,7 @@ impl ExtStore {
             return Err("插件已停用，请先在设置中启用".to_string());
         }
         self.runtime
-            .create_session(key.to_string(), dir, manifest, false)
+            .create_session(key.to_string(), dir, manifest, false, None)
     }
 
     fn runtime_session_with_permission(
@@ -1370,9 +2093,16 @@ impl ExtStore {
     }
 
     fn storage_path(&self, session: &RuntimeSession) -> PathBuf {
-        self.data_root
-            .join(&session.manifest.id)
-            .join("storage.json")
+        if session.is_dev {
+            // 开发插件按稳定 dev key 隔离数据，避免与同 id 的正式安装插件互相污染。
+            self.dev_data_root
+                .join(&session.key)
+                .join("storage.json")
+        } else {
+            self.data_root
+                .join(&session.manifest.id)
+                .join("storage.json")
+        }
     }
 
     pub fn storage_get(&self, session_id: &str, key: &str) -> Result<Value, String> {
@@ -1543,34 +2273,53 @@ pub fn ext_session_close(store: State<'_, ExtStore>, sid: String) -> Result<(), 
 
 #[tauri::command]
 pub fn ext_dev_overview(store: State<'_, ExtStore>) -> Vec<ExtDevSessionInfo> {
-    store.runtime().dev_overview()
+    store.dev_overview()
 }
 
-/// 打开原生目录选择框，把本地目录登记为开发插件（不复制、不安装）。
+/// 打开原生目录选择框，只返回所选目录路径（取消返回 None）。
 #[tauri::command]
-pub async fn ext_dev_pick(app: AppHandle) -> Result<Option<ExtDevSessionInfo>, String> {
-    tauri::async_runtime::spawn_blocking(move || -> Result<Option<ExtDevSessionInfo>, String> {
+pub async fn ext_dev_pick_dir() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
         let picked = rfd::FileDialog::new()
             .set_title("选择应用插件开发目录")
             .pick_folder();
-        let Some(dir) = picked else {
-            return Ok(None);
-        };
-        let store = app.state::<ExtStore>();
-        store.runtime().add_dev(&dir).map(Some)
+        Ok(picked.map(|path| path.to_string_lossy().into_owned()))
     })
     .await
     .map_err(|err| format!("选择插件目录失败: {err}"))?
 }
 
+/// 登记或更新本地开发插件目录；dev_server 可覆盖清单中的 `dev.url`。
 #[tauri::command]
-pub async fn ext_dev_open(app: AppHandle, path: String) -> Result<ExtDevSessionInfo, String> {
+pub async fn ext_dev_open(
+    app: AppHandle,
+    path: String,
+    dev_server: Option<String>,
+) -> Result<ExtDevSessionInfo, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let store = app.state::<ExtStore>();
-        store.runtime().add_dev(Path::new(&path))
+        store.dev_add_or_update(Path::new(&path), dev_server.as_deref())
     })
     .await
     .map_err(|err| format!("打开开发插件失败: {err}"))?
+}
+
+#[tauri::command]
+pub fn ext_dev_set_server(
+    store: State<'_, ExtStore>,
+    key: String,
+    dev_server: Option<String>,
+) -> Result<ExtDevSessionInfo, String> {
+    store.dev_set_server(&key, dev_server.as_deref())
+}
+
+#[tauri::command]
+pub fn ext_dev_set_enabled(
+    store: State<'_, ExtStore>,
+    key: String,
+    enabled: bool,
+) -> Result<ExtDevSessionInfo, String> {
+    store.dev_set_enabled(&key, enabled)
 }
 
 /// 重新读取 manifest 并让旧页面会话失效，下次打开时拿到新清单。
@@ -1579,12 +2328,12 @@ pub fn ext_dev_refresh(
     store: State<'_, ExtStore>,
     key: String,
 ) -> Result<ExtDevSessionInfo, String> {
-    store.runtime().refresh_dev(&key)
+    store.dev_refresh(&key)
 }
 
 #[tauri::command]
 pub fn ext_dev_close(store: State<'_, ExtStore>, key: String) -> Result<(), String> {
-    store.runtime().close_dev(&key)
+    store.dev_remove(&key)
 }
 
 #[tauri::command]
@@ -1813,6 +2562,15 @@ fn validate_and_normalize(
         nav.push(normalized);
     }
     manifest.contributes.nav = nav;
+
+    if let Some(dev) = manifest.dev.clone() {
+        let mut normalized = dev;
+        normalized.url = match normalized.url.as_deref() {
+            Some(url) => normalize_dev_server(Some(url))?,
+            None => None,
+        };
+        manifest.dev = Some(normalized);
+    }
 
     Ok(manifest)
 }
@@ -2590,5 +3348,100 @@ mod tests {
         let parsed: ExtManifest = serde_json::from_value(bad_title).unwrap();
         let err = validate_and_normalize(parsed, None).unwrap_err();
         assert!(err.contains("title"), "{err}");
+    }
+
+    fn write_dev_project(dir: &Path, manifest: &str, with_dist: bool) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("plugin.json"), manifest).unwrap();
+        if with_dist {
+            fs::create_dir_all(dir.join("dist")).unwrap();
+            fs::write(dir.join("dist/index.html"), b"<!doctype html><html></html>").unwrap();
+        }
+    }
+
+    #[test]
+    fn dev_plugins_persist_and_keep_isolated_storage() {
+        let tmp = temp_dir("dev-persist");
+        let data = tmp.0.join("data");
+        let project = tmp.0.join("demo-plugin");
+        let manifest = manifest_json("com.example.demo", "1.0.0", &["storage"], &[]);
+        write_dev_project(&project, &manifest, true);
+
+        let key = {
+            let store = ExtStore::new(&data);
+            let info = store.dev_add_or_update(&project, None).unwrap();
+            assert!(info.available);
+            assert!(info.enabled);
+            assert_eq!(info.dev_server, None);
+            let session = store.open_session(&info.key).unwrap();
+            store
+                .storage_set(&session.session_id, "token", json!({"v": 1}))
+                .unwrap();
+            assert!(data
+                .join("extensions-dev-data")
+                .join(&info.key)
+                .join("storage.json")
+                .is_file());
+            assert!(!data
+                .join("extensions-data")
+                .join("com.example.demo")
+                .join("storage.json")
+                .exists());
+            info.key
+        };
+
+        // 模拟重启：dev 登记从 extensions.json 恢复，key 稳定。
+        let store = ExtStore::new(&data);
+        let overview = store.dev_overview();
+        assert_eq!(overview.len(), 1);
+        assert_eq!(overview[0].key, key);
+        assert!(overview[0].available);
+        assert!(overview[0].enabled);
+        let session = store.open_session(&key).unwrap();
+        assert!(session.is_dev);
+        assert_eq!(
+            store.storage_get(&session.session_id, "token").unwrap()["value"]["v"].as_i64(),
+            Some(1)
+        );
+        store.dev_remove(&key).unwrap();
+        assert!(ExtStore::new(&data).dev_overview().is_empty());
+    }
+
+    #[test]
+    fn dev_server_url_validates_and_skips_dist_entry_check() {
+        let tmp = temp_dir("dev-server");
+        let data = tmp.0.join("data");
+        let project = tmp.0.join("vite-plugin");
+        let manifest = manifest_json("com.example.demo", "1.0.0", &[], &[]).replace(
+            "\"entry\":\"dist/index.html\"",
+            "\"entry\":\"dist/index.html\",\"dev\":{\"url\":\"localhost:5173\"}",
+        );
+        assert!(manifest.contains("\"dev\""));
+        // 只有源码，没有 dist 产物。
+        write_dev_project(&project, &manifest, false);
+
+        let store = ExtStore::new(&data);
+        let info = store.dev_add_or_update(&project, None).unwrap();
+        assert!(info.available, "{:?}", info.error);
+        assert_eq!(info.dev_server.as_deref(), Some("http://localhost:5173"));
+
+        let updated = store
+            .dev_set_server(&info.key, Some("http://127.0.0.1:5174/"))
+            .unwrap();
+        assert_eq!(updated.dev_server.as_deref(), Some("http://127.0.0.1:5174"));
+
+        assert!(store
+            .dev_set_server(&info.key, Some("http://example.com:5173"))
+            .is_err());
+        assert!(store
+            .dev_set_server(&info.key, Some("http://localhost:5173/sub"))
+            .is_err());
+
+        // 目录消失后保留登记并标记不可用，而不是丢掉。
+        fs::remove_dir_all(&project).unwrap();
+        let overview = ExtStore::new(&data).dev_overview();
+        assert_eq!(overview.len(), 1);
+        assert!(!overview[0].available);
+        assert!(overview[0].error.is_some());
     }
 }
