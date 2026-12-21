@@ -90,16 +90,14 @@ onMounted(() => {
         <span v-if="isDemo" class="demo-tag">本地演示数据</span>
         <span class="muted total">共 {{ store.total }} 部</span>
         <span class="page-toolbar__sep" aria-hidden="true" />
-        <el-tooltip content="刷新收藏" placement="bottom">
-          <el-button
-            circle
-            :loading="store.loading"
-            aria-label="刷新收藏"
-            @click="onReload"
-          >
-            <template #icon><SolarIcon name="refresh" :size="14" /></template>
-          </el-button>
-        </el-tooltip>
+        <el-button
+          circle
+          :loading="store.loading"
+          aria-label="刷新收藏"
+          @click="onReload"
+        >
+          <template #icon><SolarIcon name="refresh" :size="14" /></template>
+        </el-button>
       </div>
       </template>
     </PageHead>

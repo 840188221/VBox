@@ -155,9 +155,13 @@
   box-shadow: var(--shadow-2);
 }
 
+/* 箭头：只改颜色，不动边框。Element Plus 原生按 placement 把朝内的两条边设为
+   透明（.el-popper[data-popper-placement] > .el-popper__arrow::before），露出的
+   才是三角。若在这里用 border: 1px solid ... !important 覆盖，透明边失效，
+   整个旋转 45° 的方块四边都被描边，就会露出截图里的「菱形方框」。 */
 .el-select__popper.el-popper .el-popper__arrow::before {
   background-color: var(--overlay);
-  border: 1px solid var(--edge) !important;
+  border-color: var(--edge);
 }
 
 .el-select__popper .el-select-dropdown__item.is-hovering {
@@ -222,3 +226,32 @@
 
 /* 圆点：颜色跟随标签文字，便于"状态色 + 文字"同时读 */
 .el-tag .el-tag__dot { border-color: currentColor; }
+
+/* ---------------- 4. 跨组件复用的控件尺寸标记类 ----------------
+   背景：多个设置页/详情页对同类控件有相同尺寸微调，原先散在各组件里用
+   :deep() 重复声明。这些其实都是作用在组件根元素上的布局属性，全局样式
+   无 scoped，直接用类标记即可命中，不必穿透。组件模板加对应类即可。
+   命名：vbox- 前缀，避免与 Element Plus 及业务类名冲突。
+   注意：组件特有交互样式（播放器滑块/浮层按钮、SideNav 折叠按钮等）不在此列，
+   仍保留在各自组件内，见各文件里的「保留」注释。 */
+
+/* 路径输入占满剩余宽度：FFmpeg / Node / Python 三个运行时路径行 */
+.vbox-input-flex {
+  flex: 1 1 320px;
+}
+
+/* 数字输入定宽：下载并发/限速用 132px，播放缓存上限/天数用 120px */
+.vbox-num-132 { width: 132px; }
+.vbox-num-120 { width: 120px; }
+
+/* 紧凑下拉：与右侧 small 按钮同高（详情页解析器选择；全局 wrapper 是 32px） */
+.vbox-select-compact {
+  .el-select__wrapper { height: 26px; }
+  .el-select__input,
+  .el-select__selected-item,
+  .el-select__placeholder {
+    height: 24px;
+    line-height: 24px;
+    font-size: 12px;
+  }
+}

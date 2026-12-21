@@ -302,23 +302,18 @@ watch(accountsOpen, (open) => {
         <template #tools>
         <div class="page-toolbar">
           <div class="site-btn">
-          <el-tooltip
-            content="账号管理"
-            placement="bottom"
+          <el-button
+            circle
+            aria-label="账号管理"
+            @click="openAccountManage"
           >
-            <el-button
-              circle
-              aria-label="账号管理"
-              @click="openAccountManage"
-            >
-              <template #icon>
-                <SolarIcon
-                  name="settings"
-                  size="1em"
-                />
-              </template>
-            </el-button>
-          </el-tooltip>
+            <template #icon>
+              <SolarIcon
+                name="settings"
+                size="1em"
+              />
+            </template>
+          </el-button>
           </div>
         </div>
         </template>
@@ -416,44 +411,30 @@ watch(accountsOpen, (open) => {
                 </div>
               </div>
             </div>
-            <el-tooltip
-              content="上一页"
-              placement="bottom"
-              :show-after="300"
-              :disabled="!canDoubanPrev"
+            <el-button
+              v-show="canDoubanPrev"
+              class="douban-arrow is-left"
+              circle
+              aria-label="上一页"
+              @click="goDoubanPage(-1)"
             >
-              <el-button
-                v-show="canDoubanPrev"
-                class="douban-arrow is-left"
-                circle
-                aria-label="上一页"
-                @click="goDoubanPage(-1)"
-              >
-                <SolarIcon
-                  name="alt-arrow-left"
-                  :size="16"
-                />
-              </el-button>
-            </el-tooltip>
-            <el-tooltip
-              content="下一页"
-              placement="bottom"
-              :show-after="300"
-              :disabled="!canDoubanNext"
+              <SolarIcon
+                name="alt-arrow-left"
+                :size="16"
+              />
+            </el-button>
+            <el-button
+              v-show="canDoubanNext"
+              class="douban-arrow is-right"
+              circle
+              aria-label="下一页"
+              @click="goDoubanPage(1)"
             >
-              <el-button
-                v-show="canDoubanNext"
-                class="douban-arrow is-right"
-                circle
-                aria-label="下一页"
-                @click="goDoubanPage(1)"
-              >
-                <SolarIcon
-                  name="alt-arrow-right"
-                  :size="16"
-                />
-              </el-button>
-            </el-tooltip>
+              <SolarIcon
+                name="alt-arrow-right"
+                :size="16"
+              />
+            </el-button>
           </div>
         </section>
 
@@ -472,6 +453,8 @@ watch(accountsOpen, (open) => {
 </template>
 
 <style scoped>
+
+/* 保留：状态标签 / 海报卡插槽样式，组件特有 */
 /* 页面容器沿用全局 .page 的内边距与块间距；自身撑满视口高度，模糊背景才有整页可铺 */
 .cloud-page {
   position: relative;

@@ -69,21 +69,21 @@ function onKeydown(evt: Event) {
         <SolarIcon name="magnifier" size="1em" />
       </template>
     </el-input>
-    <el-tooltip content="搜索" placement="bottom">
-      <el-button
-        type="primary"
-        circle
-        :loading="loading"
-        aria-label="搜索"
-        @click="emit('search')"
-      >
-        <template #icon><SolarIcon name="magnifier" size="1em" /></template>
-      </el-button>
-    </el-tooltip>
+    <el-button
+      type="primary"
+      circle
+      :loading="loading"
+      aria-label="搜索"
+      @click="emit('search')"
+    >
+      <template #icon><SolarIcon name="magnifier" size="1em" /></template>
+    </el-button>
   </div>
 </template>
 
 <style scoped>
+
+/* 保留：搜索输入撑满布局（min-width:0，与路径输入不同） */
 .search-input {
   display: flex;
   align-items: center;

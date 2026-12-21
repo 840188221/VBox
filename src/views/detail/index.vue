@@ -1531,7 +1531,7 @@ function goList() {
                   <div v-if="parsers.length" class="parse-row">
                     <el-select
                       v-model="selectedParse"
-                      class="parse-select"
+                      class="parse-select vbox-select-compact"
                       size="small"
                       clearable
                       placeholder="解析器（自动）"
@@ -1783,7 +1783,7 @@ function goList() {
   min-width: 0;
 }
 
-/* 左列宽度有限：集数用 44px 数字格（EpisodeGrid compact），两行内排完 */
+/* 左列宽度有限：集数用 compact 数字格（32px 高，对齐详情栏默认按钮） */
 .episodes-grid {
   min-height: 0;
 }
@@ -1839,22 +1839,9 @@ function goList() {
   gap: var(--space-2);
 }
 
+/* 保留：本页特有的下拉宽度。压高部分改由全局 .vbox-select-compact 提供（见 element-user.scss） */
 .parse-select {
   width: 150px;
-}
-
-/* 与右侧「隐藏解析」small 按钮同高（theme.scss .el-button--small = 26px，
-   全局 element-user.scss 把 .el-select__wrapper 固定成 32px，这里按需压到 26px） */
-.parse-select :deep(.el-select__wrapper) {
-  height: 26px;
-}
-
-.parse-select :deep(.el-select__input),
-.parse-select :deep(.el-select__selected-item),
-.parse-select :deep(.el-select__placeholder) {
-  height: 24px;
-  line-height: 24px;
-  font-size: 12px;
 }
 
 /* ---------------- 骨架 ---------------- */

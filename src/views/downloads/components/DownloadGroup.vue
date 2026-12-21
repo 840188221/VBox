@@ -177,27 +177,23 @@ function onOpenLocation(task: DownloadTask) {
 
       <!-- 整组总开关：下载（继续/重试） / 暂停 -->
       <div class="series-actions" @click.stop @keydown.stop>
-        <el-tooltip content="本剧全部下载（继续/重试）" placement="top">
-          <el-button
-            circle
-            :disabled="!canDownload"
-            :aria-label="`${group.name} 全部下载`"
-            @click="onBulkDownload"
-          >
-            <template #icon><SolarIcon name="download" :size="16" /></template>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="本剧全部暂停" placement="top">
-          <el-button
-            circle
-            type="warning"
-            :disabled="!canPause"
-            :aria-label="`${group.name} 全部暂停`"
-            @click="onBulkPause"
-          >
-            <template #icon><SolarIcon name="pause" :size="16" /></template>
-          </el-button>
-        </el-tooltip>
+        <el-button
+          circle
+          :disabled="!canDownload"
+          :aria-label="`${group.name} 全部下载`"
+          @click="onBulkDownload"
+        >
+          <template #icon><SolarIcon name="download" :size="16" /></template>
+        </el-button>
+        <el-button
+          circle
+          type="warning"
+          :disabled="!canPause"
+          :aria-label="`${group.name} 全部暂停`"
+          @click="onBulkPause"
+        >
+          <template #icon><SolarIcon name="pause" :size="16" /></template>
+        </el-button>
       </div>
     </header>
 
@@ -234,6 +230,8 @@ function onOpenLocation(task: DownloadTask) {
 </template>
 
 <style scoped>
+
+/* 保留：下载行斑马纹 / hover，组件特有 */
 .series-card {
   background: var(--surface-card);
   border: 0;

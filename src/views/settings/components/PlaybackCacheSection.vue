@@ -237,6 +237,7 @@ onMounted(() => {
           <span class="switch-label">{{ maxUnlimited ? '无上限' : '限制为' }}</span>
           <el-input-number
             v-if="!maxUnlimited"
+            class="vbox-num-120"
             :model-value="maxGb"
             :min="0.1"
             :max="100"
@@ -266,6 +267,7 @@ onMounted(() => {
           <span class="switch-label">{{ daysUnlimited ? '无上限' : '保留' }}</span>
           <el-input-number
             v-if="!daysUnlimited"
+            class="vbox-num-120"
             :model-value="days"
             :min="1"
             :max="3650"
@@ -331,9 +333,7 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 
-.cache-control :deep(.el-input-number) {
-  width: 120px;
-}
+/* 数字框宽度改由全局 .vbox-num-120 提供（见 element-user.scss） */
 
 .unit {
   font-size: 12px;

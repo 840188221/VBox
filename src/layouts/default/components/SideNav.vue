@@ -242,6 +242,8 @@ function targetFor(nav: string, fallback: string): string {
 </template>
 
 <style scoped>
+
+/* 保留：滚动条布局 + 折叠态主题按钮，组件特有交互 */
 .sidebar {
   display: flex;
   flex-direction: column;

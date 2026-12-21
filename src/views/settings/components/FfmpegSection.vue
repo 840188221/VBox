@@ -268,6 +268,7 @@ onUnmounted(() => {
     <div class="tool-path">
       <el-input
         v-model="pathInput"
+        class="vbox-input-flex"
         clearable
         :disabled="api.demoMode"
         placeholder="留空自动；也可填写 C:\ffmpeg\bin\ffmpeg.exe"
@@ -375,9 +376,7 @@ onUnmounted(() => {
   align-items: center;
 }
 
-.tool-path :deep(.el-input) {
-  flex: 1 1 320px;
-}
+/* 尺寸改由全局 .vbox-input-flex 提供（见 element-user.scss） */
 
 .install-guide {
   margin-top: var(--space-3);

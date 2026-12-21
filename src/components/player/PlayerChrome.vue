@@ -348,6 +348,8 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
+
+/* 保留：播放器浮层按钮交互样式（pointer-events / 白玻璃），组件特有 */
 /* 未开洞时不要制造新的定位上下文：子元素仍相对 .player-stage 绝对定位 */
 .player-chrome-host {
   display: contents;
@@ -359,6 +361,8 @@ const emit = defineEmits<{
   position: fixed;
   z-index: 32;
   overflow: hidden;
+  /* 与视频洞共用圆角：非全屏裁圆、全屏方角（变量由 usePlayer 写入 documentElement） */
+  border-radius: var(--vbox-hole-radius, 0px);
   /* 只让点击层/控件自身接收事件，根不遮挡 */
   pointer-events: none;
 }

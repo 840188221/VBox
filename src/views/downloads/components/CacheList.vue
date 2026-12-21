@@ -87,32 +87,26 @@ const summary = computed(() => {
       </div>
 
       <div class="actions">
-        <el-tooltip content="播放缓存" placement="top">
-          <el-button
-            circle
-            type="primary"
-            aria-label="播放缓存"
-            :disabled="!canPlay(entry)"
-            @click="emit('play', entry)"
-          >
-            <template #icon><SolarIcon name="play" :size="16" /></template>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="从缓存下载" placement="top">
-          <el-button
-            circle
-            aria-label="从缓存下载"
-            :disabled="!canDownload(entry)"
-            @click="emit('download', entry)"
-          >
-            <template #icon><SolarIcon name="download" :size="16" /></template>
-          </el-button>
-        </el-tooltip>
-        <el-tooltip content="删除缓存" placement="top">
-          <el-button circle type="danger" plain aria-label="删除缓存" @click="emit('remove', entry)">
-            <template #icon><SolarIcon name="trash-bin-minimalistic" :size="16" /></template>
-          </el-button>
-        </el-tooltip>
+        <el-button
+          circle
+          type="primary"
+          aria-label="播放缓存"
+          :disabled="!canPlay(entry)"
+          @click="emit('play', entry)"
+        >
+          <template #icon><SolarIcon name="play" :size="16" /></template>
+        </el-button>
+        <el-button
+          circle
+          aria-label="从缓存下载"
+          :disabled="!canDownload(entry)"
+          @click="emit('download', entry)"
+        >
+          <template #icon><SolarIcon name="download" :size="16" /></template>
+        </el-button>
+        <el-button circle type="danger" plain aria-label="删除缓存" @click="emit('remove', entry)">
+          <template #icon><SolarIcon name="trash-bin-minimalistic" :size="16" /></template>
+        </el-button>
       </div>
     </article>
   </section>

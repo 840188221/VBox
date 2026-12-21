@@ -179,6 +179,12 @@ function roundedHolePoints(
     push(x + width, y)
     push(x + width, y + height)
     push(x, y + height)
+    // 必须显式闭合回起点：polygon(evenodd, outer, inner) 是「一条」闭合路径，
+    // 浏览器会把 inner 末点自动连回全局起点 (0,0)。若不闭合，这条连线与
+    // outer→inner 的第一条连接线不重合，evenodd 会把「洞左下角→窗口左上角」
+    // 围成的三角形判为填充区，露出底层 mpv 黑底（播放后侧栏出现的黑色楔形）。
+    // 有圆角分支的弧末点恰好回到起点，天然闭合，所以只有这里会出问题。
+    push(x, y)
     return points.join(', ')
   }
   const segments = 6
@@ -575,6 +581,7 @@ export function usePlayer() {
       style.setProperty('--vbox-hole-content-h', '0px')
       style.setProperty('--vbox-hole-clip', 'none')
       style.setProperty('--vbox-hole-content-clip', 'none')
+      style.setProperty('--vbox-hole-radius', '0px')
       return
     }
     const px = (value: number) => `${Math.round(value * 100) / 100}px`
@@ -616,6 +623,12 @@ export function usePlayer() {
     style.setProperty('--vbox-hole-clip', `polygon(evenodd, ${outer}, ${inner})`)
     const innerContent = roundedHolePoints(cx, cy, rect.width, rect.height, safeRadii)
     style.setProperty('--vbox-hole-content-clip', `polygon(evenodd, ${outer}, ${innerContent})`)
+    // 浮层（teleport 到 body 的控制条/状态遮罩）与洞共用同一组圆角，
+    // 保证非全屏时底部两角也被裁圆；全屏时 radius=0 自动保持方角。
+    style.setProperty(
+      '--vbox-hole-radius',
+      `${px(safeRadii.tl)} ${px(safeRadii.tr)} ${px(safeRadii.br)} ${px(safeRadii.bl)}`,
+    )
   }
 
   /** 同步 videoRect（teleport 浮层定位用；避免逐帧触发无意义的重渲染） */

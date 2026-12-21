@@ -52,8 +52,8 @@ function onKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
-  // 桌面端只做原生毛玻璃准备，默认不加 acrylic-on（亚克力默认关闭）；
-  // 是否显示由设置 → 外观的开关控制（开/关只加/移除该类）
+  // 原生毛玻璃是否生效由 store.applyAcrylic() 主动 apply 并消费返回值来判断；
+  // 这里仅保留一次状态查询用于首屏探针（结果不参与开关状态，避免竞态重复提示）。
   void api.windowBackdrop()
 })
 onUnmounted(() => window.removeEventListener('keydown', onKeydown))

@@ -102,11 +102,13 @@
    /* 掺进页面底色而不是纯白：混白会把米绿底洗成中性灰，和内容区串色 */
    --shell-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, var(--el-bg-color-page));
    /* 亚克力外壳：仅在原生 Acrylic 生效（html.acrylic-on）时使用，
-     半透明主题色叠在窗口毛玻璃上，既保留主题色又透出桌面 */
-   /* 玻璃三层：外壳 66%（透桌面但不被拖浑）/ 内容区 94%（正文优先）/ 浮层 80% + 模糊 */
-   --glass-bg: color-mix(in srgb, var(--el-bg-color) 66%, transparent);
-   --glass-bg2: color-mix(in srgb, var(--el-bg-color) 94%, transparent);
-   --glass-overlay-bg: color-mix(in srgb, var(--el-bg-color) 80%, transparent);
+     半透明主题色叠在窗口毛玻璃上，既保留主题色又透出桌面。
+     不透明度调低是为了让桌面真的透得出来：66% 底色叠上 window-vibrancy 的
+     深色 tint 后接近不透明，视觉上就像"没开亚克力"。这里降到 42%，
+     配合后端 SWCA AcrylicBlurBehind 能明显看到桌面模糊轮廓。 */
+   --glass-bg: color-mix(in srgb, var(--el-bg-color) 42%, transparent);
+   --glass-bg2: color-mix(in srgb, var(--el-bg-color) 78%, transparent);
+   --glass-overlay-bg: color-mix(in srgb, var(--el-bg-color) 72%, transparent);
    --glass-edge: color-mix(in srgb, var(--el-text-color-primary) 10%, transparent);
    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .10), transparent 46%);
    /* L1 内容区：使用页面底色（主题自带），卡片在其上浮起 */
@@ -124,9 +126,9 @@ html.dark {
    --surface-inset: color-mix(in oklab, var(--el-color-primary) 7%, color-mix(in srgb, #000 26%, var(--surface-card)));
 }
 
-/* 亚克力开启（设置 → 外观 → 亚克力效果）：卡片/面板底色统一降为 56% 主题底色，
+/* 亚克力开启（设置 → 外观 → 亚克力效果）：卡片/面板底色降为 28% 主题底色，
    让原生毛玻璃与页面模糊封面透进卡片；关闭时保持上面的纯白/暗色实底。
    放在 html.dark 之后，保证亮暗两套主题都被覆盖（同优先级后置生效）。 */
 html.acrylic-on {
-   --surface-card: color-mix(in srgb, var(--el-bg-color) 36%, transparent);
+   --surface-card: color-mix(in srgb, var(--el-bg-color) 28%, transparent);
 }

@@ -354,34 +354,28 @@ onUnmounted(() => {
         <span class="list-count">{{ store.subscriptions.length }}</span>
       </h2>
       <div class="sub-toolbar__actions">
-        <el-tooltip
-          content="到期自动重新加载当前线路"
-          placement="top"
-          :show-after="400"
-        >
-          <span class="sub-option">
-            <SolarIcon
-              name="refresh"
-              :size="14"
-              aria-hidden="true"
+        <span class="sub-option">
+          <SolarIcon
+            name="refresh"
+            :size="14"
+            aria-hidden="true"
+          />
+          <span class="sub-option__label">定时刷新</span>
+          <el-select
+            :model-value="store.refreshMinutes"
+            :disabled="api.demoMode || savingRefresh"
+            class="refresh-select"
+            aria-label="定时刷新间隔"
+            @change="onRefreshChange"
+          >
+            <el-option
+              v-for="option in REFRESH_OPTIONS"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
             />
-            <span class="sub-option__label">定时刷新</span>
-            <el-select
-              :model-value="store.refreshMinutes"
-              :disabled="api.demoMode || savingRefresh"
-              class="refresh-select"
-              aria-label="定时刷新间隔"
-              @change="onRefreshChange"
-            >
-              <el-option
-                v-for="option in REFRESH_OPTIONS"
-                :key="option.value"
-                :label="option.label"
-                :value="option.value"
-              />
-            </el-select>
-          </span>
-        </el-tooltip>
+          </el-select>
+        </span>
         <el-button
           text
           :disabled="api.demoMode || importing"
@@ -786,6 +780,8 @@ onUnmounted(() => {
   </section>
 </template>
 <style scoped>
+
+/* 保留：radio 自定义圆圈 + 弹窗输入框（teleport 用 :global），组件特有 */
 .sub-toolbar {
   display: flex;
   align-items: center;

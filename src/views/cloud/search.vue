@@ -569,6 +569,8 @@ onActivated(() => {
 </template>
 
 <style scoped>
+
+/* 保留：搜索框内部布局，本页特有 */
 .search-loading-text {
   font-size: 13px;
   color: var(--text-muted);

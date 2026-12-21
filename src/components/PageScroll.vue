@@ -17,6 +17,8 @@ withDefaults(defineProps<{ fill?: boolean }>(), { fill: false })
 </template>
 
 <style scoped>
+
+/* 保留：el-scrollbar__view 内部 DOM，页面撑满高度布局；各处取值不同 */
 .page-scroll {
   height: 100%;
 }

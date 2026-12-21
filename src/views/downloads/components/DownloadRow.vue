@@ -182,81 +182,61 @@ const metaText = computed(() => {
       <!-- 操作区阻止冒泡：点按钮不应同时触发整行「进入播放」；统一圆形图标按钮 -->
       <div class="actions" @click.stop>
         <template v-if="task.status === 'downloading'">
-          <el-tooltip content="暂停" placement="top">
-            <el-button circle type="warning" aria-label="暂停" @click="emit('control', task.id, 'pause')">
-              <template #icon><SolarIcon name="pause" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
-          <el-tooltip content="取消" placement="top">
-            <el-button circle type="danger" aria-label="取消" @click="emit('control', task.id, 'cancel')">
-              <template #icon><SolarIcon name="close" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
+          <el-button circle type="warning" aria-label="暂停" @click="emit('control', task.id, 'pause')">
+            <template #icon><SolarIcon name="pause" :size="16" /></template>
+          </el-button>
+          <el-button circle type="danger" aria-label="取消" @click="emit('control', task.id, 'cancel')">
+            <template #icon><SolarIcon name="close" :size="16" /></template>
+          </el-button>
         </template>
         <template v-else-if="task.status === 'paused'">
-          <el-tooltip content="继续" placement="top">
-            <el-button circle aria-label="继续" @click="emit('control', task.id, 'resume')">
-              <template #icon><SolarIcon name="play" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
-          <el-tooltip content="取消" placement="top">
-            <el-button circle type="danger" aria-label="取消" @click="emit('control', task.id, 'cancel')">
-              <template #icon><SolarIcon name="close" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
+          <el-button circle aria-label="继续" @click="emit('control', task.id, 'resume')">
+            <template #icon><SolarIcon name="play" :size="16" /></template>
+          </el-button>
+          <el-button circle type="danger" aria-label="取消" @click="emit('control', task.id, 'cancel')">
+            <template #icon><SolarIcon name="close" :size="16" /></template>
+          </el-button>
         </template>
         <template v-else-if="task.status === 'queued'">
-          <el-tooltip content="取消" placement="top">
-            <el-button circle type="danger" aria-label="取消" @click="emit('control', task.id, 'cancel')">
-              <template #icon><SolarIcon name="close" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
+          <el-button circle type="danger" aria-label="取消" @click="emit('control', task.id, 'cancel')">
+            <template #icon><SolarIcon name="close" :size="16" /></template>
+          </el-button>
         </template>
         <template v-else-if="task.status === 'failed'">
-          <el-tooltip content="重试" placement="top">
-            <el-button
-              circle
-              type="primary"
-              aria-label="重试"
-              @click="emit('control', task.id, 'retry')"
-            >
-              <template #icon><SolarIcon name="refresh" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
-          <el-tooltip content="删除记录" placement="top">
-            <el-button
-              circle
-              type="danger"
-              plain
-              aria-label="删除记录"
-              @click="emit('remove', task)"
-            >
-              <template #icon><SolarIcon name="trash-bin-minimalistic" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
+          <el-button
+            circle
+            type="primary"
+            aria-label="重试"
+            @click="emit('control', task.id, 'retry')"
+          >
+            <template #icon><SolarIcon name="refresh" :size="16" /></template>
+          </el-button>
+          <el-button
+            circle
+            type="danger"
+            plain
+            aria-label="删除记录"
+            @click="emit('remove', task)"
+          >
+            <template #icon><SolarIcon name="trash-bin-minimalistic" :size="16" /></template>
+          </el-button>
         </template>
         <template v-else>
-          <el-tooltip content="播放" placement="top">
-            <el-button circle type="primary" aria-label="播放" @click="emit('play', task)">
-              <template #icon><SolarIcon name="play" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
-          <el-tooltip content="打开所在位置" placement="top">
-            <el-button circle aria-label="打开所在位置" @click="emit('open-location', task)">
-              <template #icon><SolarIcon name="folder-open" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
-          <el-tooltip content="删除记录" placement="top">
-            <el-button
-              circle
-              type="danger"
-              plain
-              aria-label="删除记录"
-              @click="emit('remove', task)"
-            >
-              <template #icon><SolarIcon name="trash-bin-minimalistic" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
+          <el-button circle type="primary" aria-label="播放" @click="emit('play', task)">
+            <template #icon><SolarIcon name="play" :size="16" /></template>
+          </el-button>
+          <el-button circle aria-label="打开所在位置" @click="emit('open-location', task)">
+            <template #icon><SolarIcon name="folder-open" :size="16" /></template>
+          </el-button>
+          <el-button
+            circle
+            type="danger"
+            plain
+            aria-label="删除记录"
+            @click="emit('remove', task)"
+          >
+            <template #icon><SolarIcon name="trash-bin-minimalistic" :size="16" /></template>
+          </el-button>
         </template>
       </div>
     </div>

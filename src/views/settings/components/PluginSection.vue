@@ -401,6 +401,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
+
+/* 保留：目录输入 flex:1 + min-width:240px（与 vbox-input-flex 的 320px 不同） */
 .plugin-alert {
   margin-bottom: var(--space-3);
 }

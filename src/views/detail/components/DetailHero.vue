@@ -185,67 +185,52 @@ const facts = computed(() => {
         </template>
         播放
       </el-button>
-      <el-tooltip
-        :content="favorited ? '取消收藏' : '收藏这部影片'"
-        placement="top"
+      <el-button
+        :type="favorited ? 'warning' : undefined"
+        :plain="favorited"
+        :loading="favoriteLoading"
+        :aria-pressed="favorited"
+        @click="emit('toggle-favorite')"
       >
+        <template #icon>
+          <SolarIcon
+            name="star"
+            :size="14"
+            :weight="favorited ? 'line-duotone' : 'linear'"
+          />
+        </template>
+        {{ favorited ? '已收藏' : '收藏' }}
+      </el-button>
+      <span class="more-wrap">
         <el-button
-          :type="favorited ? 'warning' : undefined"
-          :plain="favorited"
-          :loading="favoriteLoading"
-          :aria-pressed="favorited"
-          @click="emit('toggle-favorite')"
+          :loading="downloadLoading"
+          :disabled="downloadDisabled || downloadAllLoading"
+          aria-label="下载当前集"
+          @click="emit('download')"
         >
           <template #icon>
             <SolarIcon
-              name="star"
+              name="download"
               :size="14"
-              :weight="favorited ? 'line-duotone' : 'linear'"
             />
-          </template>
-          {{ favorited ? '已收藏' : '收藏' }}
+          </template>下载
         </el-button>
-      </el-tooltip>
-      <el-tooltip
-        :content="downloadDisabled ? '暂无可下载的选集' : '下载当前集（解析直链后加入下载队列）'"
-        placement="top"
-      >
-        <span class="more-wrap">
-          <el-button
-            :loading="downloadLoading"
-            :disabled="downloadDisabled || downloadAllLoading"
-            aria-label="下载当前集"
-            @click="emit('download')"
-          >
-            <template #icon>
-              <SolarIcon
-                name="download"
-                :size="14"
-              />
-            </template>下载
-          </el-button>
-        </span>
-      </el-tooltip>
-      <el-tooltip
-        :content="downloadDisabled ? '暂无可下载的选集' : '解析当前线路全部选集并加入下载队列'"
-        placement="top"
-      >
-        <span class="more-wrap">
-          <el-button
-            :loading="downloadAllLoading"
-            :disabled="downloadDisabled || downloadLoading"
-            aria-label="下载全部选集"
-            @click="emit('download-all')"
-          >
-            <template #icon>
-              <SolarIcon
-                name="download-minimalistic"
-                :size="14"
-              />
-            </template>下载全部
-          </el-button>
-        </span>
-      </el-tooltip>
+      </span>
+      <span class="more-wrap">
+        <el-button
+          :loading="downloadAllLoading"
+          :disabled="downloadDisabled || downloadLoading"
+          aria-label="下载全部选集"
+          @click="emit('download-all')"
+        >
+          <template #icon>
+            <SolarIcon
+              name="download-minimalistic"
+              :size="14"
+            />
+          </template>下载全部
+        </el-button>
+      </span>
     </div>
 
     <!-- ③ 简介：定高内 el-scrollbar 滚动（侧栏纵向空间有限，长简介在框内滚动） -->
@@ -337,6 +322,8 @@ const facts = computed(() => {
 </template>
 
 <style scoped>
+
+/* 保留：按钮 / 滚动条 / 剧照图，组件特有交互与布局 */
 .detail-info {
   display: flex;
   flex-direction: column;

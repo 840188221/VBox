@@ -381,22 +381,17 @@ onActivated(() => {
           <span class="page-toolbar__sep" aria-hidden="true" />
           <!-- 下载 / 缓存 视图切换：圆形按钮，位于工具栏最左侧 -->
           <div class="view-switch" role="group" aria-label="切换下载或缓存视图">
-            <el-tooltip
+            <el-button
               v-for="option in VIEW_OPTIONS"
               :key="option.value"
-              :content="option.tip"
-              placement="bottom"
+              circle
+              :type="viewMode === option.value ? 'primary' : 'default'"
+              :aria-label="option.tip"
+              :aria-pressed="viewMode === option.value"
+              @click="viewMode = option.value"
             >
-              <el-button
-                circle
-                :type="viewMode === option.value ? 'primary' : 'default'"
-                :aria-label="option.tip"
-                :aria-pressed="viewMode === option.value"
-                @click="viewMode = option.value"
-              >
-                <template #icon><SolarIcon :name="option.icon" :size="16" /></template>
-              </el-button>
-            </el-tooltip>
+              <template #icon><SolarIcon :name="option.icon" :size="16" /></template>
+            </el-button>
           </div>
           <span class="page-toolbar__sep" aria-hidden="true" />
           <!-- <el-tooltip content="播放本地文件：把视频/音频拖到窗口任意位置" placement="bottom">
@@ -404,32 +399,26 @@ onActivated(() => {
               <template #icon><SolarIcon name="play" :size="16" /></template>
             </el-button>
           </el-tooltip> -->
-          <el-tooltip content="全部下载（继续暂停 / 重试失败）" placement="bottom">
-            <el-button
-              circle
-              :disabled="viewMode === 'cache' || !canDownloadAll"
-              aria-label="全部下载"
-              @click="onDownloadAll"
-            >
-              <template #icon><SolarIcon name="download" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
-          <el-tooltip content="全部暂停" placement="bottom">
-            <el-button
-              circle
-              type="warning"
-              :disabled="viewMode === 'cache' || !canPauseAll"
-              aria-label="全部暂停"
-              @click="onPauseAll"
-            >
-              <template #icon><SolarIcon name="pause" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
-          <el-tooltip content="打开下载目录" placement="bottom">
-            <el-button circle aria-label="打开目录" @click="onOpenDir">
-              <template #icon><SolarIcon name="folder-open" :size="16" /></template>
-            </el-button>
-          </el-tooltip>
+          <el-button
+            circle
+            :disabled="viewMode === 'cache' || !canDownloadAll"
+            aria-label="全部下载"
+            @click="onDownloadAll"
+          >
+            <template #icon><SolarIcon name="download" :size="16" /></template>
+          </el-button>
+          <el-button
+            circle
+            type="warning"
+            :disabled="viewMode === 'cache' || !canPauseAll"
+            aria-label="全部暂停"
+            @click="onPauseAll"
+          >
+            <template #icon><SolarIcon name="pause" :size="16" /></template>
+          </el-button>
+          <el-button circle aria-label="打开目录" @click="onOpenDir">
+            <template #icon><SolarIcon name="folder-open" :size="16" /></template>
+          </el-button>
         </div>
       </template>
     </PageHead>
@@ -519,6 +508,8 @@ onActivated(() => {
 </template>
 
 <style scoped>
+
+/* 保留：页头工具区插槽样式 */
 .downloads-head {
   gap: var(--space-4);
 }

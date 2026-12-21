@@ -129,6 +129,7 @@ onMounted(() => {
     <div class="node-path">
       <el-input
         v-model="pathInput"
+        class="vbox-input-flex"
         clearable
         placeholder="留空自动探测；也可填写 C:\Program Files\nodejs\node.exe"
         @keyup.enter="save"
@@ -187,9 +188,7 @@ onMounted(() => {
   align-items: center;
 }
 
-.node-path :deep(.el-input) {
-  flex: 1 1 320px;
-}
+/* 尺寸改由全局 .vbox-input-flex 提供（见 element-user.scss） */
 
 .node-tip {
   margin: var(--space-2) 0 0;

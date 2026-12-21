@@ -224,6 +224,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
+
+/* 保留：运行时详情插槽头部样式 */
 .runtime-row {
   border-bottom: 1px solid var(--border-lighter);
 }

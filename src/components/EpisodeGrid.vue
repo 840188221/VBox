@@ -123,15 +123,16 @@ onMounted(() => {
   font-weight: 500;
 }
 
-/* 数字格（compact）：44px 方块，等宽铺满一行，完整集名走悬停 title */
+/* 数字格（compact）：等宽铺满一行，完整集名走悬停 title。
+   高度对齐详情栏默认按钮（32px），避免选集按钮比其它操作按钮明显更粗。 */
 .episode-grid--compact {
   grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
 }
 
 .episode-grid--compact .ep-chip {
-  height: 44px;
+  height: 32px;
   padding: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 </style>

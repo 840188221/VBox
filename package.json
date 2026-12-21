@@ -11,7 +11,7 @@
     "test:flow": "node --test tests/playback-flow.test.ts",
     "fetch:tools": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-tools.ps1",
     "ensure:tools": "node scripts/ensure-tools.mjs",
-    "tauri": "node scripts/clean-artifacts.mjs --quick && tauri",
+    "tauri": "node scripts/clean-artifacts.mjs --quick && tauri dev",
     "tauri:build": "node scripts/clean-artifacts.mjs --quick && node scripts/build.mjs",
     "tauri:mock": "node scripts/tauri-mock.mjs",
     "build:plugin-crypto": "node scripts/build-plugin-crypto.mjs",

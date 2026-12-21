@@ -275,6 +275,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
+
+/* 保留：健康统计滚动条内部 DOM */
 .health-empty {
   margin: 0;
   font-size: 12px;
