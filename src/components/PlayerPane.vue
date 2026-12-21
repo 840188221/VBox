@@ -239,6 +239,8 @@ const {
 
 const {
   danmaku,
+  danmakuItems,
+  danmakuEpoch,
   enhance,
   pluginItems,
   subtitleTracks,
@@ -455,6 +457,8 @@ defineExpose({
         :hdr-label="hdrLabel"
         :loop="loop"
         :danmaku="danmaku"
+        :danmaku-items="danmakuItems"
+        :danmaku-epoch="danmakuEpoch"
         :episodes="episodes"
         :active-episode="activeEpisode"
         :subtitle-tracks="subtitleTracks"

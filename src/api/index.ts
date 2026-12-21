@@ -22,6 +22,7 @@ import type {
   ConfigInspection,
   ConfigLine,
   DownloadAction,
+  DanmakuRawItem,
   DownloadCleanupResult,
   DownloadFileInfo,
   DownloadSettings,
@@ -694,7 +695,7 @@ export async function playerAddSubtitle(path: string): Promise<void> {
 }
 
 /** 原生「选择字幕文件」对话框；取消 / 演示模式返回 null */
-export async function danmakuFetch(url: string, title?: string): Promise<string | null> {
+export async function danmakuFetch(url: string, title?: string): Promise<DanmakuRawItem[] | null> {
   if (demoMode) return null
   return core.danmakuFetch(url, title)
 }

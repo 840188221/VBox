@@ -264,6 +264,7 @@ form-action 'none';
 | 播放覆盖层 | `player.overlay` | 首期 | `player` |
 | 内嵌元素播放 | `player.embed` | 首期 | `player` |
 | 宿主播放器控制条 | `player.controls` | 已实现 | `player`（启用 `enhance` 还需 `filters`） |
+| 弹幕叠加层 | `danmaku` | 已实现 | `player` |
 | 内嵌 mpv 表面 | `player.surface` | 规划 v1.1 | `player` |
 | 下载 | `download` | 首期 | `download` |
 | 滤镜 | `filters` | 已实现 | `filters` |
@@ -271,7 +272,7 @@ form-action 'none';
 | 登录窗口 | `auth.login` | 已实现 | `auth` |
 | 宿主 UI / 日志 / 主题 | `ui`、`log`、`theme` | 首期 | 无 |
 
-当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`player.controls`（宿主渲染 VBox 原版播放器控制条，插件声明按钮与分辨率选项）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）、`media.stream`（带登录态的预览流代理，复用 HlsProxy）与 `filters`（插件会话级附加已安装滤镜包，不修改全局设置）；不包含 `player.surface`：需要该能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
+当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`player.controls`（宿主渲染 VBox 原版播放器控制条，插件声明按钮与分辨率选项）、`danmaku`（宿主用 `danmaku` 库渲染弹幕叠加层，原生播放器与插件共用）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）、`media.stream`（带登录态的预览流代理，复用 HlsProxy）与 `filters`（插件会话级附加已安装滤镜包，不修改全局设置）；不包含 `player.surface`：需要该能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
 
 ### 6.2 错误约定
 
@@ -562,6 +563,30 @@ await vbox.filters.clear()
 - `apply(packIds)` 全量替换本插件的附加列表；任一 id 未安装则整次调用以 `E_NOT_FOUND` 失败，列表保持不变。传入 `[]` 等同 `clear()`。
 - `apply()` / `clear()` 立即作用于本插件当前的原生播放会话，并在之后本插件发起的播放中保持；插件 iframe 卸载或页面刷新后附加列表清空，下一次打开需要重新 `apply()`。不改变 VBox 全局滤镜设置，也不影响其它插件或普通播放。
 - 滤镜作用于 mpv 播放的原生画面（覆盖层和表面）；iframe 内的 `<video>` 不走 VBox 滤镜管线，只能用 CSS/WebGL 做轻量视觉处理，不能声称使用了 VBox 滤镜。
+
+### 7.6.1 vbox.danmaku（danmaku 能力）
+
+```ts
+const danmaku = await vbox.danmaku.mount({
+  items: [
+    { id: '1', timeMs: 800, text: '前方高能', mode: 'rtl', color: '#ffffff' },
+    { id: '2', timeMs: 1200, text: '顶部弹幕', mode: 'top' },
+  ],
+  enabled: true,
+  speed: 150,
+  fontSize: 16,
+})
+await danmaku.addItems([{ timeMs: 5000, text: '追加载入的弹幕' }])
+await danmaku.setItems([{ timeMs: 1000, text: '切集后替换列表' }])
+await danmaku.setEnabled(false) // 打开插件自己的抽屉/弹层时暂停显示
+await danmaku.destroy()
+```
+
+- 宿主在原生播放器上方使用开源库 `danmaku`（weizhenye/Danmaku，DOM 引擎）渲染弹幕，并跟随宿主原生播放进度显隐/暂停/seek；VBox 原生播放器（B 站弹幕）与插件页叠加层使用同一套渲染组件和 `danmaku` 库，不再通过 mpv ASS 外挂字幕绘制弹幕。
+- `VBoxDanmakuItem.timeMs` 为出现时间（毫秒）；`mode` 默认 `rtl`，也接受 B 站数值（1-3 滚动、4 底部、5 顶部）；`color` 可传 `0xRRGGBB` 数值或 CSS 颜色；单条 `fontSize` 可覆盖默认字号。数组最多 10000 条，单条文本截断到 200 字符。
+- `setItems()` 全量替换并重置时间游标（切集/换列表用）；`addItems()` 按 `id` 或 `timeMs+text` 去重后追加（分页窗口/用户新发弹幕用），超过上限抛 `E_INVALID_ARGUMENT`；`setEnabled()` 只控制显隐，保留列表与进度；`update({ enabled, speed, fontSize, opacity })` 调样式/速度；`clear()` 清空列表；`destroy()` 移除叠加层。
+- 同一插件会话只允许挂载一个弹幕层，重复 `mount()` 返回 `E_BUSY`；挂载需 `player` 权限。宿主只在内嵌原生播放活跃时显示插件弹幕；覆盖层播放或 iframe 卸载/`destroy()` 后立即移除。
+- 插件只用 `vbox.supports('danmaku')` 检测能力；缺失时保持无弹幕叠加，不应把该能力宣称为 CSS 弹幕或 `<video>` 弹幕。
 
 ### 7.7 vbox.storage
 

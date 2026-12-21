@@ -484,6 +484,26 @@ if (vbox.supports('player.controls')) {
 `vbox.player.mount(element, source, options)` 是规划中的独立表面接口（`player.surface`），会提供 `setFit()`、`setSource()`、`autoPause` 等更强的信息流控制。当前请使用 `player.embed`（`player.play` 的 `element` 选项）；在 `supports('player.surface')` 返回 true 之前不要调用 `mount()`。
 
 
+### 6.6 弹幕叠加层（`vbox.danmaku`，已实现）
+
+```ts
+if (vbox.supports('danmaku')) {
+  const danmaku = await vbox.danmaku.mount({
+    items: [{ id: '1', timeMs: 800, text: '前方高能', mode: 'rtl' }],
+    enabled: true,
+    speed: 150,
+    fontSize: 16,
+  })
+  await danmaku.addItems([{ timeMs: 1200, text: '顶部弹幕', mode: 'top', color: '#ffcc66' }])
+  await danmaku.setEnabled(danmakuVisible)
+  // 切集时 setItems(nextList)；卸载时 destroy()
+}
+```
+
+- 宿主用 `danmaku` 库把弹幕叠加在原生播放器上，跟随宿主播放进度自动显隐、暂停与 seek；VBox 原生播放器的弹幕也改为使用同一组件与库（不再走 mpv ASS 字幕）。
+- `timeMs` 毫秒；`mode` 支持 `rtl` / `ltr` / `top` / `bottom`，也兼容 B 站数值（4 底部、5 顶部）；`color` 可传 `0xRRGGBB` 或 CSS 颜色。最多 10000 条，单条文本截断 200 字符。
+- 切集用 `setItems()`（重置游标），分页/新发用 `addItems()`（按 id 或时间+文本去重）；打开插件自己的抽屉/弹层时可 `setEnabled(false)`；`destroy()` 或 iframe 卸载移除。需要 `player` 权限，同一插件会话只允许一个弹幕层。
+
 ## 7. 下载：`vbox.download`
 
 ```ts

@@ -7,7 +7,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
 import CoverWall from '../components/immersive/CoverWall.vue'
-import DanmakuLayer from '../components/immersive/DanmakuLayer.vue'
 import EpisodeSheet from '../components/EpisodeSheet.vue'
 import FeedMetaPanel from '../components/immersive/FeedMetaPanel.vue'
 import FeedTopBar from '../components/immersive/FeedTopBar.vue'
@@ -105,6 +104,11 @@ const caps = {
     supports('player.controls') &&
     !!vbox?.player?.controls &&
     typeof vbox.player.controls.mount === 'function',
+  danmaku:
+    available &&
+    supports('danmaku') &&
+    !!vbox?.danmaku &&
+    typeof vbox.danmaku.mount === 'function',
   auth: available && supports('auth.login') && !!vbox?.auth,
 }
 
@@ -570,6 +574,9 @@ let outroFired = false
 let playerControls: VBoxPlayerControlsHandle | null = null
 let playerControlsOff: (() => void) | null = null
 let controlsMountToken = 0
+let danmakuHandle: VBoxDanmakuHandle | null = null
+let danmakuMountToken = 0
+let lastSyncedDanmaku: DanmakuItem[] = []
 
 function formatClock(seconds: number): string {
   const value = Math.max(0, Number(seconds) || 0)
@@ -629,7 +636,6 @@ function errorMessage(error: unknown, fallback: string): string {
 const danmakuItems = ref<DanmakuItem[]>([])
 const danmakuLoading = ref(false)
 const danmakuEnded = ref(true)
-const danmakuResetKey = ref(0)
 let danmakuEpoch = 0
 let danmakuNextStart = 0
 let danmakuCursor = ''
@@ -638,7 +644,6 @@ let danmakuEpisodeId = ''
 
 function resetDanmaku(): void {
   danmakuEpoch += 1
-  danmakuResetKey.value += 1
   danmakuItems.value = []
   danmakuLoading.value = false
   danmakuEnded.value = true
@@ -925,6 +930,97 @@ function unmountPlayerControls(): void {
   playerControls = null
   if (handle) void handle.destroy().catch(() => {})
 }
+
+/* ---------------- host danmaku overlay (vbox.danmaku) ---------------- */
+
+function danmakuKeyOf(item: DanmakuItem): string {
+  return item.id || `${item.offsetMs}:${item.text}`
+}
+
+function toSdkDanmakuItem(item: DanmakuItem): VBoxDanmakuItem {
+  return {
+    id: danmakuKeyOf(item),
+    timeMs: Math.max(0, Math.floor(item.offsetMs)),
+    text: item.text,
+    mode: 'rtl',
+  }
+}
+
+function danmakuVisible(): boolean {
+  return danmakuEnabled.value && !commentsOpen.value && !episodeSheetOpen.value
+}
+
+function syncDanmakuVisibility(): void {
+  if (!danmakuHandle) return
+  void danmakuHandle.setEnabled(danmakuVisible()).catch(() => {})
+}
+
+function syncDanmakuItems(items: DanmakuItem[]): void {
+  if (!danmakuHandle) return
+  const next = items.map(toSdkDanmakuItem)
+  const previous = lastSyncedDanmaku
+  let append = previous.length > 0 && items.length > previous.length
+  if (append) {
+    for (let i = 0; i < previous.length; i += 1) {
+      if (danmakuKeyOf(previous[i]) !== danmakuKeyOf(items[i])) {
+        append = false
+        break
+      }
+    }
+  }
+  lastSyncedDanmaku = items.slice()
+  if (append) {
+    const added = next.slice(previous.length)
+    if (added.length) void danmakuHandle.addItems(added).catch(() => {})
+    return
+  }
+  void danmakuHandle.setItems(next).catch(() => {})
+}
+
+function mountDanmakuOverlay(): void {
+  if (!caps.danmaku || !vbox?.danmaku) return
+  const token = ++danmakuMountToken
+  void vbox.danmaku
+    .mount({
+      items: danmakuItems.value.map(toSdkDanmakuItem),
+      enabled: danmakuVisible(),
+      speed: 150,
+      fontSize: 16,
+    })
+    .then((handle) => {
+      if (disposed || token !== danmakuMountToken) {
+        void handle.destroy().catch(() => {})
+        return
+      }
+      danmakuHandle = handle
+      lastSyncedDanmaku = []
+      syncDanmakuItems(danmakuItems.value)
+      syncDanmakuVisibility()
+    })
+    .catch(() => {
+      // 宿主缺少 danmaku 能力时保持无弹幕叠加，不影响播放。
+    })
+}
+
+function unmountDanmakuOverlay(): void {
+  danmakuMountToken += 1
+  const handle = danmakuHandle
+  danmakuHandle = null
+  lastSyncedDanmaku = []
+  if (handle) void handle.destroy().catch(() => {})
+}
+
+watch(
+  danmakuItems,
+  (items) => {
+    syncDanmakuItems(items)
+  },
+  { deep: false },
+)
+
+watch([danmakuEnabled, commentsOpen, episodeSheetOpen], () => {
+  syncDanmakuVisibility()
+})
 
 watch(
   () => [
@@ -1484,6 +1580,7 @@ function onPageHide(): void {
 onMounted(() => {
   disposed = false
   mountPlayerControls()
+  mountDanmakuOverlay()
   if (props.playId) {
     pendingDirect = {
       id: props.playId,
@@ -1508,6 +1605,7 @@ onBeforeUnmount(() => {
   disposed = true
   playToken += 1
   unmountPlayerControls()
+  unmountDanmakuOverlay()
   persistCurrent()
   if (scrollTimer) clearTimeout(scrollTimer)
   if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
@@ -1605,14 +1703,6 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-if="currentCard">
-          <DanmakuLayer
-            :items="danmakuItems"
-            :current-time="currentTime"
-            :playing="playState === 'playing'"
-            :enabled="danmakuEnabled"
-            :epoch="danmakuResetKey"
-          />
-
           <ImmersiveActionRail
             :liked="currentLiked"
             :favorited="currentFavorited"

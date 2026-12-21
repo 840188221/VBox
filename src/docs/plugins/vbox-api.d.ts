@@ -27,6 +27,7 @@ interface VBoxSdk {
   readonly crypto: VBoxCrypto | null
   readonly media: VBoxMedia
   readonly player: VBoxPlayer
+  readonly danmaku: VBoxDanmaku
   readonly download: VBoxDownload
   readonly filters: VBoxFilters
   readonly storage: VBoxStorage
@@ -55,7 +56,9 @@ type VBoxCapability =
   | 'media.stream'
   | 'player.overlay'
   | 'player.embed'
+  | 'player.controls'
   | 'player.surface'
+  | 'danmaku'
   | 'download'
   | 'filters'
   | 'storage'
@@ -582,6 +585,61 @@ interface VBoxDownload {
   retry(id: string): Promise<void>
   /** 任务创建、状态或进度变化（进度节流）；返回取消监听函数 */
   onChange(listener: (task: VBoxDownloadTask) => void): () => void
+}
+
+/* ---------------- 弹幕叠加层（danmaku 能力） ---------------- */
+
+type VBoxDanmakuMode = 'rtl' | 'ltr' | 'top' | 'bottom'
+
+interface VBoxDanmakuItem {
+  id?: string
+  /** 出现时间（毫秒） */
+  timeMs: number
+  text: string
+  /** 默认 rtl；也接受 B 站数值 1-3=rtl、4=bottom、5=top */
+  mode?: VBoxDanmakuMode | number
+  /** 颜色：0xRRGGBB 数值或 CSS 颜色 */
+  color?: number | string
+  /** 单条字号（px，可选） */
+  fontSize?: number
+}
+
+interface VBoxDanmakuOptions {
+  items?: VBoxDanmakuItem[]
+  enabled?: boolean
+  /** 滚动速度（px/s，默认 150） */
+  speed?: number
+  /** 默认字号（px，默认 16） */
+  fontSize?: number
+  /** 叠加层透明度 0-1，默认 1 */
+  opacity?: number
+}
+
+interface VBoxDanmakuUpdate {
+  enabled?: boolean
+  speed?: number
+  fontSize?: number
+  opacity?: number
+}
+
+interface VBoxDanmakuHandle {
+  readonly id: string
+  /** 替换全部弹幕（切集/重新加载）；自动重置时钟游标 */
+  setItems(items: VBoxDanmakuItem[]): Promise<void>
+  /** 追加弹幕（分页窗口/本地新发） */
+  addItems(items: VBoxDanmakuItem[]): Promise<void>
+  setEnabled(enabled: boolean): Promise<void>
+  update(patch: VBoxDanmakuUpdate): Promise<void>
+  clear(): Promise<void>
+  destroy(): Promise<void>
+}
+
+interface VBoxDanmaku {
+  /**
+   * 在宿主播放器页叠加 danmaku 库弹幕层，跟随宿主当前原生播放进度显隐/暂停。
+   * 需 player 权限；同一插件会话同时只能挂载一个弹幕层。
+   */
+  mount(options?: VBoxDanmakuOptions): Promise<VBoxDanmakuHandle>
 }
 
 /* ---------------- 滤镜 ---------------- */
