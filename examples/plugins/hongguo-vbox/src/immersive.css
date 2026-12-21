@@ -216,8 +216,12 @@ body {
   inset: 0;
   z-index: 0;
   overflow: hidden;
-  background: #04060a;
+  background: #000;
   pointer-events: none;
+}
+
+.hg-feed-poster.is-blackout {
+  background: #000;
 }
 
 .hg-feed-poster .media-cover {

@@ -34,6 +34,7 @@ const enabled = computed(
       :speed="config.speed"
       :font-size="config.fontSize"
       :opacity="config.opacity"
+      :rate="state.rate"
       :area="config.area"
     />
   </div>

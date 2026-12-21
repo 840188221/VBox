@@ -746,7 +746,7 @@ const volume = ref(100)
 const preferredQuality = ref('')
 const autoNext = ref(true)
 /** 剩余不足 60 秒时提前预解析下一集播放地址 */
-const NEXT_PREFETCH_REMAINING_SEC = 60
+const NEXT_PREFETCH_REMAINING_SEC = 120
 const NEXT_PREFETCH_RETRY_MS = 12_000
 const prefetchAttempts = new Map<string, number>()
 /** 宿主控制条声明的状态（播放/进度/音量等原生命令由宿主直接执行） */
@@ -755,7 +755,7 @@ const danmakuEnabled = ref(true)
 const danmakuOpacity = ref(0.9)
 const danmakuSpeed = ref(150)
 const danmakuFontSize = ref(16)
-const danmakuArea = ref<'half' | 'most' | 'full'>('most')
+const danmakuArea = ref<'quarter' | 'half' | 'threeQuarter' | 'full'>('quarter')
 const miniProgressEnabled = ref(true)
 
 const PREFS_STORAGE_KEY = 'hongguo.prefs.v1'
@@ -807,7 +807,7 @@ function currentEpisodeValueNumber(): number {
 const videoVisible = computed(
   () =>
     !!currentOption.value &&
-    (playState.value === 'playing' || playState.value === 'paused' || playState.value === 'ended'),
+    (playState.value === 'playing' || playState.value === 'paused'),
 )
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -1075,7 +1075,12 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
       }
       break
     case 'set-danmaku-area':
-      if (action.area === 'half' || action.area === 'most' || action.area === 'full') {
+      if (
+        action.area === 'quarter' ||
+        action.area === 'half' ||
+        action.area === 'threeQuarter' ||
+        action.area === 'full'
+      ) {
         danmakuArea.value = action.area
       }
       break
@@ -1203,8 +1208,15 @@ async function loadPreferences(): Promise<void> {
     if (typeof raw.danmakuFontSize === 'number' && Number.isFinite(raw.danmakuFontSize)) {
       danmakuFontSize.value = clampNumber(Math.round(raw.danmakuFontSize), 12, 30)
     }
-    if (raw.danmakuArea === 'half' || raw.danmakuArea === 'most' || raw.danmakuArea === 'full') {
+    if (
+      raw.danmakuArea === 'quarter' ||
+      raw.danmakuArea === 'half' ||
+      raw.danmakuArea === 'threeQuarter' ||
+      raw.danmakuArea === 'full'
+    ) {
       danmakuArea.value = raw.danmakuArea
+    } else if (raw.danmakuArea === 'most') {
+      danmakuArea.value = 'quarter'
     }
     if (typeof raw.miniProgressEnabled === 'boolean') {
       miniProgressEnabled.value = raw.miniProgressEnabled
@@ -1356,8 +1368,7 @@ function maybePersistProgress(): void {
   persistCurrent()
 }
 
-async function stopHandleOnly(): Promise<void> {
-  const handle = rawHandle
+function detachHandleOnly(): void {
   rawHandle = null
   const offs = handleOffs
   handleOffs = []
@@ -1368,6 +1379,11 @@ async function stopHandleOnly(): Promise<void> {
       // Listener already detached.
     }
   }
+}
+
+async function stopHandleOnly(): Promise<void> {
+  const handle = rawHandle
+  detachHandleOnly()
   if (handle) {
     try {
       await handle.stop()
@@ -1396,7 +1412,12 @@ async function stopPlayback(clear = true): Promise<void> {
   }
 }
 
-async function startEpisode(epIndex: number, startSec: number, token: number): Promise<void> {
+async function startEpisode(
+  epIndex: number,
+  startSec: number,
+  token: number,
+  autoAdvance = false,
+): Promise<void> {
   if (token !== playToken) return
   const detail = currentDetail.value
   const ep = detail?.episodes[epIndex]
@@ -1413,7 +1434,7 @@ async function startEpisode(epIndex: number, startSec: number, token: number): P
   detailLoading.value = false
   const cachedOptions = optionCache.get(ep.vid)
   // 已预解析的剧集直接进入打开播放阶段，不再显示“正在解析播放地址”
-  episodeLoading.value = !(cachedOptions && cachedOptions.length)
+  episodeLoading.value = !(cachedOptions && cachedOptions.length) && !autoAdvance
   playError.value = ''
   outroFired = false
   playState.value = 'opening'
@@ -1426,7 +1447,6 @@ async function startEpisode(epIndex: number, startSec: number, token: number): P
     if (token !== playToken) return
     currentOptions.value = options
     const option = chooseOption(options, preferredQuality.value)
-    suppressOpeningOverlay.value = prefetchReady.has(option.URL)
     await startPlayback(option, ep, epIndex, effectiveStart, token)
   } catch (error) {
     if (token !== playToken) return
@@ -1438,23 +1458,41 @@ async function startEpisode(epIndex: number, startSec: number, token: number): P
 }
 
 const prefetchedMedia = new Set<string>()
-/** 已真实下载并解密完成、可直接命中缓存的媒体 URL */
-const prefetchReady = new Set<string>()
+const prefetchFailedAt = new Map<string, number>()
 const initialOpening = ref(false)
 let firstActivationDone = false
-const suppressOpeningOverlay = ref(false)
 
-const showBufferingOverlay = computed(
-  () =>
-    detailLoading.value ||
-    episodeLoading.value ||
-    (playState.value === 'opening' && !suppressOpeningOverlay.value),
+/** 缓冲/打开提示延后 2 秒出现，避免缓存命中时一闪而过 */
+const BUFFERING_OVERLAY_DELAY_MS = 2000
+const showBufferingOverlay = ref(false)
+let bufferingOverlayTimer: ReturnType<typeof setTimeout> | null = null
+const bufferingPending = computed(
+  () => detailLoading.value || episodeLoading.value || playState.value === 'opening',
+)
+
+watch(
+  bufferingPending,
+  (pending) => {
+    if (bufferingOverlayTimer) {
+      clearTimeout(bufferingOverlayTimer)
+      bufferingOverlayTimer = null
+    }
+    if (!pending) {
+      showBufferingOverlay.value = false
+      return
+    }
+    if (showBufferingOverlay.value) return
+    bufferingOverlayTimer = setTimeout(() => {
+      bufferingOverlayTimer = null
+      if (bufferingPending.value) showBufferingOverlay.value = true
+    }, BUFFERING_OVERLAY_DELAY_MS)
+  },
+  { immediate: true },
 )
 
 watch(playState, (state) => {
   if (state !== 'opening' && state !== 'idle') {
     initialOpening.value = false
-    suppressOpeningOverlay.value = false
   }
 })
 
@@ -1462,6 +1500,8 @@ function prefetchEpisodeMedia(option: PlaybackOption, title: string): void {
   const host = vbox?.player
   if (!host || typeof host.prefetch !== 'function' || !option.URL) return
   if (prefetchedMedia.has(option.URL)) return
+  const failedAt = prefetchFailedAt.get(option.URL) || 0
+  if (Date.now() - failedAt < NEXT_PREFETCH_RETRY_MS) return
   if (prefetchedMedia.size > 512) prefetchedMedia.clear()
   prefetchedMedia.add(option.URL)
   const source: VBoxPlaySource = { url: option.URL, title }
@@ -1469,10 +1509,16 @@ function prefetchEpisodeMedia(option: PlaybackOption, title: string): void {
   void host
     .prefetch(source)
     .then((started) => {
-      if (started) prefetchReady.add(option.URL)
+      if (started) {
+        prefetchFailedAt.delete(option.URL)
+      } else {
+        prefetchedMedia.delete(option.URL)
+        prefetchFailedAt.set(option.URL, Date.now())
+      }
     })
     .catch(() => {
-      // 下载失败不标记就绪，切集时仍会正常走打开流程
+      prefetchedMedia.delete(option.URL)
+      prefetchFailedAt.set(option.URL, Date.now())
     })
 }
 
@@ -1558,7 +1604,7 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
       if (loopEpisode.value) {
         void replayCurrent()
       } else if (autoNext.value && currentEpisodeIndex.value < episodes.value.length - 1) {
-        void switchEpisode(currentEpisodeIndex.value + 1, 0)
+        void switchEpisode(currentEpisodeIndex.value + 1, 0, true)
       } else if (currentEpisodeIndex.value >= episodes.value.length - 1) {
         toast('最后一集已播完，上下滑动切换短剧', 'info')
       }
@@ -1589,8 +1635,6 @@ async function startPlayback(
     throw new Error('当前 VBox 不支持播放器能力')
   }
   await nextTick()
-  if (token !== playToken) return
-  await stopHandleOnly()
   if (token !== playToken) return
   const screen = screenEls.get(card.id) || null
   // 宿主没有 player.controls 时退回覆盖层播放，使用宿主播放器自带的原版控制条。
@@ -1695,7 +1739,6 @@ async function activateSlide(cardId: string): Promise<void> {
   playState.value = 'opening'
   initialOpening.value = !firstActivationDone
   firstActivationDone = true
-  suppressOpeningOverlay.value = false
   currentDetail.value = null
   currentEpisodeIndex.value = -1
   currentOptions.value = []
@@ -1753,16 +1796,18 @@ async function retryCurrent(): Promise<void> {
   await activateSlide(card.id)
 }
 
-async function switchEpisode(index: number, startSec = 0): Promise<void> {
+async function switchEpisode(index: number, startSec = 0, autoAdvance = false): Promise<void> {
   const detail = currentDetail.value
   if (!detail || index < 0 || index >= detail.episodes.length) return
   if (index === currentEpisodeIndex.value && rawHandle && startSec === 0) return
   initialOpening.value = false
   if (currentEpisode.value) persistCurrent()
   const token = ++playToken
-  await stopHandleOnly()
+  // 只解绑旧句柄监听，不调用 stop：宿主的嵌入表面会复用同一个 mpv 实例
+  // 直接替换媒体，自动切集时不会先收起视频洞再重新打开。
+  detachHandleOnly()
   if (token !== playToken) return
-  await startEpisode(index, startSec, token)
+  await startEpisode(index, startSec, token, autoAdvance)
 }
 
 function playPrevEpisode(): void {
@@ -2060,6 +2105,7 @@ onBeforeUnmount(() => {
   void savePreferences()
   window.removeEventListener('vbox:controls-visible', onHostControlsVisible)
   if (scrollTimer) clearTimeout(scrollTimer)
+  if (bufferingOverlayTimer) clearTimeout(bufferingOverlayTimer)
   if (prefsSaveTimer) clearTimeout(prefsSaveTimer)
   if (feedPersistTimer) clearTimeout(feedPersistTimer)
   if (neighborPrefetchTimer) clearTimeout(neighborPrefetchTimer)
@@ -2137,8 +2183,18 @@ onBeforeUnmount(() => {
               class="hg-feed-screen"
               aria-hidden="true"
             ></div>
-            <div v-if="index !== displayIndex || !videoVisible" class="hg-feed-poster">
-              <MediaCover :src="item.cover" :alt="`${item.title} 封面`" fill icon="clapperboard" />
+            <div
+              v-if="index !== displayIndex || !videoVisible"
+              class="hg-feed-poster"
+              :class="{ 'is-blackout': index === displayIndex }"
+            >
+              <MediaCover
+                v-if="index !== displayIndex"
+                :src="item.cover"
+                :alt="`${item.title} 封面`"
+                fill
+                icon="clapperboard"
+              />
             </div>
             <div class="hg-feed-scrim" aria-hidden="true"></div>
           </section>

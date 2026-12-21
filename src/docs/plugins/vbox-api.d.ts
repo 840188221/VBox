@@ -536,7 +536,7 @@ interface VBoxPlayerControlsOptions {
   danmakuOpacity?: number
   danmakuSpeed?: number
   danmakuFontSize?: number
-  danmakuArea?: 'half' | 'most' | 'full'
+  danmakuArea?: 'quarter' | 'half' | 'threeQuarter' | 'full'
   miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null
@@ -567,7 +567,7 @@ interface VBoxPlayerControlsAction {
   index?: number
   qualityId?: string
   /** set-danmaku-area 动作附带的显示区域 */
-  area?: 'half' | 'most' | 'full'
+  area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
   /** volume 动作附带 0-100 的音量值 */
   value?: number
   /** mute/volume 同步宿主执行后的静音状态 */
@@ -709,8 +709,8 @@ interface VBoxDanmakuOptions {
   fontSize?: number
   /** 叠加层透明度 0-1，默认 1 */
   opacity?: number
-  /** 弹幕可用高度：上半屏 / 上 2/3 / 全屏（默认 most） */
-  area?: 'half' | 'most' | 'full'
+  /** 弹幕可用高度：25% / 50% / 75% / 100%（默认 quarter） */
+  area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
 }
 
 interface VBoxDanmakuUpdate {
@@ -718,7 +718,7 @@ interface VBoxDanmakuUpdate {
   speed?: number
   fontSize?: number
   opacity?: number
-  area?: 'half' | 'most' | 'full'
+  area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
 }
 
 interface VBoxDanmakuHandle {
