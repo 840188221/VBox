@@ -229,9 +229,9 @@ function goMine(): void {
   if (typeof location !== 'undefined') location.hash = '#/mine'
 }
 
-function goDetail(seriesId: string): void {
+function goPlay(seriesId: string): void {
   if (typeof location !== 'undefined') {
-    location.hash = `#/detail?id=${encodeURIComponent(seriesId)}`
+    location.hash = `#/home?play=${encodeURIComponent(seriesId)}`
   }
 }
 
@@ -239,7 +239,7 @@ function continueWatching(entry: HistoryEntry): void {
   if (typeof location === 'undefined') return
   const start = entry.positionMs > 0 ? Math.floor(entry.positionMs / 1000) : 0
   location.hash =
-    `#/detail?id=${encodeURIComponent(entry.seriesId)}` +
+    `#/home?play=${encodeURIComponent(entry.seriesId)}` +
     (entry.episodeId ? `&vid=${encodeURIComponent(entry.episodeId)}` : '') +
     (start > 0 ? `&start=${start}` : '')
 }
@@ -559,7 +559,7 @@ onBeforeUnmount(() => {
                     <AppIcon name="play" :size="14" filled />
                     <span>继续观看</span>
                   </ElButton>
-                  <ElButton size="small" @click="goDetail(entry.seriesId)">详情</ElButton>
+                  <ElButton size="small" @click="goPlay(entry.seriesId)">查看</ElButton>
                 </div>
               </li>
             </ul>

@@ -1,17 +1,16 @@
 <script setup lang="ts">
 // SPDX-License-Identifier: GPL-3.0-only
-// App shell for the Hongguo VBox plugin: hash routing + top/bottom navigation.
+// App shell: full-screen immersive home plus secondary search / mine / tool pages.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './components/AppIcon.vue'
-import DetailPage from './pages/DetailPage.vue'
 import HistoryPage from './pages/HistoryPage.vue'
 import HomePage from './pages/HomePage.vue'
+import MinePage from './pages/MinePage.vue'
 import ParsePage from './pages/ParsePage.vue'
 import SearchPage from './pages/SearchPage.vue'
-import MinePage from './pages/MinePage.vue'
 import { getVbox } from './vbox-client'
 
-type Route = 'home' | 'search' | 'detail' | 'parse' | 'history' | 'mine'
+type Route = 'home' | 'search' | 'history' | 'parse' | 'mine'
 
 interface LocationState {
   route: Route
@@ -21,134 +20,133 @@ interface LocationState {
   q: string
   start: string
   key: string
+  playId: string
+  playVid: string
+  playStart: string
+  tab: string
 }
 
-const NAV: Array<{ route: Route; label: string; icon: string }> = [
-  { route: 'home', label: '首页', icon: 'home' },
-  { route: 'search', label: '搜索', icon: 'search' },
-  { route: 'parse', label: '解析', icon: 'wand' },
-  { route: 'history', label: '历史', icon: 'history' },
-  { route: 'mine', label: '我的', icon: 'user' },
-]
-
 function parseLocation(): LocationState {
-  if (typeof location === 'undefined') {
-    return { route: 'home', vid: '', auto: false, id: '', q: '', start: '', key: '' }
+  const empty: LocationState = {
+    route: 'home',
+    vid: '',
+    auto: false,
+    id: '',
+    q: '',
+    start: '',
+    key: '',
+    playId: '',
+    playVid: '',
+    playStart: '',
+    tab: '',
   }
+  if (typeof location === 'undefined') return empty
   const raw = location.hash.replace(/^#\/?/, '')
   const at = raw.indexOf('?')
   const path = (at >= 0 ? raw.slice(0, at) : raw).replace(/\/+$/, '').toLowerCase()
   const query = at >= 0 ? raw.slice(at + 1) : ''
+  const params = new URLSearchParams(query)
   let route: Route = 'home'
   if (path === 'search') route = 'search'
-  else if (path === 'detail') route = 'detail'
-  else if (path === 'parse') route = 'parse'
-  else if (path === 'history') route = 'history'
   else if (path === 'mine') route = 'mine'
-  const params = new URLSearchParams(query)
+  else if (path === 'history') route = 'history'
+  else if (path === 'parse') route = 'parse'
+  const id = params.get('id') || ''
+  const isLegacyDetail = path === 'detail' || path === 'play'
   return {
-    route,
+    route: isLegacyDetail ? 'home' : route,
     vid: params.get('vid') || '',
     auto: params.get('auto') === '1',
-    id: params.get('id') || '',
+    id,
     q: params.get('q') || '',
     start: params.get('start') || '',
-    key: location.hash,
+    key: location.hash || '#/home',
+    playId: isLegacyDetail
+      ? id || params.get('play') || params.get('seriesId') || ''
+      : params.get('play') || params.get('seriesId') || '',
+    playVid: params.get('vid') || '',
+    playStart: params.get('start') || '',
+    tab: params.get('tab') || '',
   }
 }
 
 const vbox = getVbox()
 const available = !!vbox
-const appInfo = vbox ? vbox.app : null
-const appName = appInfo && appInfo.name ? appInfo.name : '红果短剧'
-const appVersion = appInfo && appInfo.version ? appInfo.version : '1.0.0'
 const current = ref<LocationState>(parseLocation())
-const activeNav = computed<Route>(() => (current.value.route === 'detail' ? 'search' : current.value.route))
+const isHome = computed(() => current.value.route === 'home')
+const subpageTitle = computed(() => {
+  if (current.value.route === 'search') return '搜索短剧'
+  if (current.value.route === 'mine') return '我的'
+  if (current.value.route === 'history') return '历史与下载'
+  if (current.value.route === 'parse') return '解析工具'
+  return ''
+})
 
 function onHashChange(): void {
   current.value = parseLocation()
-  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-    window.scrollTo(0, 0)
-  }
+}
+
+function goBack(): void {
+  if (typeof location === 'undefined') return
+  location.hash =
+    current.value.route === 'history' || current.value.route === 'parse' ? '#/mine' : '#/home'
 }
 
 onMounted(() => {
-  window.addEventListener('hashchange', onHashChange)
+  if (typeof window !== 'undefined') window.addEventListener('hashchange', onHashChange)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('hashchange', onHashChange)
+  if (typeof window !== 'undefined') window.removeEventListener('hashchange', onHashChange)
 })
 </script>
 
 <template>
-  <div class="hg-shell">
-    <header class="shell-header">
-      <a class="shell-brand" href="#/home" aria-label="返回红果短剧首页">
-        <span class="brand-mark" aria-hidden="true">
-          <AppIcon name="clapperboard" :size="22" />
-        </span>
-        <span class="shell-brand-text">
-          <strong>{{ appName }}</strong>
-          <small>精选短剧 · 即点即看</small>
-        </span>
-      </a>
-      <nav v-if="available" class="shell-nav" aria-label="主导航">
-        <a
-          v-for="item in NAV"
-          :key="item.route"
-          class="shell-nav-link"
-          :class="{ 'is-active': activeNav === item.route }"
-          :href="'#/' + item.route"
-          :aria-current="activeNav === item.route ? 'page' : undefined"
-        >
-          <AppIcon :name="item.icon" :size="19" />
-          <span>{{ item.label }}</span>
-        </a>
-      </nav>
-    </header>
+  <div class="hg-app" :class="{ 'is-home': isHome }">
+    <section v-if="!available" class="hg-no-host" role="alert">
+      <span class="hg-no-host-mark" aria-hidden="true">
+        <AppIcon name="clapperboard" :size="30" />
+      </span>
+      <h1>未检测到 VBox 宿主</h1>
+      <p>请在 VBox 中通过插件管理安装并打开本插件，即可使用沉浸式短剧应用。</p>
+    </section>
 
-    <main id="hg-main" class="shell-main" tabindex="-1">
-      <section v-if="!available" class="card missing-host" role="alert">
-        <span class="missing-host-mark" aria-hidden="true">
-          <AppIcon name="alert" :size="28" />
-        </span>
-        <h1 class="page-title">未检测到 VBox 宿主</h1>
-        <p class="body-text">
-          请在 VBox 中安装并打开此插件。插件依赖宿主注入的 <code class="mono">window.vbox</code>
-          接口，不会直接访问网络或浏览器存储。
-        </p>
-      </section>
+    <template v-else>
+      <HomePage
+        v-if="current.route === 'home'"
+        :key="current.key"
+        :play-id="current.playId"
+        :play-vid="current.playVid"
+        :play-start="current.playStart"
+        :initial-tab="current.tab"
+        :request-key="current.key"
+      />
 
-      <template v-else>
-        <HomePage v-if="current.route === 'home'" />
-        <SearchPage
-          v-else-if="current.route === 'search'"
-          :initial-query="current.q"
-          :request-key="current.key"
-        />
-        <DetailPage
-          v-else-if="current.route === 'detail'"
-          :series-id="current.id"
-          :initial-vid="current.vid"
-          :start="current.start"
-          :request-key="current.key"
-        />
-        <HistoryPage v-else-if="current.route === 'history'" />
-        <ParsePage
-          v-else-if="current.route === 'parse'"
-          :initial-vid="current.vid"
-          :auto-resolve="current.auto"
-          :request-key="current.key"
-        />
-        <MinePage v-else />
-      </template>
-    </main>
-
-    <footer v-if="available" class="shell-footer">
-      <span>{{ appName }} v{{ appVersion }}</span>
-      <span v-if="appInfo">SDK {{ appInfo.sdkVersion }} · VBox {{ appInfo.hostVersion || '未知' }}</span>
-      <span v-if="appInfo && appInfo.isDev" class="badge">开发模式</span>
-    </footer>
+      <div v-else class="hg-subpage">
+        <header class="hg-subpage-bar">
+          <button type="button" class="hg-subpage-back" aria-label="返回" @click="goBack">
+            <AppIcon name="arrowLeft" :size="18" />
+            <span>返回</span>
+          </button>
+          <strong>{{ subpageTitle }}</strong>
+          <span class="hg-subpage-spacer"></span>
+        </header>
+        <div class="hg-subpage-body">
+          <SearchPage
+            v-if="current.route === 'search'"
+            :initial-query="current.q"
+            :request-key="current.key"
+          />
+          <MinePage v-else-if="current.route === 'mine'" />
+          <HistoryPage v-else-if="current.route === 'history'" />
+          <ParsePage
+            v-else-if="current.route === 'parse'"
+            :initial-vid="current.vid"
+            :auto-resolve="current.auto"
+            :request-key="current.key"
+          />
+        </div>
+      </div>
+    </template>
   </div>
 </template>

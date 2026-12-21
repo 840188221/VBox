@@ -35,7 +35,7 @@
 
 运行时加密原语（`md5` / `sha256` / `sha512` / `sm3` / AES-CBC / gzip / 随机数 / base64 / hex / Buffer / `parseExactJSON`）由 VBox 宿主注入的 `vbox.crypto` 提供，不随插件安装包分发。Element Plus 样式表随构建打包进 `dist/assets/index-*.css`，颜色 / 圆角 / 字体等由 VBox 主题 token 覆盖；图标使用插件自建的内联 SVG，不加载远程字体、图标字体或 CDN。
 
-本插件自身新增代码（VBox 适配层、界面、样式、历史与展示辅助、测试）同样以 GPL-3.0-only 发布。
+本插件自身新增代码（VBox 适配层、界面、样式、历史与展示辅助、测试）同样以 GPL-3.0-only 发布。沉浸式视频流与播放控件/选集/滤镜交互参考同仓库的 VBox 宿主与能力演示插件（`examples/plugins/hello-vbox` 的 `player.embed` 垂直视频流、主应用 `PlayerControls.vue` / `PlayerChrome.vue` / `EpisodeGrid.vue` 及 `vbox.filters` 能力），按插件沙箱与 `window.vbox` API 适配后编写。
 
 ## 测试向量与协议说明
 
