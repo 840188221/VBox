@@ -12,8 +12,10 @@ const props = withDefaults(
     alt: string
     ratio?: string
     icon?: string
+    /** Fill the parent box instead of enforcing the aspect ratio. */
+    fill?: boolean
   }>(),
-  { src: '', ratio: '2 / 3', icon: 'film' },
+  { src: '', ratio: '2 / 3', icon: 'film', fill: false },
 )
 
 const CACHE_LIMIT = 160
@@ -98,7 +100,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="media-cover" :style="{ aspectRatio: ratio }" :class="{ 'is-failed': failed }">
+  <div
+    class="media-cover"
+    :class="{ 'is-failed': failed, 'is-fill': fill }"
+    :style="fill ? undefined : { aspectRatio: ratio }"
+  >
     <img
       v-if="resolvedUrl"
       class="media-cover-img"
@@ -127,6 +133,18 @@ onBeforeUnmount(() => {
   background: var(--surface-inset);
   border: 1px solid var(--border-light);
   isolation: isolate;
+}
+
+.media-cover.is-fill {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto !important;
+  border: 0;
+  border-radius: 0;
+}
+
+.media-cover.is-fill .media-cover-img {
+  object-fit: cover;
 }
 
 .media-cover-img {

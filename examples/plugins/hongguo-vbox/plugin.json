@@ -10,7 +10,7 @@
     "name": "hongguo-vbox contributors"
   },
   "license": "GPL-3.0-only",
-  "permissions": ["net", "media", "player", "download", "storage", "auth"],
+  "permissions": ["net", "media", "player", "download", "filters", "storage", "auth"],
   "net": [
     "api5-normal-sinfonlinea.fqnovel.com",
     "api5-normal-sinfonlineb.fqnovel.com",

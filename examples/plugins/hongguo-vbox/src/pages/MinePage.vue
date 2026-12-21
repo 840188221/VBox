@@ -116,9 +116,13 @@ function goParse(): void {
   if (typeof location !== 'undefined') location.hash = '#/parse'
 }
 
-function goDetail(seriesId: string): void {
+function goPlay(seriesId: string): void {
   if (typeof location === 'undefined') return
-  location.hash = `#/detail?id=${encodeURIComponent(seriesId)}`
+  location.hash = `#/home?play=${encodeURIComponent(seriesId)}`
+}
+
+function goHistory(): void {
+  if (typeof location !== 'undefined') location.hash = '#/history'
 }
 
 async function refreshStatus(): Promise<void> {
@@ -371,6 +375,20 @@ onBeforeUnmount(() => {
       <p class="body-text feed-subtitle">
         登录后可同步账号资料、我的收藏与最近点赞；登录由 VBox 宿主窗口完成，本插件不读取或保存 Cookie 与令牌。
       </p>
+      <div class="row hg-tool-links">
+        <ElButton @click="goHome">
+          <AppIcon name="clapperboard" :size="15" />
+          <span>去首页看短剧</span>
+        </ElButton>
+        <ElButton @click="goHistory">
+          <AppIcon name="history" :size="15" />
+          <span>历史与下载</span>
+        </ElButton>
+        <ElButton @click="goParse">
+          <AppIcon name="wand" :size="15" />
+          <span>解析工具</span>
+        </ElButton>
+      </div>
     </header>
 
     <div v-if="!caps.auth" class="stack">
@@ -537,7 +555,7 @@ onBeforeUnmount(() => {
                         <p class="mine-desc">{{ item.description || '暂无简介，进入详情查看剧集信息。' }}</p>
                         <p class="meta">收藏于 {{ formatTime(item.collectedAt) }}</p>
                         <div class="mine-actions">
-                          <ElButton type="primary" size="small" @click="goDetail(item.id)">
+                          <ElButton type="primary" size="small" @click="goPlay(item.id)">
                             <AppIcon name="arrowRight" :size="14" />
                             <span>查看详情</span>
                           </ElButton>
@@ -584,7 +602,7 @@ onBeforeUnmount(() => {
                           <p class="mine-desc">{{ item.description || '暂无简介，进入详情查看剧集信息。' }}</p>
                           <p class="meta">点赞于 {{ formatTime(item.likedAt) }}</p>
                           <div class="mine-actions">
-                            <ElButton type="primary" size="small" @click="goDetail(item.id)">
+                            <ElButton type="primary" size="small" @click="goPlay(item.id)">
                               <AppIcon name="arrowRight" :size="14" />
                               <span>查看详情</span>
                             </ElButton>
