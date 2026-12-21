@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS downloads (
     cover            TEXT,
     url              TEXT    NOT NULL DEFAULT '',
     headers_json     TEXT    NOT NULL DEFAULT '{}',
+    decrypt_key      TEXT,
     status           TEXT    NOT NULL DEFAULT 'queued',
     progress         REAL    NOT NULL DEFAULT 0,
     downloaded_bytes INTEGER NOT NULL DEFAULT 0,
@@ -165,6 +166,9 @@ pub struct DownloadStart {
     /// 0=普通下载；1=低优先级（播放时自动保存，正常下载时会自动让路）
     #[serde(default)]
     pub priority: Option<i64>,
+    /// 按源解密密钥（可选，base64/hex/spade_a）。提供时在下载完成后解密为明文 MP4。
+    #[serde(default)]
+    pub decrypt_key: Option<String>,
 }
 
 /// 下载目录设置：`dir` 当前目录，`default_dir` 系统默认（文档/VBox），
@@ -593,7 +597,7 @@ impl DownloadStore {
             created_at: now,
             updated_at: now,
         };
-        self.inner.insert_task(&task, "", "{}")?;
+        self.inner.insert_task(&task, "", "{}", None)?;
         self.inner
             .get_task(&id)?
             .ok_or_else(|| "登记保存文件后记录丢失".to_string())
@@ -803,7 +807,7 @@ impl DownloadStore {
             created_at: now,
             updated_at: now,
         };
-        self.inner.insert_task(&task, "", "{}")?;
+        self.inner.insert_task(&task, "", "{}", None)?;
         let saved = self
             .inner
             .get_task(&id)?
@@ -1450,6 +1454,12 @@ impl StoreInner {
             .filter(|value| !value.is_empty());
         let headers = params.headers.unwrap_or_default();
         let priority = params.priority.unwrap_or(0).clamp(0, 1);
+        let decrypt_key = params
+            .decrypt_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
         let headers_json =
             serde_json::to_string(&headers).map_err(|e| format!("请求头序列化失败: {e}"))?;
 
@@ -1460,7 +1470,12 @@ impl StoreInner {
             self.find_duplicate_task(&site_key, &line, vod_id.as_deref(), &name, ep_index)?
         {
             if existing.status == STATUS_FAILED {
-                return self.reset_failed_task(&existing, &url, &headers_json);
+                return self.reset_failed_task(
+                    &existing,
+                    &url,
+                    &headers_json,
+                    decrypt_key.as_deref(),
+                );
             }
             return Ok(existing);
         }
@@ -1498,7 +1513,7 @@ impl StoreInner {
             created_at: now,
             updated_at: now,
         };
-        self.insert_task(&task, &url, &headers_json)?;
+        self.insert_task(&task, &url, &headers_json, decrypt_key.as_deref())?;
         self.control_for(&task.id);
         Ok(task)
     }
@@ -1562,6 +1577,7 @@ impl StoreInner {
         task: &DownloadTask,
         url: &str,
         headers_json: &str,
+        decrypt_key: Option<&str>,
     ) -> Result<DownloadTask, String> {
         let control = self.control_for(&task.id);
         control.pause.store(false, Ordering::SeqCst);
@@ -1570,9 +1586,9 @@ impl StoreInner {
             conn.execute(
                 "UPDATE downloads
                  SET status = 'queued', error = NULL, speed_bps = 0,
-                     url = ?2, headers_json = ?3, updated_at = ?4
+                     url = ?2, headers_json = ?3, decrypt_key = ?4, updated_at = ?5
                  WHERE id = ?1",
-                params![task.id, url, headers_json, now_ms()],
+                params![task.id, url, headers_json, decrypt_key, now_ms()],
             )
             .map_err(err_str)
             .map(|_| ())
@@ -1586,15 +1602,16 @@ impl StoreInner {
         task: &DownloadTask,
         url: &str,
         headers_json: &str,
+        decrypt_key: Option<&str>,
     ) -> Result<(), String> {
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO downloads (
                      id, site_key, site_name, line, vod_id, ep_index, name, ep_title, cover,
-                     url, headers_json, status, progress, downloaded_bytes, total_bytes,
+                     url, headers_json, decrypt_key, status, progress, downloaded_bytes, total_bytes,
                      speed_bps, file_path, kind, priority, error, created_at, updated_at
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                           ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
                 params![
                     task.id,
                     task.site_key,
@@ -1607,6 +1624,7 @@ impl StoreInner {
                     task.cover,
                     url,
                     headers_json,
+                    decrypt_key,
                     task.status,
                     task.progress,
                     task.downloaded_bytes,
@@ -1623,6 +1641,24 @@ impl StoreInner {
             .map_err(err_str)
             .map(|_| ())
         })
+    }
+
+    /// 读取任务的按源解密密钥（不暴露给前端任务结构）。
+    fn task_decrypt_key(&self, id: &str) -> Option<String> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT decrypt_key FROM downloads WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(err_str)
+        })
+        .ok()
+        .flatten()
+        .flatten()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
     }
 
     fn delete_task(&self, id: &str) -> Result<(), String> {
@@ -2170,6 +2206,7 @@ impl StoreInner {
             .task_url(&task.id)
             .ok_or_else(|| failed("任务下载地址丢失"))?;
         let headers = parse_headers(&task_headers_json(self, &task.id));
+        let decrypt_key = self.task_decrypt_key(&task.id);
         // 目标目录 = <下载目录>/<站点>/<剧名>/<线路>/
         let media_dir = self.media_dir();
         let target_dir = episode_dir(&media_dir, task);
@@ -2193,18 +2230,22 @@ impl StoreInner {
         if is_mpegurl(&response) {
             // 之前按普通文件打开的 `.part` 已经没有意义，删掉避免留下孤儿文件。
             let _ = fs::remove_file(&part_path);
+            if decrypt_key.is_some() {
+                return Err(failed("暂不支持解密 HLS/fMP4 媒体，请选择直链清晰度"));
+            }
             return self.download_hls(task, control);
         }
 
         // 416：本地的 .part 已经覆盖整个文件（上次下完但没来得及 rename）
         if response.status().as_u16() == 416 && existing > 0 {
-            let _ = fs::remove_file(&final_path);
-            fs::rename(&part_path, &final_path)?;
+            let final_size =
+                Self::publish_download_file(&part_path, &final_path, decrypt_key.as_deref())
+                    .map_err(failed)?;
             self.mark_completed(
                 &task.id,
                 &final_path,
-                existing as i64,
-                existing as i64,
+                final_size as i64,
+                final_size as i64,
                 KIND_FILE,
                 None,
             )
@@ -2285,19 +2326,56 @@ impl StoreInner {
             )));
         }
 
-        // 覆盖同名文件（Windows rename 不覆盖）
-        let _ = fs::remove_file(&final_path);
-        fs::rename(&part_path, &final_path)?;
+        // 覆盖同名文件（Windows rename 不覆盖）；加密源在此解密后发布为明文 MP4。
+        let final_size =
+            Self::publish_download_file(&part_path, &final_path, decrypt_key.as_deref())
+                .map_err(failed)?;
         self.mark_completed(
             &task.id,
             &final_path,
-            downloaded as i64,
-            total.max(downloaded) as i64,
+            final_size as i64,
+            final_size as i64,
             KIND_FILE,
             None,
         )
         .map_err(failed)?;
         Ok(())
+    }
+
+    /// 把已下载完成的 `.part` 发布为最终文件；提供 `decrypt_key` 时先解密再发布。
+    /// 返回最终文件字节数。
+    fn publish_download_file(
+        part_path: &Path,
+        final_path: &Path,
+        decrypt_key: Option<&str>,
+    ) -> Result<u64, String> {
+        let _ = fs::remove_file(final_path);
+        let Some(raw_key) = decrypt_key.map(str::trim).filter(|value| !value.is_empty()) else {
+            fs::rename(part_path, final_path).map_err(|e| format!("保存下载文件失败: {e}"))?;
+            return fs::metadata(final_path)
+                .map(|meta| meta.len())
+                .map_err(|e| format!("读取下载文件失败: {e}"));
+        };
+        let key = crate::media_crypto::parse_decrypt_key(raw_key)?;
+        let temp_path = append_suffix(final_path, ".dec.tmp");
+        let _ = fs::remove_file(&temp_path);
+        if let Err(err) = crate::media_crypto::decrypt_file(part_path, &temp_path, &key) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(format!("媒体解密失败: {err}"));
+        }
+        let _ = fs::remove_file(final_path);
+        if let Err(err) = fs::rename(&temp_path, final_path) {
+            fs::copy(&temp_path, final_path).map_err(|e| {
+                let _ = fs::remove_file(&temp_path);
+                format!("保存解密媒体失败: {e}")
+            })?;
+            let _ = fs::remove_file(&temp_path);
+            let _ = err;
+        }
+        let _ = fs::remove_file(part_path);
+        fs::metadata(final_path)
+            .map(|meta| meta.len())
+            .map_err(|e| format!("读取下载文件失败: {e}"))
     }
 
     fn http_get(
@@ -3276,6 +3354,10 @@ fn ensure_download_columns(conn: &Connection) -> Result<(), String> {
         "line",
         "ALTER TABLE downloads ADD COLUMN line TEXT NOT NULL DEFAULT ''",
     )?;
+    add(
+        "decrypt_key",
+        "ALTER TABLE downloads ADD COLUMN decrypt_key TEXT",
+    )?;
     Ok(())
 }
 
@@ -4054,6 +4136,7 @@ mod tests {
             url: url.to_string(),
             headers: None,
             priority: None,
+            decrypt_key: None,
         }
     }
 
@@ -4357,6 +4440,56 @@ mod tests {
             path.display()
         );
         assert_eq!(fs::read(&path).unwrap(), data);
+    }
+
+    /// CENC：下载完成后按 decryptKey 解密为明文 MP4，任务大小按成品统计。
+    #[test]
+    fn download_cenc_decrypts_when_decrypt_key_present() {
+        use base64::Engine as _;
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/cenc_fixture.json")).unwrap();
+        let enc = base64::engine::general_purpose::STANDARD
+            .decode(fixture["encryptedMp4Base64"].as_str().unwrap())
+            .unwrap();
+        let spade = fixture["spadeA"].as_str().unwrap().to_string();
+        let payload = enc.clone();
+        let base = spawn_server(move |_path| Some((payload.clone(), "video/mp4")));
+        let root = temp_dir("cenc-download");
+        let store = test_store(&root);
+
+        // 用同一参考实现生成期望明文用于字节比对。
+        let enc_path = root.join("reference-enc.mp4");
+        let expected_path = root.join("reference-plain.mp4");
+        fs::write(&enc_path, &enc).unwrap();
+        let key = crate::media_crypto::parse_decrypt_key(&spade).unwrap();
+        crate::media_crypto::decrypt_file(&enc_path, &expected_path, &key).unwrap();
+        let expected = fs::read(&expected_path).unwrap();
+
+        let mut params = start_payload(&format!("{base}/episode.mp4"));
+        params.decrypt_key = Some(spade);
+        let task = store.create_task(params).unwrap();
+        assert!(store.inner.run_next_once().unwrap());
+        let task = store.get_task(&task.id).unwrap().unwrap();
+        assert_eq!(task.status, STATUS_COMPLETED, "错误: {:?}", task.error);
+        assert_eq!(task.size_bytes, expected.len() as i64);
+        assert_eq!(task.downloaded_bytes, expected.len() as i64);
+        let path = PathBuf::from(task.file_path.as_deref().unwrap());
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        assert!(!path.with_extension("mp4.part").exists());
+
+        // 错误密钥：任务失败，不发布明文成品，保留 .part 供重试。
+        let payload2 = enc.clone();
+        let base2 = spawn_server(move |_path| Some((payload2.clone(), "video/mp4")));
+        let mut bad = start_payload(&format!("{base2}/bad.mp4"));
+        bad.vod_id = Some("vod-bad-key".to_string());
+        bad.name = "错误密钥".to_string();
+        bad.decrypt_key = Some("00000000000000000000000000000000".to_string());
+        let bad_task = store.create_task(bad).unwrap();
+        assert!(store.inner.run_next_once().unwrap());
+        let bad_task = store.get_task(&bad_task.id).unwrap().unwrap();
+        assert_eq!(bad_task.status, STATUS_FAILED);
+        assert!(bad_task.error.as_deref().unwrap_or("").contains("解密"));
+        assert!(bad_task.file_path.is_none());
     }
 
     /// 断点续传：已有 .part 时用 Range 追加，内容不重复。
@@ -4688,6 +4821,7 @@ mod tests {
                 url: "https://example.com/a.mp4".to_string(),
                 headers: None,
                 priority: None,
+                decrypt_key: None,
             })
             .unwrap();
         let err = store.open_file_location(&task.id).unwrap_err();
@@ -4794,6 +4928,7 @@ mod tests {
                     url: format!("https://example.com/p{ep_index}.mp4"),
                     headers: None,
                     priority,
+                    decrypt_key: None,
                 })
                 .unwrap()
         };

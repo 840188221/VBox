@@ -474,6 +474,7 @@ pub fn playback_cache_download(
             url: manifest.source.clone(),
             headers: Some(manifest.headers.iter().cloned().collect()),
             priority: Some(0),
+            decrypt_key: None,
         })?;
         store.start_worker(app);
         return Ok(task);

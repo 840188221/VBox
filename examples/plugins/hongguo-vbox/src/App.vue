@@ -654,7 +654,11 @@ async function downloadOption(option: PlaybackOption): Promise<void> {
       toast('该清晰度已在下载队列中。', 'info')
       return
     }
-    const task = await host.download.create({ url: option.URL, title })
+    const task = await host.download.create({
+      url: option.URL,
+      title,
+      decryptKey: option.Key || undefined,
+    })
     applyDownloadTask(task)
     toast('已加入 VBox 下载队列', 'success')
   } catch (error) {
@@ -914,8 +918,7 @@ onBeforeUnmount(() => {
           </section>
 
           <p v-if="hasEncryptedOptions" class="card info-banner">
-            「加密」表示该清晰度附带解密密钥（Key），播放时会通过播放源（decryptKey）一并传给宿主，供具备解密能力的实现或重放恢复使用。VBox 当前 mpv 不保证直接解密播放加密流；也可以复制播放地址与密钥，在支持该格式的播放器或解密流程中使用，下载得到的是原始文件。
-          </p>
+            「加密」表示该清晰度为 CENC 加密 MP4，并附带解密密钥（Key）。播放与下载时会把密钥作为 decryptKey 传给 VBox 宿主，由宿主解密后播放或保存为普通 MP4；若宿主返回解密失败，请切换其他清晰度或复制播放地址与密钥后离线处理。</p>
 
           <section class="options" aria-label="清晰度列表">
             <article

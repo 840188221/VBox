@@ -1106,8 +1106,14 @@ fn handle_proxy_live(request: Request, params: &HashMap<String, String>) -> Resu
 /// 让 iframe 里的 `<video>` 能带上插件登录态播放直链媒体。白名单与 Cookie 注入已在签发时完成。
 fn handle_stream(request: Request, ext: &Arc<ExtRuntime>, token: &str) -> Result<(), String> {
     let token = token.trim();
-    let Some((url, headers)) = ext.direct_stream_info(token) else {
+    let Some(source) = ext.direct_stream_info(token) else {
         return respond_text(request, 403, "forbidden: invalid or expired stream token", "text/plain; charset=utf-8");
+    };
+    let (url, headers) = match source {
+        crate::app_plugins::DirectStreamSource::Remote { url, headers } => (url, headers),
+        crate::app_plugins::DirectStreamSource::LocalFile { path } => {
+            return serve_local_stream(request, &path);
+        }
     };
 
     // 透传 Range（<video> 拖动进度依赖 206），其余鉴权头来自签发时注入的 headers。
@@ -1183,6 +1189,27 @@ fn handle_stream(request: Request, ext: &Arc<ExtRuntime>, token: &str) -> Result
     )
     .with_chunked_threshold(usize::MAX);
     request.respond(response).map_err(|e| e.to_string())
+}
+
+/// 为 CENC 解密缓存提供本地明文 MP4（支持 Range/206），不占额外内存。
+fn serve_local_stream(request: Request, path: &Path) -> Result<(), String> {
+    let total = match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => meta.len(),
+        _ => return respond_text(request, 404, "media not found", "text/plain; charset=utf-8"),
+    };
+    let range_header = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Range"))
+        .map(|header| header.value.as_str().to_string());
+    let range = match range_header.as_deref() {
+        None => None,
+        Some(raw) => match parse_byte_range(raw, total) {
+            Ok(range) => Some(range),
+            Err(()) => return respond_range_not_satisfiable(request, total),
+        },
+    };
+    respond_file_range(request, path, range, total, "video/mp4")
 }
 
 /// `/proxy?do=js&...`：JS spider 代理回环入口。

@@ -9,9 +9,10 @@ VBox 应用型插件，插件 id：`com.example.hongguo-vbox`。输入红果短�
 - **解析**：输入视频 ID（1–32 位纯数字），可选清晰度模式（`default` 默认 / `auto` 自动 / `software` 软解仅 H.264）与内容类型（默认 `1004`）。
 - **协议编排**：依次尝试 `videoTab` → `mobileV5`（主 / 备 → `videoTab` 恢复）→ `legacy` → 注册单条 `registeredSingle` → `oldSingle`，含内存级匿名设备身份缓存与总超时（约 30 秒）。
 - **结果卡片**：展示清晰度、编码、分辨率、时长、播放地址与加密行的 `Key`；支持复制地址 / 密钥 / 单条信息 / 全部结果。
-- **播放**：先通过 `vbox.supports('player.embed')` 选择页面内嵌元素播放，不支持时回退到 `vbox.player.play(source)` 全屏覆盖层；加密清晰度会把 `Key` 作为播放源的 `decryptKey` 字段一并传给宿主（当前宿主 mpv 不保证直接解密）。同一时间仅一路播放，切换 / 停止 / 离开页面时释放句柄与监听。
-- **下载**：通过 `vbox.download.create` 加入 VBox 全局下载队列，按 URL 去重，展示进度并支持暂停 / 继续 / 取消 / 重试。
+- **播放**：先通过 `vbox.supports('player.embed')` 选择页面内嵌元素播放，不支持时回退到 `vbox.player.play(source)` 全屏覆盖层；加密清晰度会把 `Key` 作为播放源的 `decryptKey` 字段传给宿主，VBox 宿主对 CENC（AES-128-CTR）加密 MP4 解密到缓存后播放。同一时间仅一路播放，切换 / 停止 / 离开页面时释放句柄与监听。
+- **下载**：通过 `vbox.download.create` 加入 VBox 全局下载队列，按 URL 去重，展示进度并支持暂停 / 继续 / 取消 / 重试；加密清晰度同时传 `decryptKey`，宿主在下载完成后解密为普通 MP4 再登记完成。
 - **历史**：通过 `vbox.storage`（键 `hongguo.state.v1`）保存最近 30 条解析元数据（视频 ID、模式、内容类型、时间、清晰度数量与摘要），**不保存**播放地址、密钥、设备标识或 Cookie；支持重新解析、删除与确认清空。
+- **接口契约层（M0）**：`src/api/` 固化首页推荐 / 续刷、搜索、剧集详情、账号资料、历史、收藏 / 点赞、评论 / 弹幕与写操作的端点与归一化模型，并由 `tests/fixtures/api/` + `tests/api-contract.test.ts` 离线覆盖；后续页面直接复用该层。
 - **降级**：缺失 `window.vbox` 时给出说明页；缺失 `net` / `crypto` / `player` / `download` / `storage` 能力或权限时禁用对应操作并提示（缺少 `vbox.crypto` 时无法解析签名请求）；复制失败、存储配额不足、宿主错误码均有提示。
 
 ## 页面
@@ -25,20 +26,26 @@ VBox 应用型插件，插件 id：`com.example.hongguo-vbox`。输入红果短�
 
 | 权限 | 用途 |
 | --- | --- |
-| `net` | `vbox.net.request` 发起匿名设备身份 / 视频模型请求；`vbox.player` / `vbox.download` 加载白名单内媒体地址也需要 |
+| `net` | `vbox.net.request` 发起匿名设备身份 / 视频模型 / 契约层业务请求；`vbox.player` / `vbox.download` 加载白名单内媒体地址也需要 |
+| `media` | 后续页面的图片 / CENC 媒体流宿主代理（`vbox.media.image` / `vbox.media.stream`） |
 | `player` | `vbox.player.play`（覆盖层或 `element` 内嵌播放） |
 | `download` | `vbox.download.create/list/pause/resume/cancel/retry/onChange` |
 | `storage` | `vbox.storage.get/set` 保存历史与偏好 |
+| `auth` | 后续账号页的 `vbox.auth.openLogin/status/logout` 与宿主受控 Cookie 桥接 |
 
-`net` 白名单（主机均来自协议常量，重定向每一跳同样受白名单约束）：
+`net` 白名单（主机均来自协议常量与参考客户端端点，重定向每一跳同样受白名单约束）：
 
-- `api5-normal-sinfonlinea.fqnovel.com`、`api5-normal-sinfonlineb.fqnovel.com`、`api5-normal-hl.fqnovel.com`：`multi_video_model` / `video_model` / `legacy` 播放解析接口。
-- `log.snssdk.com`：匿名设备注册接口（`/service/2/device_register/`）。
+- `api5-normal-sinfonlinea.fqnovel.com`、`api5-normal-sinfonlineb.fqnovel.com`、`api5-normal-hl.fqnovel.com`：`multi_video_model` / `video_model` / `legacy` 播放解析接口与 App 账号 / 收藏 / 历史 / 评论 / 弹幕接口。
+- `api5-normal-lf.fqnovel.com`：书城首页推荐备用主机。
+- `reading.snssdk.com`：官方搜索（`/reading/bookapi/search/tab/v`、`suggest`、`cue`）与 App 详情接口。
+- `hongguoduanju.com`：登录窗口页面与官网账号资料接口（`/passport/account/info/v2/`）；登录 Cookie 由宿主容器保存，并通过清单 `auth.cookieBridge` 仅向 `api5-normal-sinfonlinea/b.fqnovel.com` 转发指定会话 Cookie 名。
+- `log.snssdk.com`：匿名设备注册接口（`/service/2/device_register/`）；其设备 Cookie 通过 `auth.cookieBridge` 转发给 App 接口。
 - `log5-applog-lf.fqnovel.com`、`log5-applog-lq.fqnovel.com`：`v5` 注册信封与单条注册接口。
 - `vas-lf-x.snssdk.com`：`fallback_api` 备用视频接口。
 - `*.qznovelvod.com`：最终媒体播放地址所在 CDN 主机（不同清晰度分布在不同 `v5-*.qznovelvod.com` 子域，无法逐个穷举，故使用子域通配；仅匹配子域，不匹配裸域）。
+- `*.byteimg.com`、`*.fqnovelpic.com`、`*.douyinpic.com`、`*.pstatp.com`：封面 / 头像图床子域通配（参考客户端把这几类域视为图片 CDN，实际子域随 CDN 调度变化；仅用于 `media.image` / 图片代理，不匹配裸域）。
 
-不包含图片 / 海报主机：插件界面不加载任何远程图片，也不请求封面地址。`filters`、`media.stream`、`player.surface` 为规划能力，本插件不使用；`auth.login` 已由宿主实现但当前匿名解析不需要，未申请 `auth` 权限；`player.mount` 未调用。`vbox.crypto` 为无权限 SDK 能力，`player.embed` 播放源可携带 `decryptKey`（不保证 mpv 解密）。
+`filters`、`player.surface` 为规划能力，本插件不使用。`media.image` / `media.stream` 与 `auth.login` 已在宿主实现并有离线/宿主测试覆盖，本插件的账号与推荐等完整页面在 M1–M5 接入；当前 M0 页面仍只展示解析与历史。`vbox.crypto` 为无权限 SDK 能力；`player.play` 与 `download.create` 的 `decryptKey` 支持 CENC（AES-128-CTR）加密 MP4，HLS/DRM 加密流不支持。
 
 ## 开发与构建
 
@@ -51,6 +58,8 @@ npm run build               # vue-tsc --noEmit && vite build → dist/
 node tests/audit-dist.mjs   # 构建产物审计
 npx tsx tests/live-probe.ts # 可选：真实上游接口探活（访问公网，勿频繁运行）
 ```
+
+`npm test` 覆盖协议 20 项、适配/历史 9 项与 API 契约 10 项（离线，不访问网络）；宿主侧 `media_crypto`、Cookie 桥接与 CENC 下载另由 Rust 单测覆盖。
 
 - `vite.config.ts` 使用 `base: './'`、`sourcemap: false`、`modulePreload: false`（避免 Vite polyfill 注入全局 `fetch()`）。
 - 产物为 `dist/index.html` + `dist/assets/index-*.js` + `dist/assets/index-*.css`，无 mock、无测试、无 source map；运行包只打包 Vue，协议加密原语全部来自宿主注入的 `vbox.crypto`。
@@ -77,14 +86,14 @@ hongguo-vbox-1.0.0.vboxpkg
       └─ index-*.css
 ```
 
-安装：在 VBox 插件管理中选择本地 `.vboxpkg` 文件，确认权限（`net`、`player`、`download`、`storage`）与 `net` 主机白名单后即可从侧栏「红果短剧」打开。
+安装：在 VBox 插件管理中选择本地 `.vboxpkg` 文件，确认权限（`net`、`media`、`player`、`download`、`storage`、`auth`）、`net` 主机白名单与 `auth.cookieBridge` 范围后即可从侧栏「红果短剧」打开。
 
 ## 已知限制与风险
 
 - 需要宿主支持 `vbox.crypto` 同步加密原语能力；旧版 VBox 没有该能力时页面会提示升级并禁用解析。
 - 上游接口、签名算法、设备注册流程与请求头可能随客户端更新而变化；接口也可能按视频、地区或风控策略返回业务错误或空数据。错误会以错误码与阶段展示，可稍后重试或切换清晰度模式。
 - 解析出的媒体地址通常有时效，且由第三方 CDN 提供；插件不托管或代理视频内容，历史记录也不保存地址与密钥。
-- 部分清晰度为加密行（带 `Key`）。播放时会将 `Key` 作为 `decryptKey` 传给宿主，但 VBox 当前 mpv 不保证直接解密消费该字段；能否直接播放加密行仍取决于宿主能力。界面提供密钥展示与复制，下载得到的是原始文件。H.265 / `bytevc1` 行能否播放同样取决于宿主解码能力，可选择「软解兼容（H.264）」仅保留 H.264。
+- 部分清晰度为 CENC 加密 MP4（带 `Key`）。播放 / 下载时插件把 `Key` 作为 `decryptKey` 传给宿主，由宿主在本地校验并解密后播放或保存为普通 MP4；界面仍保留密钥展示与复制。HLS/DRM 等其它加密形态不在支持范围内；解密失败时请切换清晰度。H.265 / `bytevc1` 行能否播放同样取决于宿主解码能力，可选择「软解兼容（H.264）」仅保留 H.264。
 - 视频 ID 无效、已下架、受版权 / 地区限制或触发站点风控时会解析失败；本插件不规避这些限制。
 - 真实 VBox 宿主内的安装、权限确认、原生播放与下载仍以实际宿主验证为准（见交付说明的验证范围）；协议与构建产物已通过离线测试与产物审计。
 - 仅用于学习与个人合法用途，遵守目标站点服务条款与版权法律。

@@ -914,6 +914,7 @@ async function handleDownloadCall(method: string, params: Record<string, unknown
       cover: asString(request.cover) || undefined,
       url,
       headers: Object.keys(headers).length ? headers : undefined,
+      decryptKey: asString(request.decryptKey) || undefined,
       priority: 0,
     }
     const task = await api.downloadStart(payload)

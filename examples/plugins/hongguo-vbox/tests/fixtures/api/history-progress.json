@@ -1,0 +1,25 @@
+{
+  "code": 0,
+  "data": {
+    "video_data": [
+      {
+        "series_id": 7719437243676363801,
+        "vid": 7698308076092279832,
+        "vid_index": 2,
+        "current_play_time": 12345,
+        "current_total_time": 95000,
+        "last_watch_time": 1766000000,
+        "episode_count": 60
+      },
+      {
+        "book_id": "7719756167643155480",
+        "vid": "7719756167643155999",
+        "vid_index": 1,
+        "current_play_time": 500,
+        "current_total_time": 60000,
+        "last_watch_time": 1765000000,
+        "episode_count": 30
+      }
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "code": 0,
+  "data": {
+    "mixed_data_list": [
+      {
+        "series_title": "重生后我成了首富",
+        "video_data": {
+          "series_id": 7719437243676363801,
+          "title": "重生后我成了首富",
+          "cover": "https://p3-novel.byteimg.com/cover1.jpg",
+          "video_desc": "剧情简介",
+          "episode_cnt": 60,
+          "user_digg_timestamp_ms": 1766000000000
+        }
+      },
+      {
+        "series_id": "7720137581140118552",
+        "video_data": {
+          "book_id": "7720137581140118552",
+          "title": "点赞第二部",
+          "cover": "https://p6-novel.byteimg.com/cover2.jpg",
+          "episode_cnt": 30,
+          "create_time": 1765000000
+        }
+      },
+      {
+        "video_data": { "title": "无编号应跳过" }
+      }
+    ],
+    "has_more": true,
+    "next_offset": 50
+  }
+}

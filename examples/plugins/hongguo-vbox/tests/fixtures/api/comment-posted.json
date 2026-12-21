@@ -1,0 +1,19 @@
+{
+  "code": 0,
+  "data": {
+    "comment_info": {
+      "comment_id": 7512345678901234999,
+      "common": {
+        "status": 1,
+        "content": { "text": "新发布的评论" },
+        "create_timestamp": 1766000100,
+        "group_id": "7698308076092279832",
+        "book_id": "7719437243676363801",
+        "user_info": {
+          "base_info": { "user_name": "我", "avatar_url": "https://p3-novel.byteimg.com/me.jpg" }
+        }
+      },
+      "stat": { "digg_count": 0 }
+    }
+  }
+}

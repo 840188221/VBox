@@ -331,6 +331,7 @@
       headers: value.headers || undefined,
       referer: value.referer || undefined,
       userAgent: value.userAgent || undefined,
+      decryptKey: typeof value.decryptKey === 'string' ? value.decryptKey : undefined,
     }
   }
 

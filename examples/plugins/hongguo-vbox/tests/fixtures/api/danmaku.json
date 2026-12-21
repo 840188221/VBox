@@ -1,0 +1,32 @@
+{
+  "code": 0,
+  "data": {
+    "extra": { "next_query_danmaku_list_time": 30000 },
+    "common_list_info": { "cursor": "cursor-2", "has_more": false },
+    "data_list": [
+      {
+        "comment": {
+          "comment_id": 7512345678901235001,
+          "common": { "content": { "text": "前方高能" } },
+          "expand": { "offset_time": 1200 },
+          "stat": { "digg_count": 5 }
+        }
+      },
+      {
+        "comment": {
+          "comment_id": "7512345678901235002",
+          "common": { "content": { "text": "哈哈" } },
+          "expand": { "offset_time": 800 },
+          "stat": { "digg_count": 0 }
+        }
+      },
+      {
+        "comment": {
+          "comment_id": "7512345678901235003",
+          "common": { "content": { "text": "无时间" } },
+          "expand": {}
+        }
+      }
+    ]
+  }
+}
