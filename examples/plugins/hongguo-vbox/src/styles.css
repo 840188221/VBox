@@ -2411,3 +2411,113 @@ code {
     min-height: 44px;
   }
 }
+
+/* ============================================================
+   M4 history & downloads page
+   ============================================================ */
+
+.history-hero {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  background:
+    radial-gradient(120% 150% at 100% 0%, var(--accent-weak), transparent 55%),
+    var(--surface-card);
+}
+
+.history-hero .page-title {
+  font-size: var(--fs-display);
+  letter-spacing: -0.01em;
+}
+
+.history-tabs-card {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.history-tabs .el-tabs__header {
+  margin-bottom: var(--space-3);
+}
+
+.history-tabs .el-tabs__nav-wrap::after {
+  background-color: var(--border-light);
+}
+
+.history-pane-head {
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.history-page .history-item {
+  background: var(--surface-inset);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+}
+
+.history-actions,
+.task-actions {
+  flex: none;
+}
+
+.watch-item {
+  align-items: flex-start;
+}
+
+.watch-cover {
+  flex: 0 0 64px;
+  width: 64px;
+  min-width: 0;
+}
+
+.watch-main {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.watch-title {
+  font-size: var(--fs-title);
+  line-height: 1.4;
+  font-weight: 650;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.watch-main .progress-track {
+  margin-top: 2px;
+}
+
+.task-item .progress-track {
+  margin-top: 4px;
+}
+
+.state-card.login-prompt {
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+@media (max-width: 760px) {
+  .history-hero,
+  .history-tabs-card {
+    padding: var(--space-4);
+  }
+
+  .history-tabs .el-tabs__item {
+    height: 46px;
+    line-height: 46px;
+    padding: 0 var(--space-3);
+  }
+
+  .history-actions .el-button,
+  .task-actions .el-button {
+    min-height: 44px !important;
+  }
+
+  .watch-cover {
+    flex-basis: 72px;
+    width: 72px;
+  }
+}

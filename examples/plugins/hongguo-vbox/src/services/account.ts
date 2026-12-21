@@ -22,26 +22,17 @@ import {
   parseWebsiteProfile,
 } from '../api/normalize'
 import type {
-  ApiRequestSpec,
   FavoriteItem,
   LikePage,
   SeriesLikeInput,
   UserProfile,
   UserStats,
 } from '../api/types'
-import { Buffer } from '../protocol/crypto'
-import { signAppRequest } from '../protocol/recommend-sign'
 import type { HttpFn } from '../protocol/types'
-import { decodeAppRoot, serviceError, type ServiceError } from './app-response'
-import { getRecommendIdentity } from './recommend'
+import { decodeAppRoot, type ServiceError } from './app-response'
+import { signedAppSpec, terminalHostFailure } from './app-request'
 
-const APP_ORIGIN = 'https://api5-normal-sinfonlinea.fqnovel.com'
 const REQUEST_TIMEOUT_MS = 12_000
-
-function terminalHostFailure(error: unknown): boolean {
-  const code = (error as Partial<ServiceError> | null)?.code
-  return code === 'E_PERMISSION_DENIED' || code === 'E_NOT_ALLOWED'
-}
 
 export function isAuthExpiredError(error: unknown): boolean {
   const record = error as Partial<ServiceError> | null
@@ -49,37 +40,6 @@ export function isAuthExpiredError(error: unknown): boolean {
   if (business === '1003' || business === '103006') return true
   const message = String((error as { message?: unknown } | null)?.message || '')
   return /登录.*(失效|过期)|未登录|请先登录|not\s*login/i.test(message)
-}
-
-async function signedAppSpec(
-  http: HttpFn,
-  spec: ApiRequestSpec,
-  now: number,
-  label: string,
-): Promise<any> {
-  let parsed: URL
-  try {
-    parsed = new URL(spec.url)
-  } catch {
-    throw serviceError(`${label}地址无效`)
-  }
-  if (parsed.origin !== APP_ORIGIN) throw serviceError(`${label}地址不受支持`)
-  const params: Record<string, string> = {}
-  parsed.searchParams.forEach((value, key) => {
-    params[key] = value
-  })
-  const identity = await getRecommendIdentity(http)
-  const signed = signAppRequest(
-    `${APP_ORIGIN}${parsed.pathname}`,
-    identity,
-    params,
-    spec.body || '',
-    now,
-  )
-  const method = spec.method.toUpperCase()
-  const bodyBytes = spec.body ? Buffer.from(spec.body) : undefined
-  const result = await http(method, signed.url, signed.headers, bodyBytes, REQUEST_TIMEOUT_MS)
-  return decodeAppRoot(result, label)
 }
 
 /** Load the signed-in user's App profile; fall back to the website profile endpoint. */
