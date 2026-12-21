@@ -1,5 +1,5 @@
 /**
- * VBox 应用型插件 SDK 类型声明（插件规范 v1.0 目标契约）
+ * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.1.0）
  *
  * 用法：把本文件复制到插件工程的 src/vbox-api.d.ts（保持 .d.ts 后缀即可），
  * TypeScript 会自动获得 window.vbox 的类型；不需要 import。
@@ -32,6 +32,7 @@ interface VBoxSdk {
   readonly filters: VBoxFilters
   readonly storage: VBoxStorage
   readonly auth: VBoxAuth
+  readonly files: VBoxFiles
   /** 宿主是否实现某能力（不代表已授予对应权限） */
   supports(capability: VBoxCapability | string): boolean
 }
@@ -53,16 +54,19 @@ type VBoxCapability =
   | 'net'
   | 'crypto'
   | 'media.image'
+  | 'media.prefetch'
   | 'media.stream'
   | 'player.overlay'
   | 'player.embed'
   | 'player.controls'
   | 'player.surface'
+  | 'player.tracks'
   | 'danmaku'
   | 'download'
   | 'filters'
   | 'storage'
   | 'auth.login'
+  | 'files.pick'
   | 'ui'
   | 'log'
   | 'theme'
@@ -313,14 +317,48 @@ interface VBoxMediaStream {
   release(): Promise<void>
 }
 
+interface VBoxMediaAccessOptions {
+  /**
+   * 缓存策略：auto（默认，优先命中宿主缓存）/ refresh（绕过旧缓存重新拉取并写入）/
+   * no-store（不读不写宿主缓存，响应 no-store）。
+   */
+  cache?: 'auto' | 'refresh' | 'no-store'
+  /** 缓存秒数，60–604800（默认 86400）；超出范围按边界钳制 */
+  ttlSec?: number
+}
+
+interface VBoxMediaPrefetchOptions extends VBoxMediaAccessOptions {
+  /** 插件页内并行预加载并发数 1–16，默认 6 */
+  concurrency?: number
+  /** 是否在插件页内用 Image 预加载（默认 true）；false 时只批量返回代理地址 */
+  load?: boolean
+}
+
+interface VBoxMediaPrefetchResult {
+  /** 与输入顺序一致的宿主代理地址 */
+  urls: string[]
+  /** 预加载成功/失败计数（load=false 时均为 0） */
+  loaded: number
+  failed: number
+}
+
 interface VBoxMedia {
   /**
    * 把远程图片转成宿主可用的地址（给 <img> / CSS background）。
    * 图片域名必须命中插件 manifest 的 net 白名单；宿主会自动附带该插件
    * 隔离 Cookie 容器里的登录态（前提：插件已通过 vbox.auth.openLogin 登录），
    * 插件无法手动设置 Cookie。需要 Referer 的图床可用 referer / headers。
+   * 宿主磁盘缓存默认 1 天、按 64 MB / 512 文件淘汰，并配合浏览器 Cache-Control。
    */
-  image(source: string | VBoxMediaSource): Promise<string>
+  image(source: string | VBoxMediaSource, options?: VBoxMediaAccessOptions): Promise<string>
+  /**
+   * 批量把远程图片解析成宿主代理地址（最多 64 张），默认并行预加载/解码以预热
+   * 浏览器与宿主缓存；单张失败只计入 failed，不使整批 reject。
+   */
+  prefetch(
+    sources: Array<string | VBoxMediaSource>,
+    options?: VBoxMediaPrefetchOptions,
+  ): Promise<VBoxMediaPrefetchResult>
   /**
    * 为 <video> / hls.js 申请带登录态的流代理地址。需要 `media` 权限。
    * 源地址（含 m3u8 内分片域名）必须命中插件 net 白名单；宿主自动附带该插件
@@ -368,7 +406,7 @@ interface VBoxPlaySource {
 }
 
 interface VBoxPlayOptions {
-  /** 画面填充方式，默认 contain；当前 player.embed 按比例完整显示，cover 由规划中的 player.surface 支持 */
+  /** 画面填充方式，默认 contain；player.mount 表面支持 cover（player.embed 按比例完整显示） */
   fit?: VBoxFit
   /** 默认 false */
   muted?: boolean
@@ -380,7 +418,7 @@ interface VBoxPlayOptions {
    * 插件 DOM 仍可叠加在视频上方；不传时使用 VBox 全屏播放覆盖层。
    */
   element?: HTMLElement
-  /** 元素不可见时自动暂停，默认 true；仅 surface 使用 */
+  /** 元素可见比例低于 50% / 页面隐藏时自动暂停且可见恢复不自动续播；默认 true，仅 surface 使用 */
   autoPause?: boolean
 }
 
@@ -411,11 +449,47 @@ interface VBoxPlaybackHandle {
 }
 
 interface VBoxSurfaceHandle extends VBoxPlaybackHandle {
+  /** 切换表面填充方式（contain 完整显示 / cover 铺满裁切） */
   setFit(fit: VBoxFit): Promise<void>
-  /** 保持表面与位置不变，替换片源（信息流换片用） */
+  /** 保持表面与位置不变，替换片源（信息流换片用）；重新进入起播流程 */
   setSource(source: VBoxPlaySource): Promise<void>
-  /** 停止播放并释放表面；之后该句柄不可再用 */
+  /** 停止播放并释放表面；之后该句柄所有方法与事件失效 */
   destroy(): Promise<void>
+}
+
+/* ---------------- 字幕 / 音轨轨道（player.tracks） ---------------- */
+
+interface VBoxPlayerTrack {
+  /** mpv 轨道 id（十进制字符串）；'no' 表示关闭 */
+  readonly id: string
+  readonly label: string
+  readonly lang?: string
+  readonly codec?: string
+  readonly external: boolean
+}
+
+interface VBoxPlayerTracksSnapshot {
+  audioTracks: VBoxPlayerTrack[]
+  subtitleTracks: VBoxPlayerTrack[]
+  /** 当前音轨 id；'no' = 关闭 */
+  activeAudioId: string
+  /** 当前字幕轨 id；'no' = 关闭 */
+  activeSubtitleId: string
+}
+
+interface VBoxPlayerTracks {
+  /** 读取当前插件播放的轨道快照；无活动播放时返回空列表 */
+  get(): Promise<VBoxPlayerTracksSnapshot>
+  /** 切换音轨（传 'no' 关闭）；轨道变化时 onChange 触发 */
+  setAudio(id: string): Promise<void>
+  /** 切换字幕轨（传 'no' 关闭） */
+  setSubtitle(id: string): Promise<void>
+  /** 打开宿主原生字幕选择框并加载到当前插件播放；取消返回 null */
+  pickSubtitle(): Promise<VBoxPickedFile | null>
+  /** 加载本会话通过 vbox.files.pick* 或 pickSubtitle() 选过的本地字幕文件 */
+  addSubtitle(path: string): Promise<void>
+  /** 轨道列表或当前轨道变化时触发；返回取消监听函数 */
+  onChange(listener: (snapshot: VBoxPlayerTracksSnapshot) => void): () => void
 }
 
 /* ---------------- 宿主播放器控制条（player.controls） ---------------- */
@@ -513,11 +587,12 @@ interface VBoxPlayer {
    */
   play(source: VBoxPlaySource, options?: VBoxPlayOptions): Promise<VBoxPlaybackHandle>
   controls: VBoxPlayerControls
+  tracks: VBoxPlayerTracks
   /**
-   * 在插件页面内嵌原生 mpv 画面（规划：v1.1）。
+   * 在插件页面内嵌原生 mpv 表面（`player.surface`）。
    * 传入页面中的占位元素，宿主把原生画面绘制到该元素的位置，并在
-   * 滚动/动画/窗口缩放时自动同步矩形。元素本身不渲染视频像素。
-   * 每个插件同时只能持有一个表面；重复 mount 会抛 E_BUSY。
+   * 滚动/动画/窗口缩放时自动同步矩形；元素本身不渲染视频像素。
+   * 每个插件同时只能持有一个表面（销毁或停止保留期间重复 mount 会抛 E_BUSY）。
    */
   mount(
     element: HTMLElement,
@@ -714,4 +789,35 @@ interface VBoxAuth {
   status(): Promise<VBoxAuthStatusResult>
   /** 退出登录，清空该插件的 Cookie 容器。 */
   logout(): Promise<void>
+}
+
+/* ---------------- 本地文件选择（files.pick） ---------------- */
+
+interface VBoxFileFilter {
+  /** 过滤器显示名（1–40 字符单行文本） */
+  name: string
+  /** 扩展名（不含点，1–16 个字母数字；最多 16 项） */
+  extensions: string[]
+}
+
+interface VBoxFilePickOptions {
+  /** 原生对话框标题（最多 80 字符单行文本） */
+  title?: string
+  /** 文件类型过滤器（最多 8 项） */
+  filters?: VBoxFileFilter[]
+}
+
+interface VBoxPickedFile {
+  /** 本地绝对路径（仅由宿主原生文件选择器产生） */
+  path: string
+  name: string
+  /** 文件字节数 */
+  size?: number
+}
+
+interface VBoxFiles {
+  /** 打开宿主原生文件选择框；取消返回 null。需要 `files` 权限 */
+  pick(options?: VBoxFilePickOptions): Promise<VBoxPickedFile | null>
+  /** 打开宿主原生多选文件框；取消返回空数组。需要 `files` 权限 */
+  pickMultiple(options?: VBoxFilePickOptions): Promise<VBoxPickedFile[]>
 }

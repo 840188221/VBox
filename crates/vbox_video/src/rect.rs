@@ -80,6 +80,25 @@ pub fn clamp_rect(r: RectPx, window_w: u32, window_h: u32) -> RectPx {
     }
 }
 
+/// 画面在播放洞里的填充方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitMode {
+    /// 完整显示并按比例留黑边（默认）。
+    Contain,
+    /// 铺满播放洞并裁掉超出部分（超出洞的区域由 WebView 外壳遮住）。
+    Cover,
+}
+
+impl FitMode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "contain" => Some(Self::Contain),
+            "cover" => Some(Self::Cover),
+            _ => None,
+        }
+    }
+}
+
 /// 给 mpv 的视频布局参数。
 ///
 /// 统一用 `video-margin-ratio-*`（兜底）与 `video-align/zoom/pan-*` 表达任意播放洞：
@@ -238,6 +257,20 @@ pub fn video_layout_for(
     window_h: u32,
     aspect: f64,
 ) -> Option<VideoLayout> {
+    video_layout_for_fit(rect, window_w, window_h, aspect, FitMode::Contain)
+}
+
+/// 与 [`video_layout_for`] 相同，但可按 [`FitMode`] 选择 contain / cover。
+///
+/// cover 会计算一个覆盖整个播放洞的等比虚拟视频盒（可能大于洞）并居中；
+/// 多出的部分由宿主窗口 / WebView 的洞裁剪隐藏，因此视频像素铺满洞且不拉伸。
+pub fn video_layout_for_fit(
+    rect: RectPx,
+    window_w: u32,
+    window_h: u32,
+    aspect: f64,
+    fit: FitMode,
+) -> Option<VideoLayout> {
     if !(aspect.is_finite() && aspect > 0.0) {
         return None;
     }
@@ -248,7 +281,10 @@ pub fn video_layout_for(
 
     // mpv 无 margin 时的“适配整个窗口”尺寸，以及目标洞里的“适配洞”尺寸。
     let (base_w, base_h) = contain(aspect, ww, wh);
-    let (fit_w, fit_h) = contain(aspect, hole_w, hole_h);
+    let (fit_w, fit_h) = match fit {
+        FitMode::Contain => contain(aspect, hole_w, hole_h),
+        FitMode::Cover => cover(aspect, hole_w, hole_h),
+    };
     if base_w <= 0.0 || base_h <= 0.0 || fit_w <= 0.0 || fit_h <= 0.0 {
         return None;
     }
@@ -256,7 +292,7 @@ pub fn video_layout_for(
     // mpv 的 video-zoom 是 log2 倍率：scaled = base * 2^zoom。
     let scale = fit_w / base_w;
     let zoom = scale.log2();
-    // 目标画面在窗口坐标系里的左上角（洞内居中适配）。
+    // 目标画面在窗口坐标系里的左上角（contain 居中留边；cover 居中并溢出洞）。
     let target_left = rect.x as f64 + (hole_w - fit_w) / 2.0;
     let target_top = rect.y as f64 + (hole_h - fit_h) / 2.0;
     // video-align-x/y = -1 → 对齐基准在 0，`dst = pan * scaled_size`。
@@ -274,6 +310,20 @@ pub fn video_layout_for(
         align_x: -1.0,
         align_y: -1.0,
     })
+}
+
+/// 给定视频显示宽高比，把视频等比铺满 `w × h` 盒子（可能一边溢出），返回 (宽, 高)。
+fn cover(aspect: f64, w: f64, h: f64) -> (f64, f64) {
+    if !(aspect.is_finite() && aspect > 0.0) || !(w > 0.0) || !(h > 0.0) {
+        return (0.0, 0.0);
+    }
+    if w / h > aspect {
+        // 盒子比视频更宽：视频按宽度铺满，高度溢出
+        (w, w / aspect)
+    } else {
+        // 视频按高度铺满，宽度溢出
+        (h * aspect, h)
+    }
 }
 
 /// 给 mpv 用的像素级精确 margin：mpv 会把 `margin_ratio * size` 截断为像素，
@@ -461,5 +511,73 @@ mod tests {
         assert!(approx_px(h, 180.0));
         assert!(approx_px(x, -500.0));
         assert!(approx_px(y, -400.0));
+    }
+
+    #[test]
+    fn fit_mode_parses_known_values_only() {
+        assert_eq!(FitMode::parse("contain"), Some(FitMode::Contain));
+        assert_eq!(FitMode::parse(" COVER "), Some(FitMode::Cover));
+        assert_eq!(FitMode::parse("fill"), None);
+    }
+
+    #[test]
+    fn cover_layout_fills_hole_and_centers_overflow() {
+        let aspect = 16.0 / 9.0;
+        // 横屏 16:9 视频铺满竖屏 280×480 洞：按高度铺满，宽度溢出并居中。
+        let l = video_layout_for_fit(
+            RectPx::new(100, 50, 280, 480),
+            1000,
+            800,
+            aspect,
+            FitMode::Cover,
+        )
+        .expect("layout");
+        let (x, y, w, h) = simulated_dst(l, 1000.0, 800.0, aspect);
+        assert!(approx_px(w, 480.0 * aspect));
+        assert!(approx_px(h, 480.0));
+        assert!(approx_px(x, 100.0 + (280.0 - 480.0 * aspect) / 2.0));
+        assert!(approx_px(y, 50.0));
+
+        // 竖屏视频铺满横屏洞：按宽度铺满，高度溢出并居中。
+        let vertical = video_layout_for_fit(
+            RectPx::new(100, 50, 500, 200),
+            1000,
+            800,
+            9.0 / 16.0,
+            FitMode::Cover,
+        )
+        .expect("layout");
+        let (x, y, w, h) = simulated_dst(vertical, 1000.0, 800.0, 9.0 / 16.0);
+        assert!(approx_px(w, 500.0));
+        assert!(approx_px(h, 500.0 / (9.0 / 16.0)));
+        assert!(approx_px(x, 100.0));
+        assert!(approx_px(y, 50.0 + (200.0 - 500.0 / (9.0 / 16.0)) / 2.0));
+    }
+
+    #[test]
+    fn cover_layout_clips_offscreen_hole_without_shrinking() {
+        let aspect = 16.0 / 9.0;
+        let inside = video_layout_for_fit(
+            RectPx::new(100, 100, 320, 180),
+            1280,
+            720,
+            aspect,
+            FitMode::Cover,
+        )
+        .unwrap();
+        let offscreen = video_layout_for_fit(
+            RectPx::new(100, -50, 320, 180),
+            1280,
+            720,
+            aspect,
+            FitMode::Cover,
+        )
+        .unwrap();
+        let (ix, iy, iw, ih) = simulated_dst(inside, 1280.0, 720.0, aspect);
+        let (ox, oy, ow, oh) = simulated_dst(offscreen, 1280.0, 720.0, aspect);
+        assert!(approx_px(iw, ow));
+        assert!(approx_px(ih, oh));
+        assert!(approx_px(ix, ox));
+        assert!(approx_px(iy - 150.0, oy));
     }
 }

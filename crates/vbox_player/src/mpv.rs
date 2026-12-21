@@ -19,7 +19,7 @@ use std::time::Duration;
 use crate::ffi::{self, MpvApi, MpvEventEndFile};
 use crate::ready::{ReadyGate, ReadyOutcome};
 use crate::render::RenderTarget;
-use vbox_video::rect::{self as video_rect, RectPx, VideoLayout};
+use vbox_video::rect::{self as video_rect, FitMode, RectPx, VideoLayout};
 
 /// 播放状态（与前端 `PlayerState.status` 对齐）
 pub const STATUS_IDLE: &str = "idle";
@@ -596,6 +596,17 @@ impl Player {
     /// - 洞完整在窗口内：直接走 mpv 原生 margin 居中等比适配（与旧行为像素一致）；
     /// - 洞越出窗口：改用 zoom/pan 保持完整洞尺寸不变，只裁切不缩放。
     pub fn set_video_rect(&self, rect: RectPx, window_w: u32, window_h: u32) {
+        self.set_video_rect_with_fit(rect, window_w, window_h, FitMode::Contain);
+    }
+
+    /// 同 [`set_video_rect`]，但支持 contain / cover 填充方式。
+    pub fn set_video_rect_with_fit(
+        &self,
+        rect: RectPx,
+        window_w: u32,
+        window_h: u32,
+        fit: FitMode,
+    ) {
         let (ww, wh) = self.video_window_size(window_w, window_h);
         // WebView 的 CSS 坐标按 Tauri inner_size 物理像素换算；若 mpv 实际窗口尺寸
         // 与之有细微差异（边框/DPI 取整），把矩形映射到 mpv 自己的客户区坐标系。
@@ -617,7 +628,12 @@ impl Player {
             let x = mapped.x as i64;
             let y = mapped.y as i64;
             let inside = x >= 0 && y >= 0 && x + w <= ww as i64 && y + h <= wh as i64;
-            if inside {
+            if fit == FitMode::Cover {
+                video_rect::video_layout_for_fit(mapped, ww, wh, aspect, FitMode::Cover)
+                    .unwrap_or_else(|| {
+                        VideoLayout::from_margins(video_rect::exact_margins_for(mapped, ww, wh))
+                    })
+            } else if inside {
                 VideoLayout::from_margins(video_rect::exact_margins_for(mapped, ww, wh))
             } else {
                 let precise = self

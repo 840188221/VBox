@@ -20,15 +20,16 @@
 
 use base64::Engine as _;
 use percent_encoding::percent_decode_str;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 use crate::hls_proxy::HlsProxy;
@@ -43,8 +44,13 @@ const IMG_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.
 const IMG_REFERER: &str = "https://movie.douban.com/";
 /// 图片代理超时 10 秒。
 const IMG_TIMEOUT: Duration = Duration::from_secs(10);
-/// 图片代理缓存 1 天。
-const IMG_CACHE_CONTROL: &str = "public, max-age=86400";
+const IMG_CACHE_TTL_DEFAULT_SECS: u64 = 86400;
+const IMG_CACHE_TTL_MIN_SECS: u64 = 60;
+const IMG_CACHE_TTL_MAX_SECS: u64 = 7 * 24 * 3600;
+/// 图片代理磁盘缓存上限；超过后按 mtime 淘汰最旧文件。
+const IMG_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const IMG_CACHE_MAX_FILES: usize = 512;
+static IMG_CACHE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 本地服务句柄。`base_url` 形如 `http://127.0.0.1:34567`（无结尾斜杠），
 /// 与 `vbox_core::config::LoadOptions.local_base` 的约定一致：
@@ -82,7 +88,9 @@ impl LocalServer {
 /// `<app_data_dir>/clan`），不存在时自动创建。
 /// `hls` 为 HLS 边下边播代理（`/hls/...` 路由），会把本地端口回填给它。
 pub fn start(root: PathBuf, hls: Arc<HlsProxy>) -> Result<LocalServer, String> {
-    start_with_plugins(root, hls, Arc::new(ExtRuntime::new()))
+    let ext = Arc::new(ExtRuntime::new());
+    ext.set_media_cache_root(root.join("plugin-media-cache"));
+    start_with_plugins(root, hls, ext)
 }
 
 /// 带应用插件运行时的启动入口：除现有端点外额外提供 `/ext/{sessionId}/...`。
@@ -690,6 +698,7 @@ fn image_client() -> Result<&'static reqwest::blocking::Client, String> {
 /// 只允许公网 http(s)，拒绝 loopback/私有网段，避免变成任意 SSRF 跳板。
 fn handle_img(request: Request, query: &str, ext: &Arc<ExtRuntime>) -> Result<(), String> {
     let params = parse_query(query);
+    let policy = image_cache_policy(&params);
     let raw_url = params.get("url").map(String::as_str).unwrap_or("").trim();
     if raw_url.is_empty() {
         return respond_text(request, 400, "missing url", "text/plain; charset=utf-8");
@@ -740,6 +749,22 @@ fn handle_img(request: Request, query: &str, ext: &Arc<ExtRuntime>) -> Result<()
     // （例如美图 CDN：`xiuxiu-pro-new.meitudata.com` 带 douban Referer 直接 403）。
     if ref_header.is_none() && is_douban_host(&fetch_url) {
         ref_header = Some(IMG_REFERER.to_string());
+    }
+
+    // 磁盘缓存命中判断放在最终请求头确定之后，键里包含生效的 Referer / UA / Cookie。
+    let cache_dir = ext.image_cache_dir();
+    let cache_key = image_cache_key(
+        &fetch_url,
+        ref_header.as_deref(),
+        ua_header.as_deref(),
+        cookie_header.as_deref(),
+    );
+    if policy.read {
+        if let Some(dir) = cache_dir.as_deref() {
+            if let Some((body, mime)) = image_cache_read(dir, &cache_key, policy.ttl) {
+                return respond_image(request, body, &mime, &policy.cache_control, "hit");
+            }
+        }
     }
 
     let client = if ref_header.is_none() && ua_header.is_none() && cookie_header.is_none() {
@@ -798,13 +823,13 @@ fn handle_img(request: Request, query: &str, ext: &Arc<ExtRuntime>) -> Result<()
         }
     }
 
-    let mime = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty() && value.len() <= 200 && !value.contains(['\r', '\n']))
-        .unwrap_or_else(|| "image/jpeg".to_string());
+    let mime = sanitize_image_mime(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("image/jpeg"),
+    );
 
     // 边读边限长：不能先 `bytes()` 把超大响应整个读进内存。
     let mut body = Vec::new();
@@ -831,7 +856,24 @@ fn handle_img(request: Request, query: &str, ext: &Arc<ExtRuntime>) -> Result<()
         return respond_text(request, 502, "image too large", "text/plain; charset=utf-8");
     }
 
-    respond_image(request, body, &mime)
+    let cache_status = if policy.write {
+        match cache_dir.as_deref() {
+            Some(dir) => {
+                image_cache_write(dir, &cache_key, &body, &mime);
+                "miss"
+            }
+            None => "bypass",
+        }
+    } else {
+        "bypass"
+    };
+    respond_image(
+        request,
+        body,
+        &mime,
+        &policy.cache_control,
+        cache_status,
+    )
 }
 
 /// 京东/豆瓣等防盗链头的最小实现：把 `url@Referer=...@User-Agent=...` 拆成 URL + 请求头。
@@ -978,6 +1020,173 @@ fn build_image_client(
         .map_err(|e| format!("create image client failed: {e}"))
 }
 
+#[derive(Debug, Clone)]
+struct ImageCachePolicy {
+    read: bool,
+    write: bool,
+    ttl: Duration,
+    cache_control: String,
+}
+
+fn sanitize_image_mime(raw: &str) -> String {
+    let mime = raw.trim();
+    if !mime.is_empty() && mime.len() <= 200 && !mime.contains(['\r', '\n']) {
+        mime.to_string()
+    } else {
+        "application/octet-stream".to_string()
+    }
+}
+
+fn image_cache_policy(params: &HashMap<String, String>) -> ImageCachePolicy {
+    let mode = params
+        .get("cache")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "auto".to_string());
+    let ttl_secs = params
+        .get("ttl")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(IMG_CACHE_TTL_DEFAULT_SECS)
+        .clamp(IMG_CACHE_TTL_MIN_SECS, IMG_CACHE_TTL_MAX_SECS);
+    let ttl = Duration::from_secs(ttl_secs);
+    match mode.as_str() {
+        "no-store" => ImageCachePolicy {
+            read: false,
+            write: false,
+            ttl,
+            cache_control: "no-store".to_string(),
+        },
+        "refresh" => ImageCachePolicy {
+            read: false,
+            write: true,
+            ttl,
+            cache_control: format!("public, max-age={ttl_secs}"),
+        },
+        _ => ImageCachePolicy {
+            read: true,
+            write: true,
+            ttl,
+            cache_control: format!("public, max-age={ttl_secs}"),
+        },
+    }
+}
+
+/// 缓存键包含 URL 与生效请求头（Cookie / Referer / UA），避免不同插件登录态串图。
+fn image_cache_key(
+    fetch_url: &str,
+    referer: Option<&str>,
+    user_agent: Option<&str>,
+    cookie: Option<&str>,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(fetch_url.as_bytes());
+    hasher.update([0]);
+    hasher.update(referer.unwrap_or("").as_bytes());
+    hasher.update([0]);
+    hasher.update(user_agent.unwrap_or(IMG_UA).as_bytes());
+    hasher.update([0]);
+    hasher.update(cookie.unwrap_or("").as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn write_image_cache_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        IMG_CACHE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, bytes).map_err(|err| err.to_string())?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(first) => {
+            // Windows 上目标已存在时 rename 会失败：删除旧文件再重试一次。
+            if std::fs::remove_file(path).is_ok() && std::fs::rename(&tmp, path).is_ok() {
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(&tmp);
+            Err(first.to_string())
+        }
+    }
+}
+
+fn image_cache_read(dir: &Path, key: &str, ttl: Duration) -> Option<(Vec<u8>, String)> {
+    let data_path = dir.join(format!("{key}.bin"));
+    let meta_path = dir.join(format!("{key}.meta"));
+    let meta = std::fs::metadata(&data_path).ok()?;
+    let modified = meta.modified().ok()?;
+    let age = SystemTime::now().duration_since(modified).ok()?;
+    if age > ttl {
+        return None;
+    }
+    if meta.len() == 0 || meta.len() as usize > MAX_RESPONSE_BYTES {
+        return None;
+    }
+    let body = std::fs::read(&data_path).ok()?;
+    if body.is_empty() || body.len() > MAX_RESPONSE_BYTES {
+        return None;
+    }
+    let mime = std::fs::read_to_string(&meta_path)
+        .map(|text| sanitize_image_mime(&text))
+        .unwrap_or_else(|_| "image/jpeg".to_string());
+    Some((body, mime))
+}
+
+fn prune_image_cache(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
+    let mut total: u64 = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("bin") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        total = total.saturating_add(meta.len());
+        files.push((
+            path,
+            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            meta.len(),
+        ));
+    }
+    if files.len() <= IMG_CACHE_MAX_FILES && total <= IMG_CACHE_MAX_BYTES {
+        return;
+    }
+    files.sort_by_key(|(_, modified, _)| *modified);
+    let target_files = IMG_CACHE_MAX_FILES * 3 / 4;
+    let target_bytes = IMG_CACHE_MAX_BYTES * 3 / 4;
+    let mut remaining = files.len();
+    for (path, _, len) in files {
+        if remaining <= target_files && total <= target_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+            remaining = remaining.saturating_sub(1);
+            let _ = std::fs::remove_file(path.with_extension("meta"));
+        }
+    }
+}
+
+fn image_cache_write(dir: &Path, key: &str, body: &[u8], mime: &str) {
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let data_path = dir.join(format!("{key}.bin"));
+    let meta_path = dir.join(format!("{key}.meta"));
+    if write_image_cache_file(&data_path, body).is_err() {
+        return;
+    }
+    let mime = sanitize_image_mime(mime);
+    let _ = write_image_cache_file(&meta_path, mime.as_bytes());
+    prune_image_cache(dir);
+}
+
 /// 图片代理域名白名单：douban.com / doubanio.com 及其子域。
 fn is_allowed_image_url(url: &str) -> bool {
     let rest = match url
@@ -1005,15 +1214,24 @@ fn is_allowed_image_url(url: &str) -> bool {
         || host.ends_with(".doubanio.com")
 }
 
-fn respond_image(request: Request, body: Vec<u8>, mime: &str) -> Result<(), String> {
+fn respond_image(
+    request: Request,
+    body: Vec<u8>,
+    mime: &str,
+    cache_control: &str,
+    cache_status: &str,
+) -> Result<(), String> {
     let content_type = Header::from_bytes(&b"Content-Type"[..], mime.as_bytes())
         .map_err(|_| "invalid content-type header".to_string())?;
-    let cache_control = Header::from_bytes(&b"Cache-Control"[..], IMG_CACHE_CONTROL.as_bytes())
+    let cache_control = Header::from_bytes(&b"Cache-Control"[..], cache_control.as_bytes())
         .map_err(|_| "invalid cache-control header".to_string())?;
+    let cache_header = Header::from_bytes(&b"X-VBox-Image-Cache"[..], cache_status.as_bytes())
+        .map_err(|_| "invalid image cache header".to_string())?;
     let response = Response::from_data(body)
         .with_status_code(StatusCode(200))
         .with_header(content_type)
-        .with_header(cache_control);
+        .with_header(cache_control)
+        .with_header(cache_header);
     request
         .respond(response)
         .map_err(|e| format!("write response failed: {e}"))
@@ -1592,6 +1810,60 @@ mod tests {
             }
         });
         (port, handle)
+    }
+
+    #[test]
+    fn img_cache_policy_parses_modes_and_ttl() {
+        let mut params = HashMap::new();
+        let auto = image_cache_policy(&params);
+        assert!(auto.read && auto.write);
+        assert_eq!(auto.ttl, Duration::from_secs(86400));
+        assert_eq!(auto.cache_control, "public, max-age=86400");
+
+        params.insert("cache".to_string(), "refresh".to_string());
+        params.insert("ttl".to_string(), "9999999".to_string());
+        let refresh = image_cache_policy(&params);
+        assert!(!refresh.read && refresh.write);
+        assert_eq!(refresh.ttl, Duration::from_secs(IMG_CACHE_TTL_MAX_SECS));
+        assert_eq!(refresh.cache_control, "public, max-age=604800");
+
+        params.insert("cache".to_string(), "no-store".to_string());
+        let no_store = image_cache_policy(&params);
+        assert!(!no_store.read && !no_store.write);
+        assert_eq!(no_store.cache_control, "no-store");
+    }
+
+    #[test]
+    fn img_cache_key_isolates_headers_and_cache_roundtrips() {
+        let key_a = image_cache_key(
+            "https://img.example.com/a.jpg",
+            Some("https://ref.example.com/"),
+            Some("UA"),
+            Some("sid=a"),
+        );
+        let key_b = image_cache_key(
+            "https://img.example.com/a.jpg",
+            Some("https://ref.example.com/"),
+            Some("UA"),
+            Some("sid=b"),
+        );
+        assert_ne!(key_a, key_b);
+        assert_eq!(key_a.len(), 64);
+
+        let dir = std::env::temp_dir().join(format!(
+            "vbox-local-image-cache-{}-{}",
+            std::process::id(),
+            TEST_SEQ.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        image_cache_write(&dir, &key_a, b"jpeg-bytes", "image/jpeg");
+        let (body, mime) = image_cache_read(&dir, &key_a, Duration::from_secs(60)).expect("hit");
+        assert_eq!(body, b"jpeg-bytes");
+        assert_eq!(mime, "image/jpeg");
+        assert!(image_cache_read(&dir, &key_b, Duration::from_secs(60)).is_none());
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(image_cache_read(&dir, &key_a, Duration::from_millis(1)).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

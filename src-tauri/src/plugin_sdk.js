@@ -9,7 +9,7 @@
     pluginId: '',
     name: '',
     version: '',
-    sdkVersion: '1.0.0',
+    sdkVersion: '1.1.0',
     hostVersion: '',
     isDev: false,
     permissions: [],
@@ -21,6 +21,7 @@
   var downloadListeners = new Set()
   var playerHandles = new Map()
   var controlsHandles = new Map()
+  var trackListeners = new Set()
   var pendingPlayerEvents = new Map()
   var controlsActivityBound = false
   var controlsActivityHandlers = null
@@ -32,15 +33,19 @@
     'net',
     'crypto',
     'media.image',
+    'media.prefetch',
     'media.stream',
     'player.overlay',
     'player.embed',
     'player.controls',
+    'player.surface',
+    'player.tracks',
     'danmaku',
     'download',
     'filters',
     'storage',
     'auth.login',
+    'files.pick',
     'ui',
     'log',
     'theme',
@@ -150,6 +155,10 @@
     }
     if (name === 'player-controls') {
       handlePlayerControlsEvent(payload || {})
+      return
+    }
+    if (name === 'player-tracks') {
+      handlePlayerTracksEvent(payload || {})
       return
     }
     if (name === 'download') {
@@ -346,9 +355,127 @@
     }
   }
 
+  function normalizeMediaAccessOptions(input) {
+    var src = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
+    var out = {}
+    if (hasOwnKey(src, 'cache') && src.cache !== undefined) out.cache = String(src.cache)
+    if (hasOwnKey(src, 'ttlSec') && src.ttlSec !== undefined) out.ttlSec = Number(src.ttlSec)
+    return out
+  }
+
+  function normalizeMediaPrefetchOptions(input) {
+    var src = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
+    var out = { load: src.load !== false }
+    if (hasOwnKey(src, 'cache') && src.cache !== undefined) out.cache = String(src.cache)
+    if (hasOwnKey(src, 'ttlSec') && src.ttlSec !== undefined) out.ttlSec = Number(src.ttlSec)
+    if (hasOwnKey(src, 'concurrency') && src.concurrency !== undefined) out.concurrency = Number(src.concurrency)
+    return out
+  }
+
+  function prefetchLoadImages(urls, concurrency) {
+    return new Promise(function (resolve) {
+      if (!urls.length) {
+        resolve({ loaded: 0, failed: 0 })
+        return
+      }
+      if (typeof Image === 'undefined') {
+        resolve({ loaded: 0, failed: urls.length })
+        return
+      }
+      var limit = Math.min(16, Math.max(1, Math.floor(concurrency || 6)))
+      var next = 0
+      var active = 0
+      var loaded = 0
+      var failed = 0
+      function loadOne(url) {
+        return new Promise(function (done) {
+          var img = new Image()
+          var settled = false
+          var timer = setTimeout(function () {
+            finish(false)
+          }, 15000)
+          function finish(ok) {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            img.onload = null
+            img.onerror = null
+            done(ok)
+          }
+          img.onload = function () {
+            finish(true)
+          }
+          img.onerror = function () {
+            finish(false)
+          }
+          try {
+            if ('decoding' in img) img.decoding = 'async'
+            img.src = url
+          } catch (error) {
+            finish(false)
+          }
+        })
+      }
+      function run() {
+        if (active === 0 && next >= urls.length) {
+          resolve({ loaded: loaded, failed: failed })
+          return
+        }
+        while (active < limit && next < urls.length) {
+          var url = urls[next++]
+          active += 1
+          loadOne(url).then(function (ok) {
+            active -= 1
+            if (ok) loaded += 1
+            else failed += 1
+            run()
+          })
+        }
+      }
+      run()
+    })
+  }
+
   var media = {
-    image: function (source) {
-      return rpc('media.image', { source: normalizeMediaSource(source) })
+    image: function (source, options) {
+      if (!supports('media.image')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 media.image'))
+      }
+      return rpc('media.image', {
+        source: normalizeMediaSource(source),
+        options: normalizeMediaAccessOptions(options || {}),
+      })
+    },
+    /**
+     * 批量把远程图片解析成宿主代理地址，并在默认情况下用 Image 并行预热浏览器缓存
+     * （协调并发 1-16，默认 6）；宿主磁盘缓存策略由 cache / ttlSec 控制。
+     */
+    prefetch: function (sources, options) {
+      if (!supports('media.prefetch')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 media.prefetch'))
+      }
+      if (!Array.isArray(sources)) {
+        return Promise.reject(rpcError('E_INVALID_ARGUMENT', 'media.prefetch 需要 sources 数组'))
+      }
+      if (sources.length > 64) {
+        return Promise.reject(rpcError('E_INVALID_ARGUMENT', 'media.prefetch 单次最多 64 张图片'))
+      }
+      var opts = normalizeMediaPrefetchOptions(options || {})
+      var rpcOptions = {}
+      if (hasOwnKey(opts, 'cache')) rpcOptions.cache = opts.cache
+      if (hasOwnKey(opts, 'ttlSec')) rpcOptions.ttlSec = opts.ttlSec
+      return rpc('media.prefetch', {
+        sources: sources.map(function (item) {
+          return normalizeMediaSource(item)
+        }),
+        options: rpcOptions,
+      }).then(function (result) {
+        var urls = result && Array.isArray(result.urls) ? result.urls.map(String) : []
+        if (opts.load === false) return { urls: urls, loaded: 0, failed: 0 }
+        return prefetchLoadImages(urls, opts.concurrency).then(function (stats) {
+          return { urls: urls, loaded: stats.loaded, failed: stats.failed }
+        })
+      })
     },
     stream: function (source) {
       if (!supports('media.stream')) {
@@ -810,43 +937,233 @@
     },
   }
 
+  /* ---------------- 轨道（player.tracks） ---------------- */
+
+  function normalizeTrackItem(value) {
+    if (!value || typeof value !== 'object') return null
+    var id = value.id === undefined || value.id === null ? '' : String(value.id)
+    if (!id) return null
+    var track = {
+      id: id,
+      label: typeof value.label === 'string' && value.label ? value.label : '轨道 ' + id,
+      external: Boolean(value.external),
+    }
+    if (typeof value.lang === 'string' && value.lang) track.lang = value.lang
+    if (typeof value.codec === 'string' && value.codec) track.codec = value.codec
+    return track
+  }
+
+  function normalizePlayerTracksSnapshot(value) {
+    var src = value && typeof value === 'object' ? value : {}
+    return {
+      audioTracks: (Array.isArray(src.audioTracks) ? src.audioTracks : [])
+        .map(normalizeTrackItem)
+        .filter(function (item) { return item !== null }),
+      subtitleTracks: (Array.isArray(src.subtitleTracks) ? src.subtitleTracks : [])
+        .map(normalizeTrackItem)
+        .filter(function (item) { return item !== null }),
+      activeAudioId:
+        typeof src.activeAudioId === 'string' && src.activeAudioId ? src.activeAudioId : 'no',
+      activeSubtitleId:
+        typeof src.activeSubtitleId === 'string' && src.activeSubtitleId
+          ? src.activeSubtitleId
+          : 'no',
+    }
+  }
+
+  function handlePlayerTracksEvent(payload) {
+    var snapshot = normalizePlayerTracksSnapshot(payload)
+    trackListeners.forEach(function (listener) {
+      try {
+        listener(snapshot)
+      } catch (error) {
+        report('error', ['player tracks listener error: ' + error])
+      }
+    })
+  }
+
+  function requireTracksCapability() {
+    if (!supports('player.tracks')) {
+      throw rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.tracks')
+    }
+  }
+
+  function copyPickedFile(value) {
+    if (!value || typeof value !== 'object') return null
+    var path = typeof value.path === 'string' ? value.path : ''
+    if (!path) return null
+    var out = {
+      path: path,
+      name: typeof value.name === 'string' && value.name ? value.name : path,
+    }
+    if (typeof value.size === 'number' && isFinite(value.size)) out.size = value.size
+    return out
+  }
+
+  var playerTracks = {
+    get: function () {
+      if (!supports('player.tracks')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.tracks'))
+      }
+      return rpc('player.tracks.get', {}).then(normalizePlayerTracksSnapshot)
+    },
+    setAudio: function (id) {
+      if (!supports('player.tracks')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.tracks'))
+      }
+      return rpc('player.tracks.setAudio', { id: String(id) }).then(function () {})
+    },
+    setSubtitle: function (id) {
+      if (!supports('player.tracks')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.tracks'))
+      }
+      return rpc('player.tracks.setSubtitle', { id: String(id) }).then(function () {})
+    },
+    /** 打开宿主原生字幕选择框并加载到当前插件播放；取消返回 null */
+    pickSubtitle: function () {
+      if (!supports('player.tracks')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.tracks'))
+      }
+      return rpc('player.tracks.pickSubtitle', {}).then(copyPickedFile)
+    },
+    /** 加载本会话通过宿主文件选择器选过的本地字幕文件 */
+    addSubtitle: function (path) {
+      if (!supports('player.tracks')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.tracks'))
+      }
+      return rpc('player.tracks.addSubtitle', { path: String(path || '') }).then(function () {})
+    },
+    onChange: function (listener) {
+      requireTracksCapability()
+      if (typeof listener !== 'function') {
+        throw rpcError('E_INVALID_ARGUMENT', 'listener 必须是函数')
+      }
+      trackListeners.add(listener)
+      return function () {
+        trackListeners.delete(listener)
+      }
+    },
+  }
+
+  /* ---------------- 统一文件选择（files.pick） ---------------- */
+
+  function normalizeFilePickOptions(input, multiple) {
+    var src = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
+    var out = { multiple: Boolean(multiple) }
+    if (typeof src.title === 'string') out.title = src.title
+    if (Array.isArray(src.filters)) {
+      out.filters = src.filters.map(function (item) {
+        var row = item && typeof item === 'object' ? item : {}
+        return {
+          name: String(row.name || ''),
+          extensions: Array.isArray(row.extensions)
+            ? row.extensions.filter(function (ext) { return typeof ext === 'string' })
+            : [],
+        }
+      })
+    }
+    return out
+  }
+
+  var files = {
+    pick: function (options) {
+      if (!supports('files.pick')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 files.pick'))
+      }
+      return rpc('files.pick', { options: normalizeFilePickOptions(options, false) }).then(
+        copyPickedFile,
+      )
+    },
+    pickMultiple: function (options) {
+      if (!supports('files.pick')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 files.pick'))
+      }
+      return rpc('files.pickMultiple', { options: normalizeFilePickOptions(options, true) }).then(
+        function (result) {
+          return (Array.isArray(result) ? result : [])
+            .map(copyPickedFile)
+            .filter(function (item) { return item !== null })
+        },
+      )
+    },
+  }
+
+  function normalizePlaySource(source) {
+    var value = source || {}
+    if (!value.url) throw rpcError('E_INVALID_ARGUMENT', '缺少 source.url')
+    var resolvedUrl = String(value.url)
+    try {
+      resolvedUrl = new URL(resolvedUrl, document.baseURI).href
+    } catch (error) {
+      /* 无法解析时交给宿主校验并报错 */
+    }
+    var subtitles = []
+    if (Array.isArray(value.subtitles)) {
+      value.subtitles.forEach(function (item) {
+        if (!item || typeof item !== 'object') return
+        var url = typeof item.url === 'string' ? item.url : ''
+        if (!url) return
+        var track = { url: url }
+        if (typeof item.title === 'string' && item.title) track.title = item.title
+        if (typeof item.lang === 'string' && item.lang) track.lang = item.lang
+        subtitles.push(track)
+      })
+    }
+    return {
+      url: resolvedUrl,
+      headers: value.headers || undefined,
+      referer: value.referer || undefined,
+      userAgent: value.userAgent || undefined,
+      title: value.title || undefined,
+      decryptKey: typeof value.decryptKey === 'string' ? value.decryptKey : undefined,
+      startSec: value.startSec === undefined ? 0 : Number(value.startSec) || 0,
+      subtitles: subtitles,
+    }
+  }
+
+  function normalizePlayOptions(options, dropElement) {
+    var out = {}
+    if (!options || typeof options !== 'object') return out
+    Object.keys(options).forEach(function (key) {
+      if (dropElement && key === 'element') return
+      out[key] = options[key]
+    })
+    return out
+  }
+
+  function normalizeSurfaceOptions(options) {
+    var src = options && typeof options === 'object' ? options : {}
+    var out = {}
+    if (hasOwnKey(src, 'fit') && src.fit !== undefined) out.fit = String(src.fit)
+    if (hasOwnKey(src, 'muted') && src.muted !== undefined) out.muted = Boolean(src.muted)
+    if (hasOwnKey(src, 'volume') && src.volume !== undefined) out.volume = Number(src.volume)
+    if (hasOwnKey(src, 'autoPause') && src.autoPause !== undefined) {
+      out.autoPause = Boolean(src.autoPause)
+    }
+    return out
+  }
+
   var player = {
     play: function (source, options) {
-      var value = source || {}
-      if (!value.url) return Promise.reject(rpcError('E_INVALID_ARGUMENT', '缺少 source.url'))
-      var resolvedUrl = String(value.url)
+      var normalized
       try {
-        resolvedUrl = new URL(resolvedUrl, document.baseURI).href
+        normalized = normalizePlaySource(source)
       } catch (error) {
-        /* 无法解析时交给宿主校验并报错 */
+        return Promise.reject(error)
       }
       var element = options && options.element
       if (element !== undefined && element !== null && (typeof element !== 'object' || element.nodeType !== 1)) {
         return Promise.reject(rpcError('E_INVALID_ARGUMENT', 'player.play 的 options.element 必须是 DOM 元素'))
       }
-      var payloadOptions = {}
+      var payloadOptions = normalizePlayOptions(options, true)
       var rect = null
-      if (options && typeof options === 'object') {
-        Object.keys(options).forEach(function (key) {
-          if (key !== 'element') payloadOptions[key] = options[key]
-        })
-      }
       if (element) {
         rect = measureElement(element)
         payloadOptions.embedded = true
         payloadOptions.rect = rect
       }
       return rpc('player.play', {
-        source: {
-          url: resolvedUrl,
-          headers: value.headers || undefined,
-          referer: value.referer || undefined,
-          userAgent: value.userAgent || undefined,
-          title: value.title || undefined,
-          decryptKey: typeof value.decryptKey === 'string' ? value.decryptKey : undefined,
-          startSec: value.startSec === undefined ? 0 : Number(value.startSec) || 0,
-          subtitles: Array.isArray(value.subtitles) ? value.subtitles : [],
-        },
+        source: normalized,
         options: payloadOptions,
       }).then(function (result) {
         var tracker = element ? createRectTracker(element, result.handleId, rect) : null
@@ -857,9 +1174,82 @@
       if (!supports('player.surface')) {
         return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.surface'))
       }
-      return rpc('player.mount', { source: source, options: options || {} })
+      if (!element || typeof element !== 'object' || element.nodeType !== 1) {
+        return Promise.reject(rpcError('E_INVALID_ARGUMENT', 'player.mount 需要 DOM 元素作为表面槽位'))
+      }
+      var normalized
+      try {
+        normalized = normalizePlaySource(source)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+      var rect = measureElement(element)
+      return rpc('player.mount', {
+        source: normalized,
+        options: normalizeSurfaceOptions(options || {}),
+        rect: rect,
+      }).then(function (result) {
+        var handleId = result && result.handleId
+        var surfaceId = result && result.surfaceId
+        if (!handleId || !surfaceId) throw rpcError('E_INTERNAL', '宿主未返回播放器表面 id')
+        var tracker = createRectTracker(element, handleId, rect)
+        var handle = createPlayerHandle(handleId, result.state || 'opening', tracker)
+        var destroyed = false
+        function rejectDestroyed() {
+          return Promise.reject(rpcError('E_PLAYER', '播放器表面句柄已销毁'))
+        }
+        function wrap(name) {
+          var original = handle[name]
+          handle[name] = function () {
+            if (destroyed) return rejectDestroyed()
+            return original.apply(handle, arguments)
+          }
+        }
+        ;['play', 'pause', 'toggle', 'seek', 'setVolume', 'setMuted', 'stop', 'on'].forEach(wrap)
+        handle.setFit = function (fit) {
+          if (destroyed) return rejectDestroyed()
+          if (fit !== 'contain' && fit !== 'cover') {
+            return Promise.reject(rpcError('E_INVALID_ARGUMENT', 'fit 只能是 contain 或 cover'))
+          }
+          return rpc('player.surface.setFit', { surfaceId: surfaceId, fit: fit }).then(function () {})
+        }
+        handle.setSource = function (nextSource) {
+          if (destroyed) return rejectDestroyed()
+          var next
+          try {
+            next = normalizePlaySource(nextSource)
+          } catch (error) {
+            return Promise.reject(error)
+          }
+          return rpc('player.surface.setSource', {
+            surfaceId: surfaceId,
+            source: next,
+          }).then(function () {})
+        }
+        handle.destroy = function () {
+          if (destroyed) return Promise.resolve()
+          destroyed = true
+          if (tracker) tracker.stop()
+          if (typeof cancelFreeze === 'function') cancelFreeze()
+          var record = playerHandles.get(handleId)
+          if (record) {
+            record.listeners.state.clear()
+            record.listeners.progress.clear()
+            record.listeners.ended.clear()
+            record.listeners.error.clear()
+            playerHandles.delete(handleId)
+          }
+          handle.state = 'idle'
+          return rpc('player.surface.destroy', { surfaceId: surfaceId }).then(
+            function () {},
+            function () {},
+          )
+        }
+        return handle
+      })
     },
     controls: playerControls,
+    tracks: playerTracks,
   }
 
   var download = {
@@ -1027,7 +1417,7 @@
     id: boot.pluginId || '',
     name: boot.name || '',
     version: boot.version || '',
-    sdkVersion: boot.sdkVersion || '1.0.0',
+    sdkVersion: boot.sdkVersion || '1.1.0',
     hostVersion: boot.hostVersion || '',
     isDev: Boolean(boot.isDev),
   })
@@ -1051,6 +1441,7 @@
       filters: filters,
       storage: storage,
       auth: auth,
+      files: files,
       supports: supports,
     }),
     writable: false,

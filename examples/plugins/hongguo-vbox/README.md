@@ -57,7 +57,7 @@ VBox 应用型插件，插件 id：`com.example.hongguo-vbox`。提供与 VBox �
 - `*.qznovelvod.com`：最终媒体播放地址所在 CDN 主机（不同清晰度分布在不同 `v5-*.qznovelvod.com` 子域，使用子域通配；仅匹配子域，不匹配裸域）。
 - `*.byteimg.com`、`*.fqnovelpic.com`、`*.douyinpic.com`、`*.pstatp.com`：封面 / 头像图床子域通配，仅用于 `media.image` / 图片代理，不匹配裸域。
 
-`player.surface` 仍为规划能力，本插件不调用；`vbox.filters` 仅在宿主实现且已安装滤镜包时提供可用项，缺失时显示空态；`vbox.crypto` 为无权限 SDK 能力。
+`player.surface`、`player.tracks`、`media.prefetch`、`files.pick` 均已由宿主 SDK 1.1.0 实现，本插件当前按需使用 `player.embed` / `player.controls` / `danmaku` / `media.image` / `filters` / `crypto`；`vbox.filters` 仅在宿主实现且已安装滤镜包时提供可用项，缺失时显示空态。
 
 ## 开发与构建
 

@@ -8,7 +8,9 @@ import type {
   AppPluginOverview,
   AppPluginPreview,
   ExtDevSessionInfo,
+  ExtFilePickOptions,
   ExtNetResponse,
+  ExtPickedFile,
   ExtSessionInfo,
   ExtStorageResult,
   CachePlay,
@@ -565,6 +567,11 @@ export function extMediaStreamRelease(sid: string, token: string) {
   return invoke<void>('ext_media_stream_release', { sid, token })
 }
 
+// 打开原生文件选择框（插件统一文件选择）；取消返回空数组
+export function extPickFiles(options?: ExtFilePickOptions) {
+  return invoke<ExtPickedFile[]>('ext_pick_files', { options: options ?? {} })
+}
+
 /** 查询插件登录态（仅返回是否登录） */
 export function extAuthStatus(sid: string) {
   return invoke<{ loggedIn: boolean }>('ext_auth_status', { sid })
@@ -587,6 +594,10 @@ export function playerSetRect(rect: { x: number; y: number; width: number; heigh
     width: rect.width,
     height: rect.height,
   })
+}
+// 设置原生画面填充方式：contain（完整显示）/ cover（铺满并裁切）
+export function playerSetFit(fit: 'contain' | 'cover') {
+  return invoke<void>('player_set_fit', { fit })
 }
 // 显示/隐藏原生视频窗口
 export function playerSetVisible(visible: boolean) {

@@ -1321,6 +1321,24 @@ export interface AppPluginOverview {
   plugins: AppPluginInfo[]
 }
 
+/** 插件文件选择器返回的本地文件（仅由宿主原生文件对话框产生） */
+export interface ExtPickedFile {
+  path: string
+  name: string
+  size: number
+}
+
+export interface ExtFileFilter {
+  name: string
+  extensions: string[]
+}
+
+export interface ExtFilePickOptions {
+  title?: string
+  filters?: ExtFileFilter[]
+  multiple?: boolean
+}
+
 /** 运行时打开的插件会话（已安装插件或开发插件） */
 export interface ExtSessionInfo {
   sessionId: string

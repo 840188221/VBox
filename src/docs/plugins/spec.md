@@ -1,6 +1,6 @@
-# VBox 应用型插件规范 v1.0
+# VBox 应用型插件规范 v1.1（SDK 1.1.0）
 
-> 状态：规范 v1.0；插件管理、运行时与开发者模式已实现。本文描述 VBox 应用型插件的目标契约；标有「规划」的能力会在后续宿主版本提供，插件调用前必须用 `vbox.supports()` 检测。VBox 现有的滤镜资源包（`<app_data_dir>/plugins/` 下的 GLSL / lavfi 包）是另一套机制，不受本文影响。
+> 状态：规范 v1.1；插件管理、运行时、开发者模式与本文列出的全部能力均已实现。插件调用能力前仍必须用 `vbox.supports()` 检测并准备降级。VBox 现有的滤镜资源包（`<app_data_dir>/plugins/` 下的 GLSL / lavfi 包）是另一套机制，不受本文影响。
 
 ## 1. 定位与设计原则
 
@@ -235,12 +235,13 @@ form-action 'none';
 | 权限 | 解锁的能力 | 说明 |
 | --- | --- | --- |
 | `net` | `vbox.net.*`，以及 `media` / `player` / `download` / `filters` 中需要访问的 URL | 仍受 `net` 白名单约束 |
-| `media` | `vbox.media.image`、`vbox.media.stream` | 图片 / 预览流代理 |
-| `player` | `vbox.player.play`（含 `element` 内嵌模式）、`vbox.player.mount` | 原生播放；single-player，接管现有播放 |
+| `media` | `vbox.media.image`、`vbox.media.prefetch`、`vbox.media.stream` | 图片 / 预览流代理 |
+| `player` | `vbox.player.play`（含 `element` 内嵌模式）、`vbox.player.mount`、`vbox.player.tracks` | 原生播放；single-player，接管现有播放 |
 | `download` | `vbox.download.*` | 下载队列 |
 | `filters` | `vbox.filters.*` | 只对已安装滤镜包做选择，不能注入任意 GLSL / lavfi 字符串 |
 | `storage` | `vbox.storage.*` | 插件私有存储，有配额 |
 | `auth` | `vbox.auth.openLogin` / `status` / `logout` | 已实现 |
+| `files` | `vbox.files.pick` / `pickMultiple` | 宿主原生文件选择框（返回用户明确选择的本地路径） |
 
 - `vbox.ui`、`vbox.log`、`vbox.theme`、`vbox.app`、`vbox.supports()` 不需要权限；但 `openUrl()` 只接受 `http:` / `https:` 链接，且宿主可以在非用户手势时拒绝。
 - 权限在**安装或更新时**由用户确认；安装确认页必须逐项列出权限和对应能力、白名单主机列表、插件 `name`、`id`、`version`、作者。更新如果新增了权限或放宽了 `net` 白名单，必须重新确认；去掉权限/收紧白名单则直接生效。
@@ -253,26 +254,29 @@ form-action 'none';
 
 - `vbox.app.sdkVersion` 是宿主 SDK 版本；插件清单的 `sdk` 范围必须包含它。
 - `vbox.supports(capability)` 返回宿主是否实现了某能力。它**不**检查权限；调用是否被允许仍以安装时授予的权限为准。
-- 当前 v1.0 目标状态：
+- 当前 SDK 1.1.0 状态：
 
 | 能力 | `supports` 键 | 状态 | 权限 |
 | --- | --- | --- | --- |
 | 网络请求 | `net` | 首期 | `net` |
 | 同步加密原语 | `crypto` | 已实现 | 无（纯本地计算） |
 | 图片代理 | `media.image` | 首期 | `media` |
+| 图片批量预取 / 缓存策略 | `media.prefetch` | 已实现 | `media` |
 | 视频预览流代理 | `media.stream` | 已实现 | `media` |
 | 播放覆盖层 | `player.overlay` | 首期 | `player` |
 | 内嵌元素播放 | `player.embed` | 首期 | `player` |
 | 宿主播放器控制条 | `player.controls` | 已实现 | `player`（启用 `enhance` 还需 `filters`） |
 | 弹幕叠加层 | `danmaku` | 已实现 | `player` |
-| 内嵌 mpv 表面 | `player.surface` | 规划 v1.1 | `player` |
+| 内嵌 mpv 表面 | `player.surface` | 已实现 | `player` |
+| 字幕 / 音轨轨道 | `player.tracks` | 已实现 | `player` |
 | 下载 | `download` | 首期 | `download` |
 | 滤镜 | `filters` | 已实现 | `filters` |
 | 存储 | `storage` | 首期 | `storage` |
 | 登录窗口 | `auth.login` | 已实现 | `auth` |
+| 本地文件选择 | `files.pick` | 已实现 | `files` |
 | 宿主 UI / 日志 / 主题 | `ui`、`log`、`theme` | 首期 | 无 |
 
-当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`player.controls`（宿主渲染 VBox 原版播放器控制条，插件声明按钮与分辨率选项）、`danmaku`（宿主用 `danmaku` 库渲染弹幕叠加层，原生播放器与插件共用）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）、`media.stream`（带登录态的预览流代理，复用 HlsProxy）与 `filters`（插件会话级附加已安装滤镜包，不修改全局设置）；不包含 `player.surface`：需要该能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
+当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`player.controls`（宿主渲染 VBox 原版播放器控制条，插件声明按钮与分辨率选项）、`player.surface`（独立表面句柄：`setFit` / `setSource` / `autoPause` / `destroy`）、`player.tracks`（轨道读取、音轨/字幕切换、本地字幕选择与加载）、`danmaku`（宿主用 `danmaku` 库渲染弹幕叠加层，原生播放器与插件共用）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）、`media.stream`（带登录态的预览流代理，复用 HlsProxy）、`media.prefetch`（批量解析并在插件页内预加载图片，配合宿主磁盘缓存与缓存策略）、`files.pick`（统一原生文件选择器）与 `filters`（插件会话级附加已安装滤镜包，不修改全局设置）。调用前仍应用 `vbox.supports()` 检测能力并准备降级界面。
 
 ### 6.2 错误约定
 
@@ -314,11 +318,13 @@ form-action 'none';
 | 存储配额 | 每插件 5 MB；单值序列化后 ≤ 1 MB；键 1–128 字符，允许字母、数字、`.`、`_`、`-` |
 | 日志参数 | 每次调用序列化后截断到 4 KB |
 | 提示条 | 默认 2500 ms，可设 1500–8000 ms；文本截断到 300 字符 |
-| 图片代理地址有效期 | ≥ 10 分钟 |
+| 图片代理地址有效期 | ≥ 10 分钟；宿主磁盘缓存默认 1 天，可按 `ttlSec` 设 60 秒–7 天，上限 64 MB / 512 文件 |
+| 图片批量预取 | 单次最多 64 张；插件页内预加载并发 1–16（默认 6） |
 | 视频流代理地址有效期 | ≥ 30 分钟（滑动或固定由宿主实现，以 `expiresAt` 为准） |
 | 播放进度事件 | 播放中约每 500 ms 一次 |
 | 下载进度事件 | 每任务最多每秒 2 次，且只在插件 iframe 存活时派发 |
 | 单个 iframe 同时持有的表面 | 1 个（全局同一时间只有一路原生播放） |
+| 字幕 / 音轨轨道 | 轨道来自 mpv `track-list`；本地字幕只允许本会话通过宿主文件选择器选中的路径 |
 
 ## 7. 能力 API
 
@@ -328,7 +334,7 @@ form-action 'none';
 
 ```ts
 vbox.app // { id, name, version, sdkVersion, hostVersion, isDev }
-vbox.supports('player.embed') // boolean；player.surface 为规划能力
+vbox.supports('player.surface') // boolean；当前宿主 SDK 1.1.0
 vbox.log.info('loaded', { count })
 ```
 
@@ -391,6 +397,13 @@ const cover = await vbox.media.image({
 })
 // <img :src="cover" />
 
+// 批量解析并预热缓存：refresh 绕过旧缓存重新拉取，ttlSec 控制缓存时间
+const batch = await vbox.media.prefetch(
+  feed.list.slice(0, 12).map((item) => ({ url: item.cover })),
+  { cache: 'auto', ttlSec: 86400, concurrency: 6 },
+)
+// batch.urls 与输入一一对应；batch.loaded / batch.failed 为预加载计数
+
 // 用于 iframe 里的预览播放
 if (vbox.supports('media.stream')) {
   const stream = await vbox.media.stream({
@@ -402,11 +415,12 @@ if (vbox.supports('media.stream')) {
 }
 ```
 
-- `image()` 返回宿主代理地址，有效期至少 10 分钟；只用于图片（`<img>`、CSS `background-image`），不要用于 `<video>` / `<audio>`。`headers` / `referer` / `userAgent` 用于宿主拉取远程图片。图片域名必须命中插件 `net` 白名单（与 `net.request` 同一套规则），否则宿主代理返回 403；宿主会自动附带该插件隔离 Cookie 容器中的登录态，插件**不能**通过 `headers` 手动设置 `Cookie`（会被忽略）。
+- `image(source, options?)` 返回宿主代理地址，有效期至少 10 分钟；只用于图片（`<img>`、CSS `background-image`），不要用于 `<video>` / `<audio>`。`headers` / `referer` / `userAgent` 用于宿主拉取远程图片。图片域名必须命中插件 `net` 白名单（与 `net.request` 同一套规则），否则宿主代理返回 403；宿主会自动附带该插件隔离 Cookie 容器中的登录态，插件**不能**通过 `headers` 手动设置 `Cookie`（会被忽略）。`options.cache` 支持 `auto`（默认，读/写宿主磁盘缓存）/ `refresh`（绕过旧缓存重拉并覆写）/ `no-store`（不读不写、响应 `no-store`）；`ttlSec` 范围 60–604800，默认 86400（`Cache-Control: public, max-age=...`）。宿主磁盘缓存按 URL + 生效请求头（Referer / UA / Cookie）哈希隔离登录态，上限 64 MB / 512 文件并按时间淘汰；响应带 `X-VBox-Image-Cache: hit|miss|bypass` 便于排查。
+- `prefetch(sources, options?)`（能力键 `media.prefetch`）批量把最多 64 张图片解析成代理地址（返回与输入顺序一致的 `urls`），默认在插件页内用 `Image` 按 `concurrency`（1–16，默认 6）并行加载/解码以预热浏览器缓存；返回 `{ urls, loaded, failed }`，单张加载失败只计入 `failed`。`load: false` 时只解析地址不加载。缓存策略选项与 `image()` 相同。
 - `stream()` 返回 `<video>` 可用的代理地址：宿主代加请求头 / Cookie（来自该插件隔离 Cookie 容器），支持 Range（206）。HLS（`.m3u8`）源复用宿主 HlsProxy，返回 `/hls/...` 地址并改写清单与分片地址；普通直链（mp4 等）返回 `/stream/<token>` 流式转发地址。若 `source.decryptKey` 存在且源为 CENC（AES-128-CTR）加密 MP4，宿主会先拉取并解密到本地缓存，再返回按 Range 提供明文 MP4 的 `/stream/<token>` 地址。源地址必须命中插件 `net` 白名单；HLS 清单里出现的分片主机也必须在白名单内，否则对应分片会被拒绝。把 `stream.url` 直接交给 `<video>` 或 hls.js，不要再拼接原始片源地址。插件可通过 `headers` / `referer` / `userAgent` 补充请求头，但不能手动设置 `Cookie`（会被忽略）。
 - 流代理地址与插件会话签发的令牌绑定（默认 1 小时过期，以 `expiresAt` 为准）；重新调用 `stream()` 获取新地址。离开插件页面或调用 `release()` 后立即失效；`release()` 幂等。一个插件可持有多个独立流令牌。
 - `image()` / `stream()` 只解决跨域与防盗链，不会绕过站点登录：请求会自动带上插件 Cookie 容器中的 Cookie，但站点是否接受由站点决定。
-- 插件若需要在 iframe 内嵌原生 mpv 画面，不要用 `<video>` 模拟；请使用 `player.play(source, { element })`（`player.embed`，已实现）或规划中的 `player.mount()`。
+- 插件若需要在 iframe 内嵌原生 mpv 画面，不要用 `<video>` 模拟；请使用 `player.play(source, { element })`（`player.embed`）或 `player.mount(element, source, options)`（`player.surface`）。
 
 ### 7.4 vbox.player
 
@@ -451,11 +465,11 @@ handle.on('progress', ({ percent }) => updateProgress(percent))
 
 - 传入 `options.element` 时，宿主把原生 mpv 画面画在该元素的位置；元素本身不渲染视频像素，不使用 `<video>`。插件 DOM 通过透明 iframe 叠在画面之上，可以继续显示作者、点赞、进度条等 UI。
 - SDK 在句柄存活期间逐帧测量元素的 `getBoundingClientRect()` 并通过桥接上报；宿主按 iframe 位置换算到宿主窗口坐标，并把矩形限制在 iframe 可见区域内。元素移出视口、隐藏或尺寸为 0 时画面隐藏。
-- 返回的仍是 `VBoxPlaybackHandle`；`muted`、`volume` 在起播后生效。当前内嵌模式保持视频比例在元素矩形内完整显示，不提供 `fit: 'cover'`、`autoPause` 或 `setSource()`；这些由规划中的 `player.surface` 提供。
+- 返回的仍是 `VBoxPlaybackHandle`；`muted`、`volume` 在起播后生效。当前内嵌模式保持视频比例在元素矩形内完整显示，不提供 `fit: 'cover'`、`autoPause` 或 `setSource()`；需要这些能力请用 `player.mount()`（`player.surface`）。
 - 内嵌模式不会自动暂停：由插件在滚动/切换卡片时调用 `pause()`/`stop()` 并起播新句柄。切换前记得停止旧句柄；旧句柄的迟到事件应被插件忽略。内嵌和覆盖层共享同一个全局播放器，互相接管。
 - 该能力需要 `player` 权限；调用前用 `vbox.supports('player.embed')` 判断，不支持时降级为覆盖层播放。
 
-#### 7.4.3 内嵌表面：`vbox.player.mount()`（规划 v1.1）
+#### 7.4.3 内嵌表面：`vbox.player.mount()`（`player.surface`，已实现）
 
 ```ts
 // 信息流：每个卡片有一个占位元素，滚到当前卡片时挂载到它的槽位
@@ -525,6 +539,40 @@ if (vbox.supports('player.controls')) {
 - `update(patch)` 只合并传入字段（浅合并，数组/对象整体替换）；`setHidden(true)` 用于插件打开自己的评论抽屉/全集弹层/表单时让出底部交互区域，关闭后恢复。控制条自身会根据播放状态与鼠标活动自动显隐（暂停/播完时保持可见）。
 - 同一时刻每个插件会话只允许挂载一个控制条，重复 `mount()` 返回 `E_BUSY`；`controls.destroy()` 或 iframe 重载/页面卸载会移除控制条并清理会话滤镜。宿主只在内嵌原生播放进行中显示控制条，覆盖层播放由宿主自己的播放器页面控件接管。
 - 控制条只负责 UI：播放画面仍是 `vbox.player.play(..., { element })` 的内嵌 mpv；`vbox.player.controls` 本身不启动播放。
+
+#### 7.4.6 字幕 / 音轨轨道：`vbox.player.tracks`（`player.tracks`，已实现）
+
+```ts
+if (vbox.supports('player.tracks')) {
+  const tracks = await vbox.player.tracks.get()
+  tracks.audioTracks // [{ id, label, lang?, codec?, external }]
+  tracks.subtitleTracks
+  tracks.activeAudioId // 'no' = 关闭
+  tracks.activeSubtitleId
+
+  await vbox.player.tracks.setAudio('2')
+  await vbox.player.tracks.setSubtitle('no')
+
+  // 直接弹出宿主原生字幕文件选择框并加载（取消返回 null）
+  const picked = await vbox.player.tracks.pickSubtitle()
+  // 或用统一文件选择器选文件后加载（只允许本会话选过的路径）
+  const file = await vbox.files.pick({
+    title: '选择字幕',
+    filters: [{ name: '字幕', extensions: ['srt', 'ass', 'ssa', 'vtt'] }],
+  })
+  if (file) await vbox.player.tracks.addSubtitle(file.path)
+
+  const off = vbox.player.tracks.onChange((snapshot) => {
+    // 轨道列表或当前轨道变化
+  })
+  off()
+}
+```
+
+- `get()` 返回当前本插件原生播放的轨道快照（来自 mpv `track-list`）；插件没有活动原生播放时返回空列表。`setAudio(id)` / `setSubtitle(id)` 切换轨道，`id` 为轨道 id 字符串或 `'no'`；轨道列表已知时切换不存在的 id 返回 `E_NOT_FOUND`；无活动播放返回 `E_PLAYER`。需要 `player` 权限。
+- `pickSubtitle()` 打开宿主原生字幕选择框（`srt/ass/ssa/vtt/sub/sup/smi/lrc/ttml/dfxp`），选中后经 `player_add_subtitle` 加载到当前播放并自动选中新轨；返回 `{ path, name }`，取消返回 `null`。
+- `addSubtitle(path)` 只接受本会话通过 `vbox.files.pick*` 或 `pickSubtitle()` 选择过的路径，否则以 `E_PERMISSION_DENIED` 拒绝，防止插件猜测任意本地文件路径；`iframe` 重载/会话切换会清空白名单。加载失败（文件被删/格式不支持）由宿主报错。
+- `onChange(listener)` 在轨道列表或当前轨道变化时触发，返回取消监听函数。
 
 ### 7.5 vbox.download
 
@@ -676,6 +724,27 @@ async function openVideo(item: FeedItem) {
 }
 ```
 
+### 7.11 vbox.files（files.pick 能力，已实现）
+
+```ts
+if (vbox.supports('files.pick')) {
+  const one = await vbox.files.pick({
+    title: '选择本地字幕',
+    filters: [{ name: '字幕文件', extensions: ['srt', 'ass', 'vtt'] }],
+  })
+  // one: { path, name, size } | null
+  const many = await vbox.files.pickMultiple({
+    title: '选择图片',
+    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+  })
+  // many: VBoxPickedFile[]（取消返回 []）
+}
+```
+
+- 打开宿主原生文件对话框（`rfd`），只返回用户明确选择的普通文件；取消时 `pick()` 返回 `null`，`pickMultiple()` 返回 `[]`。需要 `files` 权限。
+- `title` 最多 80 字符单行文本；`filters` 最多 8 项，每项名称最多 40 字符，`extensions` 最多 16 个（不含点的 1–16 位 ASCII 字母数字，入参中的点/大小写会被规范化）；非法参数返回 `E_INVALID_ARGUMENT`。
+- 返回的路径属于宿主本机文件系统；插件沙箱仍无法直接读取文件内容，只能用需要本地路径的宿主能力（如 `vbox.player.tracks.addSubtitle(path)`，且 `addSubtitle` 另有限定本会话选择白名单）。不要持久化或向第三方泄露路径。
+
 ## 8. 主题与基础样式注入
 
 宿主要求：
@@ -813,7 +882,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 - VBox 现有的「滤镜资源包」位于 `<app_data_dir>/plugins/<id>/plugin.json`（Rust：`src-tauri/src/plugins.rs`），只做清单校验、路径安全、白色名单、体积限制和启用/预设状态，不执行脚本。应用型插件必须使用独立目录（建议 `<app_data_dir>/extensions/<id>/`）、独立状态文件（建议 `extensions.json`）、独立命令前缀（建议 `ext_`），避免与 `plugin_*` 命令和设置页「滤镜」分区冲突。
 - 当前 VBox 的滤镜能力通过 libmpv 的 `glsl-shaders` 与 lavfi 滤镜链实现；`vbox.filters` 只索引这些已安装资源包，不接收任意代码。
 - 宿主播放器控制条 `player.controls` 在插件页挂载 VBox 原版 `components/PlayerControls.vue`（通过 `PluginPlayerControls.vue` 桥接）。原生播放/进度/音量/静音/倍速/全屏和会话滤镜浮层由宿主直接驱动；插件只收到需要自身处理的 `action` 事件并回写声明式配置（`episodes` / `qualities` / `loop` / `danmaku` / `introSec` / `outroSec` / `hidden`）。按钮由 `buttons` 白名单控制，默认使用宿主支持的全部按钮，不改变普通详情页的默认控件。
-- 播放器是单实例单 mpv：现有命令 `player_open` 接收 URL 与请求头，`player_set_rect` 控制覆盖矩形的定位，Windows 用主窗口 HWND 起窗 + 透明 WebView 挖洞露画面，macOS 用子窗口贴合内容视图。`player.embed`（已实现）通过插件页里的占位元素矩形驱动同一套定位：SDK 逐帧测量元素并上报 `player.rect`，宿主把 mpv 的裁剪/挖洞放到背景层，保证 iframe 内的 DOM 覆盖层不会被裁掉；需要小心与页面切换、设置弹层、亚克力窗口、全屏的合成顺序。规划中的 `player.surface` 会把这套机制进一步抽象成独立的表面对象。
+- 播放器是单实例单 mpv：现有命令 `player_open` 接收 URL 与请求头，`player_set_rect` 控制覆盖矩形的定位，`player_set_fit` 控制 contain/cover 填充，Windows 用主窗口 HWND 起窗 + 透明 WebView 挖洞露画面，macOS 用子窗口贴合内容视图。`player.embed` 与 `player.surface` 通过插件页里的占位元素矩形驱动同一套定位：SDK 逐帧测量元素并上报 `player.rect`，宿主把 mpv 的裁剪/挖洞放到背景层，保证 iframe 内的 DOM 覆盖层不会被裁掉；`player.surface` 额外提供 fit/setSource/autoPause 状态机，停止表面后恢复 contain。需要小心与页面切换、设置弹层、亚克力窗口、全屏的合成顺序。
 - 网络请求应复用 VBox 既有 Rust HTTP 栈与代理/证书设置；本地媒体代理可扩展现有 `local_server.rs` 的 Range 文件服务，新增按令牌鉴权、按插件隔离的路由，并设置正确的 CSP 源与 CORS 头；严禁让现有仅按路径访问本地文件的代理路由暴露给插件。
 - 现有 `src-tauri/tauri.conf.json` 的 CSP 与 capabilities 需要为插件 iframe、SDK 桥和受控媒体源单独放行；不要为了插件把主窗口的来源限制整体放开。SDK 注入脚本由宿主从可信协议下发，插件不能伪造宿主侧 CSP。
-- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）、带登录态的预览流代理（`media.stream`）与插件会话滤镜（`filters`）已完成；`player.surface`、仓库签名依次排在后面。
+- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）、带登录态的预览流代理（`media.stream`）、插件会话滤镜（`filters`）、宿主控制条（`player.controls`）、弹幕叠加层（`danmaku`）、独立表面（`player.surface`）、轨道（`player.tracks`）、图片批量预取/缓存（`media.prefetch`）与统一文件选择（`files.pick`）均已完成；宿主 SDK 版本随能力更新递增（当前 1.1.0）。仓库签名排在后面。

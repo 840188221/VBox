@@ -13,7 +13,9 @@ import type {
   AppPluginOverview,
   AppPluginPreview,
   ExtDevSessionInfo,
+  ExtFilePickOptions,
   ExtNetResponse,
+  ExtPickedFile,
   ExtSessionInfo,
   ExtStorageResult,
   CachePlay,
@@ -922,7 +924,7 @@ const DEMO_APP_PLUGIN: AppPluginInfo = {
   id: 'com.vbox.demo.hello',
   name: 'Hello 插件',
   version: '1.0.0',
-  sdk: '^1.0.0',
+  sdk: '^1.1.0',
   entry: 'index.html',
   icon: null,
   description: '演示模式下的示例插件，用于预览插件管理界面。',
@@ -948,7 +950,7 @@ function demoAppPluginOverview(): AppPluginOverview {
   return {
     root: '',
     dataRoot: '',
-    sdkVersion: '1.0.0',
+    sdkVersion: '1.1.0',
     disabled: false,
     lastError: '',
     plugins,
@@ -958,6 +960,12 @@ function demoAppPluginOverview(): AppPluginOverview {
 /** 应用插件总览（浏览器预览为示例数据） */
 export function appPluginOverview(): Promise<AppPluginOverview> {
   return demoMode ? Promise.resolve(demoAppPluginOverview()) : core.extOverview()
+}
+
+/** 宿主统一文件选择器；浏览器预览没有原生文件对话框，返回空数组（视为取消） */
+export async function appPluginPickFiles(options?: ExtFilePickOptions): Promise<ExtPickedFile[]> {
+  if (demoMode) return []
+  return core.extPickFiles(options)
 }
 
 /** 本地安装：浏览器预览没有原生文件选择框 */
@@ -1217,6 +1225,12 @@ export async function playerSetRect(rect: {
 }): Promise<void> {
   if (demoMode) return
   await core.playerSetRect(rect)
+}
+
+/** 设置原生画面填充方式（插件 surface 使用；停止表面后恢复 contain） */
+export async function playerSetFit(fit: 'contain' | 'cover'): Promise<void> {
+  if (demoMode) return
+  await core.playerSetFit(fit)
 }
 
 export async function playerSetVisible(visible: boolean): Promise<void> {
