@@ -40,6 +40,9 @@ const MAX_MANIFEST_BYTES: u64 = 128 * 1024;
 const MAX_ICON_BYTES: u64 = 1024 * 1024;
 const MAX_NAV_ITEMS: usize = 8;
 const MAX_NET_HOSTS: usize = 100;
+const MAX_COOKIE_BRIDGES: usize = 8;
+const MAX_COOKIE_BRIDGE_HOSTS: usize = 16;
+const MAX_COOKIE_BRIDGE_NAMES: usize = 32;
 
 const PERMISSIONS: &[&str] = &["net", "media", "player", "download", "filters", "storage", "auth"];
 
@@ -84,9 +87,33 @@ struct ExtManifest {
     net: Vec<String>,
     #[serde(default)]
     contributes: ExtContributes,
+    /// 登录态 Cookie 的宿主受控桥接规则（需同时声明 `auth` 权限）。
+    #[serde(default)]
+    auth: Option<ExtAuthConfig>,
     /// 仅开发模式使用：本地 Vite 等开发服务器地址。可被 VBox 中登记的地址覆盖。
     #[serde(default)]
     dev: Option<ExtDevConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ExtAuthConfig {
+    #[serde(default)]
+    cookie_bridge: Vec<ExtCookieBridge>,
+}
+
+/// 把 `from` 域下由 `auth.openLogin` 写入宿主隔离容器的 Cookie，
+/// 仅转发给命中 `to` 白名单的目标主机；`names` 为空表示该来源域的全部 Cookie。
+/// 出口始终由宿主注入，插件 JS 无法读取或伪造 Cookie。
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ExtCookieBridge {
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    to: Vec<String>,
+    #[serde(default)]
+    names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -140,6 +167,15 @@ impl Default for ExtNav {
             page: String::new(),
             order: default_nav_order(),
         }
+    }
+}
+
+impl ExtManifest {
+    fn cookie_bridge(&self) -> &[ExtCookieBridge] {
+        self.auth
+            .as_ref()
+            .map(|auth| auth.cookie_bridge.as_slice())
+            .unwrap_or(&[])
     }
 }
 
@@ -315,6 +351,7 @@ impl ExtStore {
         let state = ExtState::load(&state_path);
         let runtime = Arc::new(ExtRuntime::new());
         runtime.set_cookie_roots(data_root.clone(), dev_data_root.clone());
+        runtime.set_media_cache_root(data_dir.join("plugin-media-cache"));
         for entry in &state.dev {
             if entry.path.trim().is_empty() {
                 continue;
@@ -912,6 +949,69 @@ impl PluginCookieJar {
         }
     }
 
+    /// 按清单 `auth.cookieBridge` 把来源域容器中的 Cookie 转发给命中白名单的目标主机。
+    /// Cookie 只在宿主侧读取并写入请求头，绝不经 JS 暴露。
+    fn bridged_header_for(&self, url: &Url, bridges: &[ExtCookieBridge]) -> Option<String> {
+        if bridges.is_empty() {
+            return None;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for rule in bridges {
+            if !net_host_allowed(&rule.to, url) {
+                continue;
+            }
+            let Ok(source) = Url::parse(&format!("https://{}/", rule.from)) else {
+                continue;
+            };
+            let store = lock(&self.store);
+            for (name, value) in store.get_request_values(&source) {
+                let name_text = name.to_string();
+                if !rule.names.is_empty() && !rule.names.iter().any(|n| n == &name_text) {
+                    continue;
+                }
+                if seen.insert(name_text) {
+                    parts.push(format!("{name}={value}"));
+                }
+            }
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("; "))
+        }
+    }
+
+    /// 组合目标主机自身 Cookie 与受控桥接 Cookie（目标域自身 Cookie 优先）。
+    fn request_header(&self, url: &Url, bridges: &[ExtCookieBridge]) -> Option<String> {
+        let own = self.header_for(url);
+        let bridged = self.bridged_header_for(url, bridges);
+        match (own, bridged) {
+            (None, None) => None,
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (Some(a), Some(b)) => {
+                let own_names: HashSet<&str> = a
+                    .split(';')
+                    .filter_map(|part| part.trim().split_once('=').map(|(name, _)| name.trim()))
+                    .collect();
+                let mut merged: Vec<&str> = a
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|part| !part.is_empty())
+                    .collect();
+                for part in b.split(';').map(str::trim).filter(|part| !part.is_empty()) {
+                    if let Some((name, _)) = part.split_once('=') {
+                        if !own_names.contains(name.trim()) {
+                            merged.push(part);
+                        }
+                    }
+                }
+                Some(merged.join("; "))
+            }
+        }
+    }
+
     /// 是否有任何 Cookie（用于判断插件是否已登录）。
     fn is_empty(&self) -> bool {
         lock(&self.store).iter_unexpired().next().is_none()
@@ -1073,6 +1173,19 @@ struct StreamToken {
     headers: Vec<(String, String)>,
     /// true = 走本地 HLS 代理（无需 /stream 转发）；false = 直链需 /stream 转发。
     local_hls: bool,
+    /// CENC 解密后的本地缓存文件；为 Some 时 `/stream` 直接从磁盘按 Range 返回。
+    local_file: Option<PathBuf>,
+}
+
+/// `/stream/<token>` 的上游来源。
+pub enum DirectStreamSource {
+    Remote {
+        url: String,
+        headers: Vec<(String, String)>,
+    },
+    LocalFile {
+        path: PathBuf,
+    },
 }
 
 pub struct ExtRuntime {
@@ -1083,6 +1196,8 @@ pub struct ExtRuntime {
     /// Cookie 容器根目录（正式 / 开发），由 ExtStore 在创建时注入。
     cookie_root: Mutex<Option<PathBuf>>,
     dev_cookie_root: Mutex<Option<PathBuf>>,
+    /// CENC 解密缓存根目录，由 ExtStore 在创建时注入。
+    media_cache_root: Mutex<Option<PathBuf>>,
     /// media.stream 令牌表：hls session id -> 归属 sid + 过期时间。
     stream_tokens: Mutex<HashMap<String, StreamToken>>,
 }
@@ -1096,8 +1211,13 @@ impl ExtRuntime {
             storage_lock: Mutex::new(()),
             cookie_root: Mutex::new(None),
             dev_cookie_root: Mutex::new(None),
+            media_cache_root: Mutex::new(None),
             stream_tokens: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn set_media_cache_root(&self, root: PathBuf) {
+        *lock(&self.media_cache_root) = Some(root);
     }
 
     pub fn set_dev_host_base(&self, base: String) {
@@ -1202,7 +1322,9 @@ impl ExtRuntime {
                 "图片域名不在插件 net 白名单内",
             ));
         }
-        Ok(session.cookie_jar.header_for(&parsed))
+        Ok(session
+            .cookie_jar
+            .request_header(&parsed, session.manifest.cookie_bridge()))
     }
 
     pub fn close_session(&self, session_id: &str) {
@@ -1221,6 +1343,7 @@ impl ExtRuntime {
         url: String,
         headers: Vec<(String, String)>,
         local_hls: bool,
+        local_file: Option<PathBuf>,
     ) {
         lock(&self.stream_tokens).insert(
             id,
@@ -1230,13 +1353,16 @@ impl ExtRuntime {
                 url,
                 headers,
                 local_hls,
+                local_file,
             },
         );
     }
 
     /// 校验令牌归属与过期；通过后移除并返回令牌，供 release 判断是否为 HLS 会话。
+    /// 归属错误或未过期校验失败时不得消费令牌。
     pub fn take_stream_token(&self, id: &str, sid: &str) -> Result<StreamToken, String> {
-        let token = lock(&self.stream_tokens).remove(id).ok_or_else(|| {
+        let mut tokens = lock(&self.stream_tokens);
+        let token = tokens.get(id).cloned().ok_or_else(|| {
             coded_error("E_NOT_FOUND", "流令牌不存在或已释放")
         })?;
         if token.sid != sid {
@@ -1250,14 +1376,16 @@ impl ExtRuntime {
             .map(|d| d.as_millis())
             .unwrap_or(0);
         if now > token.expires_at_ms {
+            tokens.remove(id);
             return Err(coded_error("E_NOT_FOUND", "流令牌已过期"));
         }
+        tokens.remove(id);
         Ok(token)
     }
 
-    /// local_server `/stream` 专用：只读取出直链令牌的远程地址与请求头。
-    /// HLS 令牌（local_hls=true）不通过此路由，返回 None。
-    pub fn direct_stream_info(&self, id: &str) -> Option<(String, Vec<(String, String)>)> {
+    /// local_server `/stream` 专用：取出直链令牌的远程地址与请求头，
+    /// 或 CENC 解密后的本地缓存文件。HLS 令牌（local_hls=true）不通过此路由。
+    pub fn direct_stream_info(&self, id: &str) -> Option<DirectStreamSource> {
         let tokens = lock(&self.stream_tokens);
         let token = tokens.get(id)?;
         if token.local_hls {
@@ -1270,7 +1398,13 @@ impl ExtRuntime {
         if now > token.expires_at_ms {
             return None;
         }
-        Some((token.url.clone(), token.headers.clone()))
+        if let Some(path) = &token.local_file {
+            return Some(DirectStreamSource::LocalFile { path: path.clone() });
+        }
+        Some(DirectStreamSource::Remote {
+            url: token.url.clone(),
+            headers: token.headers.clone(),
+        })
     }
 
     fn remove_key(&self, key: &str) {
@@ -1598,9 +1732,19 @@ impl ExtRuntime {
                     ),
                 ));
             }
+            let mut hop_headers = headers.clone();
+            if let Some(cookie) =
+                session
+                    .cookie_jar
+                    .request_header(&current_url, session.manifest.cookie_bridge())
+            {
+                if let Ok(value) = reqwest::header::HeaderValue::from_str(&cookie) {
+                    hop_headers.insert(reqwest::header::COOKIE, value);
+                }
+            }
             let mut builder = client
                 .request(current_method.clone(), current_url.clone())
-                .headers(headers.clone());
+                .headers(hop_headers);
             if method_allows_body(&current_method) {
                 if let Some(bytes) = &current_body {
                     builder = builder.body(bytes.clone());
@@ -2541,6 +2685,30 @@ impl ExtStore {
     /// 流令牌有效期：1 小时（过期后插件需重新签发）。
     const STREAM_TOKEN_TTL_MS: u128 = 3_600_000;
 
+    /// 下载 CENC 加密源并解密到共享缓存，返回可直接交给 `/stream/<token>` 的本地明文文件。
+    ///
+    /// 请求头已由宿主合并并注入容器 Cookie；白名单已在调用方校验。
+    fn open_cenc_cache_file(
+        &self,
+        raw_url: &str,
+        headers: &[(String, String)],
+        raw_key: &str,
+    ) -> Result<PathBuf, String> {
+        crate::media_crypto::parse_decrypt_key(raw_key)
+            .map_err(|err| coded_error("E_INVALID_ARGUMENT", err))?;
+        let cache_dir = lock(&self.runtime.media_cache_root)
+            .clone()
+            .ok_or_else(|| coded_error("E_NOT_READY", "媒体缓存目录尚未初始化"))?;
+        crate::media_crypto::fetch_and_decrypt_to_cache(&cache_dir, raw_url, headers, raw_key)
+            .map_err(|err| {
+                if err.contains("下载") || err.contains("HTTP") || err.contains("读取") || err.contains("过大") || err.contains("为空") {
+                    coded_error("E_NETWORK", err)
+                } else {
+                    coded_error("E_DECODE", format!("媒体解密失败: {err}"))
+                }
+            })
+    }
+
     /// 为应用插件签发一个带登录态的流代理地址（复用 HlsProxy 边下边播会话）。
     ///
     /// - 校验 `media` 权限与源地址 net 白名单；
@@ -2617,8 +2785,11 @@ impl ExtStore {
                 headers.push(("User-Agent".to_string(), ua.trim().to_string()));
             }
         }
-        // 登录态由宿主容器注入，覆盖插件可能伪造的 Cookie。
-        if let Some(cookie) = session.cookie_jar.header_for(&url) {
+        // 登录态由宿主容器注入（含受控 cookieBridge），覆盖插件可能伪造的 Cookie。
+        if let Some(cookie) = session
+            .cookie_jar
+            .request_header(&url, session.manifest.cookie_bridge())
+        {
             headers.retain(|(name, _)| name.to_ascii_lowercase() != "cookie");
             headers.push(("Cookie".to_string(), cookie));
         }
@@ -2629,19 +2800,47 @@ impl ExtStore {
             .unwrap_or(0);
         let expires_at = now + Self::STREAM_TOKEN_TTL_MS;
 
-        // HLS 源交给 HlsProxy（清单/分片重写 + 缓存 + Range）；普通直链走 /stream 流式转发。
+        // CENC 加密直链：解密到本地缓存后经 /stream 按 Range 返回明文 MP4。
+        let decrypt_key = source
+            .get("decryptKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         let is_hls = crate::hls_proxy::is_hls_url(raw_url);
-        let (token_id, proxy_url) = if is_hls {
+        if let (Some(raw_key), false) = (decrypt_key, is_hls) {
+            let local_path = self.open_cenc_cache_file(raw_url, &headers, raw_key)?;
+            let id = next_token();
+            let base = vbox_core::proxy::local_base()
+                .ok_or_else(|| coded_error("E_NOT_READY", "本地服务尚未就绪"))?;
+            let proxy_url = format!("{}/stream/{id}", base.trim_end_matches('/'));
+            self.runtime.put_stream_token(
+                id.clone(),
+                session_id.to_string(),
+                expires_at,
+                String::new(),
+                Vec::new(),
+                false,
+                Some(local_path),
+            );
+            return Ok(json!({
+                "url": proxy_url,
+                "sessionId": id,
+                "expiresAt": expires_at,
+            }));
+        }
+
+        // HLS 源交给 HlsProxy（清单/分片重写 + 缓存 + Range）；普通直链走 /stream 流式转发。
+        let (token_id, proxy_url, local_file) = if is_hls {
             let created = hls
                 .create_session_with_meta(raw_url, &headers, None)
                 .map_err(|err| coded_error("E_INTERNAL", format!("创建流代理失败: {err}")))?;
-            (created.id.clone(), created.url)
+            (created.id.clone(), created.url, None)
         } else {
             let id = next_token();
             let base = vbox_core::proxy::local_base()
                 .ok_or_else(|| coded_error("E_NOT_READY", "本地服务尚未就绪"))?;
             let url = format!("{}/stream/{id}", base.trim_end_matches('/'));
-            (id, url)
+            (id, url, None)
         };
         self.runtime.put_stream_token(
             token_id.clone(),
@@ -2650,6 +2849,7 @@ impl ExtStore {
             if is_hls { proxy_url.clone() } else { raw_url.to_string() },
             if is_hls { Vec::new() } else { headers },
             is_hls,
+            local_file,
         );
 
         Ok(json!({
@@ -2918,13 +3118,21 @@ pub fn ext_storage_keys(store: State<'_, ExtStore>, sid: String) -> Result<Vec<S
 
 /// 为应用插件签发带登录态的流代理地址（复用 HlsProxy 边下边播会话）。
 #[tauri::command]
-pub fn ext_media_stream(
-    store: State<'_, ExtStore>,
-    hls: State<'_, Arc<crate::hls_proxy::HlsProxy>>,
+pub async fn ext_media_stream(
+    app: AppHandle,
     sid: String,
     source: Value,
 ) -> Result<Value, String> {
-    store.stream_open(&sid, &source, &hls)
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<ExtStore>();
+        let hls = app
+            .state::<Arc<crate::hls_proxy::HlsProxy>>()
+            .inner()
+            .clone();
+        store.stream_open(&sid, &source, &hls)
+    })
+    .await
+    .map_err(|err| format!("流代理任务失败: {err}"))?
 }
 
 /// 释放流令牌并关闭对应 HlsProxy 会话（仅本插件会话签发的令牌可释放）。
@@ -3152,6 +3360,67 @@ fn validate_and_normalize(
         }
     }
     manifest.net = net;
+
+    if let Some(auth) = manifest.auth.clone() {
+        if auth.cookie_bridge.len() > MAX_COOKIE_BRIDGES {
+            return Err(format!(
+                "auth.cookieBridge 最多 {MAX_COOKIE_BRIDGES} 条"
+            ));
+        }
+        let mut bridges: Vec<ExtCookieBridge> = Vec::new();
+        for rule in &auth.cookie_bridge {
+            let from = normalize_net_host(&rule.from)?;
+            if from.starts_with("*.") {
+                return Err(format!(
+                    "auth.cookieBridge.from 必须是精确主机，不支持通配符: {}",
+                    rule.from
+                ));
+            }
+            if rule.to.is_empty() || rule.to.len() > MAX_COOKIE_BRIDGE_HOSTS {
+                return Err(format!(
+                    "auth.cookieBridge[{from}].to 必须为 1–{MAX_COOKIE_BRIDGE_HOSTS} 个主机"
+                ));
+            }
+            let mut to: Vec<String> = Vec::new();
+            for raw in &rule.to {
+                let host = normalize_net_host(raw)?;
+                if !to.iter().any(|known| known == &host) {
+                    to.push(host);
+                }
+            }
+            if rule.names.len() > MAX_COOKIE_BRIDGE_NAMES {
+                return Err(format!(
+                    "auth.cookieBridge[{from}].names 最多 {MAX_COOKIE_BRIDGE_NAMES} 项"
+                ));
+            }
+            let mut names: Vec<String> = Vec::new();
+            for raw in &rule.names {
+                let name = raw.trim();
+                if name.is_empty()
+                    || name.len() > 64
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                {
+                    return Err(format!("auth.cookieBridge[{from}] 的 Cookie 名不合法: {raw}"));
+                }
+                if !names.iter().any(|known| known == name) {
+                    names.push(name.to_string());
+                }
+            }
+            bridges.push(ExtCookieBridge { from, to, names });
+        }
+        if !bridges.is_empty() && !manifest.permissions.iter().any(|p| p == "auth") {
+            return Err("auth.cookieBridge 需要同时声明 auth 权限".to_string());
+        }
+        manifest.auth = if bridges.is_empty() {
+            None
+        } else {
+            Some(ExtAuthConfig {
+                cookie_bridge: bridges,
+            })
+        };
+    }
 
     if manifest.contributes.nav.len() > MAX_NAV_ITEMS {
         return Err(format!("contributes.nav 最多 {MAX_NAV_ITEMS} 项"));
@@ -3844,6 +4113,7 @@ mod tests {
                 "https://cdn.example.com/v.mp4".into(),
                 Vec::new(),
                 false,
+                None,
             );
         };
 
@@ -3867,7 +4137,12 @@ mod tests {
         // 直链令牌可被 /stream 读取；HLS 令牌不可。
         put("tok-direct", "sid-d", now + 60_000);
         let info = runtime.direct_stream_info("tok-direct").unwrap();
-        assert_eq!(info.0, "https://cdn.example.com/v.mp4");
+        match info {
+            DirectStreamSource::Remote { url, .. } => {
+                assert_eq!(url, "https://cdn.example.com/v.mp4");
+            }
+            _ => panic!("expected remote direct token"),
+        }
         assert!(runtime.direct_stream_info("missing").is_none());
 
         // 关闭会话会清理该 sid 的全部令牌，且不误伤其它会话。
@@ -4231,5 +4506,98 @@ mod tests {
         assert_eq!(overview.len(), 1);
         assert!(!overview[0].available);
         assert!(overview[0].error.is_some());
+    }
+
+    #[test]
+    fn cookie_bridge_forwards_only_configured_source_cookies() {
+        use reqwest::cookie::CookieStore as _;
+
+        let dir = temp_dir("cookie-bridge");
+        let jar = PluginCookieJar::load(dir.0.join("cookies.json"));
+        let source = Url::parse("https://hongguoduanju.com/").unwrap();
+        let target = Url::parse("https://api5-normal-sinfonlinea.fqnovel.com/reading/user/info/v1/").unwrap();
+        let other = Url::parse("https://example.com/").unwrap();
+        let set_cookie_1 = reqwest::header::HeaderValue::from_static(
+            "sessionid=abc123; Domain=hongguoduanju.com; Path=/; Secure; HttpOnly",
+        );
+        let set_cookie_2 = reqwest::header::HeaderValue::from_static(
+            "passport_csrf_token=csrf456; Domain=hongguoduanju.com; Path=/; Secure",
+        );
+        jar.set_cookies(&mut [&set_cookie_1, &set_cookie_2].into_iter(), &source);
+        let target_own = reqwest::header::HeaderValue::from_static("ttreq=own; Path=/");
+        jar.set_cookies(&mut [&target_own].into_iter(), &target);
+
+        let rules = vec![ExtCookieBridge {
+            from: "hongguoduanju.com".to_string(),
+            to: vec!["api5-normal-sinfonlinea.fqnovel.com".to_string()],
+            names: Vec::new(),
+        }];
+        let header = jar.request_header(&target, &rules).unwrap();
+        assert!(header.contains("sessionid=abc123"), "{header}");
+        assert!(header.contains("passport_csrf_token=csrf456"), "{header}");
+        assert!(header.contains("ttreq=own"), "{header}");
+        // 未配置映射的目标域不携带来源站 Cookie。
+        assert!(jar.request_header(&other, &rules).is_none());
+        // 同名 Cookie 以目标域自身为准。
+        let same = reqwest::header::HeaderValue::from_static("sessionid=own-target; Path=/");
+        jar.set_cookies(&mut [&same].into_iter(), &target);
+        let header = jar.request_header(&target, &rules).unwrap();
+        assert!(header.contains("sessionid=own-target"), "{header}");
+        assert!(!header.contains("sessionid=abc123"), "{header}");
+        assert!(header.contains("passport_csrf_token=csrf456"), "{header}");
+
+        // names 白名单只转发指定 Cookie。
+        let filtered = vec![ExtCookieBridge {
+            from: "hongguoduanju.com".to_string(),
+            to: vec!["*.fqnovel.com".to_string()],
+            names: vec!["passport_csrf_token".to_string()],
+        }];
+        let header = jar.request_header(&target, &filtered).unwrap();
+        assert!(header.contains("passport_csrf_token=csrf456"), "{header}");
+        assert!(!header.contains("sessionid=abc123"), "{header}");
+    }
+
+    #[test]
+    fn manifest_cookie_bridge_requires_auth_permission_and_valid_hosts() {
+        let base = serde_json::json!({
+            "manifestVersion": 1,
+            "id": "com.example.hongguo",
+            "name": "红果短剧",
+            "version": "1.0.0",
+            "sdk": "^1.0.0",
+            "entry": "dist/index.html",
+            "permissions": ["net", "auth"],
+            "net": ["hongguoduanju.com", "api5-normal-sinfonlinea.fqnovel.com"],
+            "auth": {
+                "cookieBridge": [{
+                    "from": "hongguoduanju.com",
+                    "to": ["api5-normal-sinfonlinea.fqnovel.com"],
+                    "names": ["sessionid", "sessionid_ss", "passport_csrf_token"]
+                }]
+            }
+        });
+        let parsed: ExtManifest = serde_json::from_value(base.clone()).unwrap();
+        let normalized = validate_and_normalize(parsed, None).unwrap();
+        let bridge = normalized.cookie_bridge();
+        assert_eq!(bridge.len(), 1);
+        assert_eq!(bridge[0].from, "hongguoduanju.com");
+        assert_eq!(bridge[0].to, vec!["api5-normal-sinfonlinea.fqnovel.com"]);
+        assert_eq!(bridge[0].names.len(), 3);
+
+        let mut without_auth = base.clone();
+        without_auth["permissions"] = serde_json::json!(["net"]);
+        let parsed: ExtManifest = serde_json::from_value(without_auth).unwrap();
+        let err = validate_and_normalize(parsed, None).unwrap_err();
+        assert!(err.contains("auth"), "{err}");
+
+        let mut wildcard_from = base.clone();
+        wildcard_from["auth"]["cookieBridge"][0]["from"] = serde_json::json!("*.hongguoduanju.com");
+        let parsed: ExtManifest = serde_json::from_value(wildcard_from).unwrap();
+        assert!(validate_and_normalize(parsed, None).is_err());
+
+        let mut bad_name = base;
+        bad_name["auth"]["cookieBridge"][0]["names"] = serde_json::json!(["bad name;=x"]);
+        let parsed: ExtManifest = serde_json::from_value(bad_name).unwrap();
+        assert!(validate_and_normalize(parsed, None).is_err());
     }
 }

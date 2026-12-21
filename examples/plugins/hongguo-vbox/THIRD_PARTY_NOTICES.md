@@ -17,6 +17,8 @@
 3. **OOIUa/hongguo-android**（v0.8.0，commit `12e373137e33f0155cbc33484dfdfdfa632c9906`，GPL-3.0-only）
    - 匿名设备注册、完整 v5 查询与官方设备封装（`ttEncrypt` / `ttDecrypt`、`parseExactJSON`、官方签名自检向量等）。
    - 用于 `src/protocol/official-playback.ts`、`src/protocol/playback-v5-sign.ts`、`src/protocol/device-pure.ts` 及 `tests/fixtures/goldens.json` 中的测试向量。
+   - MP4 CENC 解密与 `spade_a` 解包（`Mp4.java`、`Spade.java`、`Stream.java`）端口为宿主 `src-tauri/src/media_crypto.rs`，由 `player.play` / `media.stream` / `download.create` 共用；其自检向量收录在 Rust 单测与 `src-tauri/tests/fixtures/cenc_fixture.json`（fixture 结构参考 GPL-3.0-only 的 **hongguo-web** `mp4-fixture.js`）。
+   - 书城推荐（`GuessFeed.kt`）、账号 / 收藏 / 历史（`CloudAccount.kt`）、评论（`EpisodeCommentModels.kt`）与弹幕（`DanmakuRepository.kt`）的端点与解析契约端口为 `src/api/` 及其 `tests/fixtures/api/` 夹具；写操作 payload 参考 **dawei233/hongguo-drama**（GPL-3.0-only）`src/native/account-extras.js` 的协议常量与字段。
 
 ## 第三方库
 

@@ -1,0 +1,22 @@
+{
+  "code": 0,
+  "data": {
+    "video_shelf_info": [
+      {
+        "series_id": 7719437243676363801,
+        "series_title": "重生后我成了首富",
+        "series_cover_url": "https://p3-novel.byteimg.com/cover1.jpg",
+        "series_intro": "剧情简介",
+        "collect_time": 1766000000,
+        "video_data": {
+          "series_id": 7719437243676363801,
+          "title": "重生后我成了首富",
+          "cover": "https://p3-novel.byteimg.com/cover1.jpg",
+          "video_desc": "剧情简介",
+          "episode_cnt": 60,
+          "category": "逆袭"
+        }
+      }
+    ]
+  }
+}

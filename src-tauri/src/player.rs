@@ -747,24 +747,65 @@ struct ReadyMedia {
     hls_id: Option<String>,
 }
 
-/// 为播放地址准备可直接交给 mpv 的 URL：HLS 优先走本地代理，失败回退直连。
+/// CENC 解密缓存目录（沿用下载目录下的 cache/cenc）。
+fn cenc_cache_dir(app: &AppHandle) -> std::path::PathBuf {
+    if let Some(store) = app.try_state::<crate::download::DownloadStore>() {
+        return store.cache_dir().join("cenc");
+    }
+    std::env::temp_dir().join("vbox-cenc-cache")
+}
+
+/// 下载 CENC 加密的播放源并解密为本地明文 MP4（带缓存）。
+fn prepare_cenc_media(
+    app: &AppHandle,
+    url: &str,
+    headers: &[(String, String)],
+    raw_key: &str,
+) -> Result<std::path::PathBuf, String> {
+    let cache_dir = cenc_cache_dir(app);
+    crate::media_crypto::fetch_and_decrypt_to_cache(&cache_dir, url, headers, raw_key)
+}
+
+/// 为播放地址准备可直接交给 mpv 的 URL：CENC 加密源先解密到本地缓存；
+/// HLS 优先走本地代理，失败回退直连。
 async fn build_media(
     app: &AppHandle,
     url: &str,
     headers: &[(String, String)],
     media_info: Option<crate::download::SavedFileInfo>,
     force_direct: bool,
-) -> ReadyMedia {
+    decrypt_key: Option<&str>,
+) -> Result<ReadyMedia, String> {
     let direct = ReadyMedia {
         url: url.to_string(),
         headers: headers.to_vec(),
         hls_id: None,
     };
-    if force_direct || !crate::hls_proxy::is_hls_url(url) {
-        return direct;
+    let is_hls = crate::hls_proxy::is_hls_url(url);
+    if !is_hls {
+        if let Some(raw_key) = decrypt_key.map(str::trim).filter(|value| !value.is_empty()) {
+            let app_clone = app.clone();
+            let url_owned = url.to_string();
+            let headers_owned = headers.to_vec();
+            let key_owned = raw_key.to_string();
+            let path = tauri::async_runtime::spawn_blocking(move || {
+                prepare_cenc_media(&app_clone, &url_owned, &headers_owned, &key_owned)
+            })
+            .await
+            .map_err(|e| format!("媒体解密任务失败: {e}"))??;
+            crate::logs::push("info", format!("CENC 媒体已解密: {}", path.display()));
+            return Ok(ReadyMedia {
+                url: path.to_string_lossy().into_owned(),
+                headers: Vec::new(),
+                hls_id: None,
+            });
+        }
+    }
+    if force_direct || !is_hls {
+        return Ok(direct);
     }
     let Some(proxy) = app.try_state::<std::sync::Arc<crate::hls_proxy::HlsProxy>>() else {
-        return direct;
+        return Ok(direct);
     };
     // create_session 内部用 reqwest::blocking（自带 tokio runtime），
     // 若在 async worker 上创建/销毁会 panic，必须放到阻塞线程池。
@@ -781,20 +822,20 @@ async fn build_media(
                 "info",
                 format!("HLS 会话已建立: {} -> {}", session.id, session.url),
             );
-            ReadyMedia {
+            Ok(ReadyMedia {
                 url: session.url,
                 // 请求头已经由代理带上，mpv 直连本地服务不需要再带
                 headers: Vec::new(),
                 hls_id: Some(session.id),
-            }
+            })
         }
         Ok(Err(err)) => {
             crate::logs::push("warn", format!("HLS 代理会话创建失败，回退直连: {err}"));
-            direct
+            Ok(direct)
         }
         Err(err) => {
             crate::logs::push("error", format!("HLS 代理会话任务失败，回退直连: {err}"));
-            direct
+            Ok(direct)
         }
     }
 }
@@ -1090,8 +1131,9 @@ pub async fn player_open(
         &header_list,
         media_info,
         force_direct.unwrap_or(false),
+        decrypt_key.as_deref(),
     )
-    .await;
+    .await?;
     let old_hls = hub.hls_session_id();
     let target = host_target_for(target_slot);
     let decision = hub.orchestrator().request(target);
@@ -1594,15 +1636,25 @@ pub async fn player_window_close(app: AppHandle) -> Result<(), String> {
                 return Ok(());
             }
 
-            // 为内嵌会话重新准备媒体（HLS 会新建代理；旧代理在提交后才收尾）。
-            let media = build_media(
+            // 为内嵌会话重新准备媒体（HLS 会新建代理；CENC 会命中本地解密缓存）。
+            let decrypt_key = source.decrypt_key.clone();
+            let media = match build_media(
                 &app,
                 &source.url,
                 &source.headers,
                 source.media_info.clone(),
                 source.force_direct,
+                decrypt_key.as_deref(),
             )
-            .await;
+            .await
+            {
+                Ok(media) => media,
+                Err(err) => {
+                    let _ = hub.orchestrator().fail(token);
+                    crate::logs::push("warn", format!("准备内嵌播放媒体失败：{err}"));
+                    return Err(err);
+                }
+            };
             let inline = match ensure_slot_player(&app, to).await {
                 Ok(player) => player,
                 Err(err) => {

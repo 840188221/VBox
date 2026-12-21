@@ -99,6 +99,7 @@ douyin-1.0.0.vboxpkg（ZIP）
 | `license` | string | 否 | SPDX 标识或许可证名称 |
 | `permissions` | string[] | 否 | 权限列表，见第 5 节；默认空数组 |
 | `net` | string[] | 否 | 网络主机白名单，见 3.3；使用 `net` / `media` / `player` / `download` / `auth` 权限时通常必填 |
+| `auth` | object | 否 | 登录态 Cookie 的宿主受控桥接配置（`cookieBridge`），需同时声明 `auth` 权限；见 3.6 |
 | `contributes` | object | 否 | 宿主界面扩展点，目前只有 `nav` |
 | `dev` | object | 否 | 仅开发模式使用的本地调试配置：`{ "url": "http://localhost:5173" }`。`url` 仅允许 `http://localhost` 或 `http://127.0.0.1`（不得带子路径/查询）；正式安装运行忽略该字段，VBox 中登记的开发地址优先级高于 `dev.url` |
 
@@ -142,8 +143,31 @@ douyin-1.0.0.vboxpkg（ZIP）
 2. `plugin.json` 合法性、必填字段、类型、长度、版本格式。
 3. `entry` / `icon` 路径在包内存在。
 4. `sdk` 范围是否包含宿主 SDK 版本。
-5. `permissions` 是否只包含已知权限；`net` 格式；`nav` 字段与数量；`dev.url`（如提供）是否为本机回环地址。
+5. `permissions` 是否只包含已知权限；`net` 格式；`auth.cookieBridge` 规则（来源/目标主机、Cookie 名、是否声明 `auth` 权限）；`nav` 字段与数量；`dev.url`（如提供）是否为本机回环地址。
 6. 包内不得包含可执行文件、原生库、安装脚本；宿主可只接受白名单扩展名的静态资源。
+
+### 3.6 auth.cookieBridge（登录态跨域桥接）
+
+部分平台会把 Web 登录 Cookie（如 `sessionid`）转发给不同域名的 App API。为避免插件读取或伪造 Cookie，桥接由清单声明、宿主执行：
+
+```json
+{
+  "permissions": ["net", "auth"],
+  "auth": {
+    "cookieBridge": [
+      {
+        "from": "example.com",
+        "to": ["api.example.com"],
+        "names": ["sessionid", "sessionid_ss"]
+      }
+    ]
+  }
+}
+```
+
+- 最多 8 条规则；`from` 必须是精确主机（不支持通配符/协议/端口），`to` 为 1–16 个目标主机（规则同 `net`，可写 `*.example.com`），`names` 最多 32 个 Cookie 名（省略或空数组表示该来源域容器中的全部 Cookie）。
+- 只有该插件经 `vbox.auth.openLogin()` 写入其隔离 Cookie 容器的来源域 Cookie 才会被桥接；仅当请求目标命中 `to` 时，宿主才在 `vbox.net` / `vbox.media` / `player` / `download` 的请求中自动追加对应 Cookie 头。同名 Cookie 以目标域自身 Cookie 优先。
+- 非空 `cookieBridge` 必须同时声明 `auth` 权限，否则清单校验失败。规则与 Cookie 明文对插件 JS 不可见；`vbox.auth.logout()` 清空容器后桥接随即失效。
 
 ## 4. 运行模型与安全边界
 
@@ -377,7 +401,7 @@ if (vbox.supports('media.stream')) {
 ```
 
 - `image()` 返回宿主代理地址，有效期至少 10 分钟；只用于图片（`<img>`、CSS `background-image`），不要用于 `<video>` / `<audio>`。`headers` / `referer` / `userAgent` 用于宿主拉取远程图片。图片域名必须命中插件 `net` 白名单（与 `net.request` 同一套规则），否则宿主代理返回 403；宿主会自动附带该插件隔离 Cookie 容器中的登录态，插件**不能**通过 `headers` 手动设置 `Cookie`（会被忽略）。
-- `stream()` 返回 `<video>` 可用的代理地址：宿主代加请求头 / Cookie（来自该插件隔离 Cookie 容器），支持 Range（206）。HLS（`.m3u8`）源复用宿主 HlsProxy，返回 `/hls/...` 地址并改写清单与分片地址；普通直链（mp4 等）返回 `/stream/<token>` 流式转发地址。源地址必须命中插件 `net` 白名单；HLS 清单里出现的分片主机也必须在白名单内，否则对应分片会被拒绝。把 `stream.url` 直接交给 `<video>` 或 hls.js，不要再拼接原始片源地址。插件可通过 `headers` / `referer` / `userAgent` 补充请求头，但不能手动设置 `Cookie`（会被忽略）。
+- `stream()` 返回 `<video>` 可用的代理地址：宿主代加请求头 / Cookie（来自该插件隔离 Cookie 容器），支持 Range（206）。HLS（`.m3u8`）源复用宿主 HlsProxy，返回 `/hls/...` 地址并改写清单与分片地址；普通直链（mp4 等）返回 `/stream/<token>` 流式转发地址。若 `source.decryptKey` 存在且源为 CENC（AES-128-CTR）加密 MP4，宿主会先拉取并解密到本地缓存，再返回按 Range 提供明文 MP4 的 `/stream/<token>` 地址。源地址必须命中插件 `net` 白名单；HLS 清单里出现的分片主机也必须在白名单内，否则对应分片会被拒绝。把 `stream.url` 直接交给 `<video>` 或 hls.js，不要再拼接原始片源地址。插件可通过 `headers` / `referer` / `userAgent` 补充请求头，但不能手动设置 `Cookie`（会被忽略）。
 - 流代理地址与插件会话签发的令牌绑定（默认 1 小时过期，以 `expiresAt` 为准）；重新调用 `stream()` 获取新地址。离开插件页面或调用 `release()` 后立即失效；`release()` 幂等。一个插件可持有多个独立流令牌。
 - `image()` / `stream()` 只解决跨域与防盗链，不会绕过站点登录：请求会自动带上插件 Cookie 容器中的 Cookie，但站点是否接受由站点决定。
 - 插件若需要在 iframe 内嵌原生 mpv 画面，不要用 `<video>` 模拟；请使用 `player.play(source, { element })`（`player.embed`，已实现）或规划中的 `player.mount()`。
@@ -405,7 +429,7 @@ handle.on('ended', () => { /* 自动下一个 */ })
 - `play()` resolve 表示覆盖层已经打开并进入起播流程；此时 handle 的 `state` 可能是 `opening` 或已进入 `playing`。真正致命错误（片源打不开）先通过 `error` 事件报告，并反映在 `state: 'error'`；`play()` 自身也可能直接 reject `E_PLAYER`（例如 URL 不合法）。
 - `handle.pause()` / `play()` / `toggle()` / `seek()` / `setVolume()` / `setMuted()` 控制覆盖层播放；`handle.stop()` 停止并关闭覆盖层，返回插件页面。
 - 用户点击覆盖层的关闭按钮、播放结束或切换片源时，句柄状态相应变化；`ended` 在自然播完时触发一次，`stop()` 不触发 `ended`。
-- `source.decryptKey`（base64 按源解密密钥）会随播放源一起保存，重播时不会丢失，供具备解密能力的插件或未来的本地解密代理使用。宿主 mpv **不保证直接消费该字段**：加密流能否播放取决于其自身的解码/解密能力，插件不应仅凭传入 `decryptKey` 就认定加密清晰度可播。
+- `source.decryptKey`（base64 的 16 字节 content key、32 位 hex，或上游 `spade_a` base64）会随播放源一起保存，重播时不会丢失。提供该字段且源为 CENC（AES-128-CTR）加密 MP4 时，宿主会在起播前拉取并解密到本地缓存（`cache/cenc`），再交给 mpv 播放明文文件；URL 标记为 HLS 或明文源时该字段被忽略。解密失败时 `play()` 或 `error` 事件会报告对应错误；DRM/付费内容仍由站点限制，插件不得绕过。
 - 覆盖层打开时插件页仍在后台存活；不要卸载 iframe，否则播放会被停止。
 
 #### 7.4.2 内嵌元素：`vbox.player.play(source, { element })`（`player.embed`）
@@ -480,7 +504,7 @@ vbox.download.onChange((t) => {
 ```
 
 - 下载任务进入 VBox 的全局下载队列，和 VBox 自身/其它插件的下载任务一起排队；关闭插件页或重启 VBox 后任务仍存在（队列的持久化与恢复由宿主负责）。插件页关闭后 `onChange` 不再派发，重新打开时用 `list()` 拉取当前状态。
-- 字段：`title` 必填（任务展示名，最终文件名由 VBox 下载设置决定）；`url`、`cover` 都要命中 `net` 白名单；`headers`、`referer`、`userAgent` 用于下载请求，Cookie 自动附带插件容器里的 Cookie；下载器不支持的 URL 类型（如需要额外解密的私有协议）以 `E_NOT_SUPPORTED` 拒绝。
+- 字段：`title` 必填（任务展示名，最终文件名由 VBox 下载设置决定）；`url`、`cover` 都要命中 `net` 白名单；`headers`、`referer`、`userAgent` 用于下载请求，Cookie 自动附带插件容器里的 Cookie；`decryptKey`（可选）接受 base64 的 16 字节 content key、32 位 hex 或 `spade_a` base64，提供时宿主在直链下载完成后把 CENC（AES-128-CTR）加密 MP4 解密为普通 MP4 再登记完成（任务字节数按成品统计）；下载器不支持的 URL 类型（如需要额外解密的私有协议或 HLS/DRM）以 `E_NOT_SUPPORTED` 拒绝。
 - 任务只对创建它的插件可见：`list()` 只返回本插件创建的任务；`get()` 对未知或不归属的任务返回 `null`；`pause` / `resume` / `cancel` / `retry` 对未知任务抛 `E_NOT_FOUND`，对状态不允许的任务（如 `pause` 一个已完成任务）抛 `E_INVALID_ARGUMENT`。
 - 状态机：`queued → downloading ↔ paused`，`downloading → completed | failed | cancelled`，`failed | cancelled → queued`（`retry()`）。`completed` 是终态；`cancel()` 后不可 `resume`，需要 `retry()` 重新入队。
 - 下载进度：`onChange` 在任务创建、状态变化、进度变化时触发；进度节流到每任务每秒最多 2 次；`percent` 在总大小未知时为 null。宿主不保证 `onChange` 送达每一条中间进度，UI 请以最新一条快照为准。
@@ -556,6 +580,7 @@ const me = await vbox.net.json('https://www.douyin.com/aweme/v1/web/aweme/me/')
 - 宿主打开一个由宿主 UI 承载的独立登录窗口（不是插件 iframe 内的页面），使用**按插件 id 隔离**的 Cookie 容器；用户自己完成扫码、验证码、登录等流程。宿主轮询 Cookie：发现 `readyCookie` 出现即视为登录成功并 resolve `{ success: true }`；用户关闭窗口 resolve `{ success: false }`；超时以 `E_TIMEOUT` 拒绝。
 - `openLogin()` 的 `url` 必须命中该插件 `net` 白名单，否则以 `E_NOT_ALLOWED` 拒绝。跨域 OAuth 跳转涉及的域名需提前写进 `net`。
 - 登录窗口中的 Cookie 保存在宿主（持久化到 `extensions-data/<id>/cookies.json`），插件无法读取、写入或导出；之后该插件在 `net` / 媒体 / 播放 / 下载中命中白名单的请求会自动附带这些 Cookie。`status()` / `logout()` 分别用于查询登录态和清除容器。
+- 若业务 API 位于不同域名，需在清单 `auth.cookieBridge` 声明来源域、目标主机与 Cookie 名（见 3.6）；宿主只在来源 Cookie 与目标主机均匹配时自动桥接，插件不能绕过该规则在同源以外直接携带 Cookie。
 - 插件应始终用 `vbox.net` 发一个自身业务请求来确认登录态可用，不要仅凭 `success` 判断业务接口权限。
 
 ### 7.10 示例：一次完整交互

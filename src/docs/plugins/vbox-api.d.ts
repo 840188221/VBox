@@ -293,6 +293,8 @@ interface VBoxMediaSource {
   headers?: Record<string, string>
   referer?: string
   userAgent?: string
+  /** 按源解密密钥（base64/hex/spade_a）；CENC 加密直链由宿主解密后经本地代理输出 */
+  decryptKey?: string
 }
 
 interface VBoxMediaStream {
@@ -354,8 +356,8 @@ interface VBoxPlaySource {
   /** 起播位置（秒），默认 0 */
   startSec?: number
   /**
-   * 按源解密密钥（base64）。随播放源保留，供具备解密能力的插件或未来的本地
-   * 解密代理使用；宿主 mpv 不保证直接消费该字段，加密流能否播放取决于其解码能力。
+   * 按源解密密钥（base64/hex/spade_a）。提供时宿主识别 CENC(AES-128-CTR) 加密 MP4，
+   * 解密到本地缓存后播放；明文源忽略该字段。HLS/DRM 加密流不在支持范围内。
    */
   decryptKey?: string
   /** 外挂字幕（URL 需在 net 白名单内） */
@@ -444,6 +446,8 @@ interface VBoxDownloadRequest {
   headers?: Record<string, string>
   referer?: string
   userAgent?: string
+  /** 按源解密密钥（base64/hex/spade_a）；提供时宿主在下载完成后解密为明文 MP4 */
+  decryptKey?: string
 }
 
 interface VBoxDownloadProgress {

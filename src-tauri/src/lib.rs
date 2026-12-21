@@ -16,6 +16,7 @@ mod hls_proxy;
 mod hls_util;
 mod local_server;
 mod logs;
+mod media_crypto;
 #[cfg(target_os = "macos")]
 mod macos_video;
 mod menu;

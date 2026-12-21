@@ -1,0 +1,9 @@
+{
+  "message": "success",
+  "data": {
+    "screen_name": "网站昵称",
+    "avatar_url": {
+      "url_list": ["http://p3-novel.byteimg.com/avatar.jpg"]
+    }
+  }
+}

@@ -698,6 +698,8 @@ export interface DownloadStartPayload {
   headers?: Record<string, string>
   /** 0=普通下载；1=低优先级（播放时自动保存） */
   priority?: number
+  /** 按源解密密钥（base64/hex/spade_a）；提供时宿主在下载完成后解密为明文 MP4 */
+  decryptKey?: string
 }
 
 /**

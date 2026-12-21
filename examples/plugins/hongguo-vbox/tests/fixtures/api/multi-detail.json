@@ -1,0 +1,18 @@
+{
+  "code": 0,
+  "data": [
+    {
+      "book_id": 7719437243676363801,
+      "book_name": "重生后我成了首富",
+      "thumb_url": "https://p3-novel.byteimg.com/cover1.jpg",
+      "abstract": "剧情简介",
+      "episode_cnt": 60
+    },
+    {
+      "book_id": "7720137581140118552",
+      "book_name": "续作",
+      "thumb_url": "http://p6-novel.byteimg.com/cover2.jpg",
+      "episode_cnt": 30
+    }
+  ]
+}

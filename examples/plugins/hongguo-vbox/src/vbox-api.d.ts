@@ -293,15 +293,21 @@ interface VBoxMediaSource {
   headers?: Record<string, string>
   referer?: string
   userAgent?: string
+  /** 按源解密密钥（base64/hex/spade_a）；CENC 加密直链由宿主解密后经本地代理输出 */
+  decryptKey?: string
 }
 
 interface VBoxMediaStream {
-  /** 可直接放进 <video> / hls.js 的宿主代理地址 */
+  /**
+   * 可直接放进 <video> 或 hls.js 的宿主代理地址：
+   * HLS 源为本地 `/hls/...`（清单/分片/密钥地址已重写）；普通直链为 `/stream/<token>`（流式转发）。
+   * 两者均支持 Range，宿主自动附带登录态；无需插件自行代理。
+   */
   readonly url: string
-  /** 过期时间（毫秒时间戳）；过期前可继续用，过期后需重新申请 */
+  /** 过期时间（毫秒时间戳，默认签发后 1 小时）；过期后地址失效，需重新申请 */
   readonly expiresAt: number
-  /** 立即失效该地址并释放宿主资源 */
-  release(): void
+  /** 立即失效该地址并释放宿主会话（幂等，重复调用无副作用） */
+  release(): Promise<void>
 }
 
 interface VBoxMedia {
@@ -312,7 +318,13 @@ interface VBoxMedia {
    * 插件无法手动设置 Cookie。需要 Referer 的图床可用 referer / headers。
    */
   image(source: string | VBoxMediaSource): Promise<string>
-  /** 为 <video> / hls.js 申请带鉴权与 Range 的流代理（规划：v1.1） */
+  /**
+   * 为 <video> / hls.js 申请带登录态的流代理地址。需要 `media` 权限。
+   * 源地址（含 m3u8 内分片域名）必须命中插件 net 白名单；宿主自动附带该插件
+   * 隔离 Cookie 容器里的登录态，插件无法手动设置 Cookie。
+   * 返回的 url 是本地代理地址并支持 Range；用毕调用 release() 释放。
+   * 单个插件可通过多次调用持有多个流（各自独立令牌）。
+   */
   stream(source: string | VBoxMediaSource): Promise<VBoxMediaStream>
 }
 
@@ -344,8 +356,8 @@ interface VBoxPlaySource {
   /** 起播位置（秒），默认 0 */
   startSec?: number
   /**
-   * 按源解密密钥（base64）。随播放源保留，供具备解密能力的插件或未来的本地
-   * 解密代理使用；宿主 mpv 不保证直接消费该字段，加密流能否播放取决于其解码能力。
+   * 按源解密密钥（base64/hex/spade_a）。提供时宿主识别 CENC(AES-128-CTR) 加密 MP4，
+   * 解密到本地缓存后播放；明文源忽略该字段。HLS/DRM 加密流不在支持范围内。
    */
   decryptKey?: string
   /** 外挂字幕（URL 需在 net 白名单内） */
@@ -434,6 +446,8 @@ interface VBoxDownloadRequest {
   headers?: Record<string, string>
   referer?: string
   userAgent?: string
+  /** 按源解密密钥（base64/hex/spade_a）；提供时宿主在下载完成后解密为明文 MP4 */
+  decryptKey?: string
 }
 
 interface VBoxDownloadProgress {
