@@ -7,6 +7,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ElAlert,
   ElButton,
+  ElEmpty,
+  ElInput,
   ElOption,
   ElSelect,
   ElSkeleton,
@@ -15,25 +17,29 @@ import {
 } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import MediaCover from '../components/MediaCover.vue'
-import type { Episode, VideoDetail } from '../api/types'
+import type { CommentItem, DanmakuItem, Episode, VideoDetail } from '../api/types'
 import {
   buildTitle,
   codecLabel,
   formatCount,
   formatDuration,
   formatHostError,
+  formatTime,
   friendlyError,
   qualityLabel,
 } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
 import {
+  isAuthExpiredError,
   loadFavoriteIds,
   loadLikes,
   setFavorite,
   setSeriesLike,
 } from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
+import { likeComment, loadComments, publishComment } from '../services/comments'
+import { loadDanmakuWindow, sendDanmaku } from '../services/danmaku'
 import { loadVideoDetail } from '../services/detail'
 import { uploadProgress } from '../services/history-sync'
 import { createVboxHttp, getVbox } from '../vbox-client'
@@ -381,6 +387,7 @@ function disposePlaybackSync(): void {
   const handle = activeHandle
   const session = playSession.value
   if (session) syncProgress(session)
+  resetDanmaku()
   activeHandle = null
   clearHandleListeners()
   playToken += 1
@@ -398,6 +405,7 @@ async function stopPlayback(): Promise<void> {
   const handle = activeHandle
   const session = playSession.value
   if (session) syncProgress(session)
+  resetDanmaku()
   activeHandle = null
   clearHandleListeners()
   playToken += 1
@@ -528,6 +536,8 @@ async function beginPlayback(
         if (token !== playToken) return
         lastProgress = { time: progress.time, duration: progress.duration }
         lastProgressVid = ep.vid
+        playheadMs.value = Math.max(0, Math.floor((Number(progress.time) || 0) * 1000))
+        maybeLoadNextDanmaku(ep.vid)
       }),
       handle.on('ended', () => {
         if (token !== playToken || !playSession.value) return
@@ -545,11 +555,13 @@ async function beginPlayback(
     if (playSession.value && handle.state) {
       playSession.value = { ...playSession.value, state: handle.state }
     }
+    startDanmakuFor(ep, option.Duration)
   } catch (failure) {
     if (disposed || token !== playToken) return
     activeHandle = null
     clearHandleListeners()
     playSession.value = null
+    resetDanmaku()
     playError.value = `播放失败：${formatHostError(failure)}`
     toast(`播放失败：${formatHostError(failure)}`, 'error')
   }
@@ -631,6 +643,379 @@ async function onPrimaryPlay(index: number): Promise<void> {
   await resolveAndPlay(index)
 }
 
+/* ---------------- danmaku overlay + send ---------------- */
+
+const playheadMs = ref(0)
+const danmakuItems = ref<DanmakuItem[]>([])
+const danmakuLoading = ref(false)
+const danmakuEnded = ref(true)
+const danmakuError = ref('')
+const danmakuText = ref('')
+const danmakuSending = ref(false)
+let danmakuEpoch = 0
+let danmakuNextStart = 0
+let danmakuCursor = ''
+let danmakuDurationMs = 0
+let danmakuEpisodeVid = ''
+let danmakuCooldownUntil = 0
+
+const activeDanmaku = computed(() => {
+  const now = playheadMs.value
+  const out: Array<{ key: string; text: string; top: number; left: number }> = []
+  const items = danmakuItems.value
+  for (let i = 0; i < items.length && out.length < 30; i++) {
+    const item = items[i]
+    const elapsed = now - item.offsetMs
+    if (elapsed < 0 || elapsed > 9000) continue
+    out.push({
+      key: item.id || `${item.offsetMs}:${item.text}`,
+      text: item.text,
+      top: 6 + ((i * 13) % 72),
+      left: 100 - (elapsed / 9000) * 125,
+    })
+  }
+  return out
+})
+
+function resetDanmaku(): void {
+  danmakuEpoch += 1
+  danmakuItems.value = []
+  danmakuError.value = ''
+  danmakuLoading.value = false
+  danmakuEnded.value = true
+  playheadMs.value = 0
+  danmakuNextStart = 0
+  danmakuCursor = ''
+  danmakuDurationMs = 0
+  danmakuEpisodeVid = ''
+}
+
+async function loadDanmakuPage(
+  epVid: string,
+  durationMs: number,
+  startMs: number,
+  cursor: string,
+  reset: boolean,
+): Promise<void> {
+  const client = http
+  const data = detail.value
+  if (!client || !caps.crypto || !data) return
+  if (danmakuLoading.value && !reset) return
+  const epoch = reset ? ++danmakuEpoch : danmakuEpoch
+  danmakuLoading.value = true
+  if (reset) {
+    danmakuItems.value = []
+    danmakuError.value = ''
+  }
+  try {
+    const page = await loadDanmakuWindow(
+      client,
+      data.series.id,
+      epVid,
+      durationMs,
+      startMs,
+      cursor,
+      Date.now(),
+    )
+    if (disposed || epoch !== danmakuEpoch) return
+    if (reset) {
+      danmakuItems.value = page.items
+    } else {
+      const merged = danmakuItems.value.slice()
+      const seen = new Set(merged.map((item) => item.id || `${item.offsetMs}:${item.text}`))
+      for (const item of page.items) {
+        const key = item.id || `${item.offsetMs}:${item.text}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        merged.push(item)
+      }
+      danmakuItems.value = merged
+    }
+    danmakuNextStart = page.nextStartMs
+    danmakuCursor = page.cursor
+    danmakuEnded.value = !page.hasMore || page.nextStartMs <= startMs
+  } catch (failure) {
+    if (disposed || epoch !== danmakuEpoch) return
+    if (reset) {
+      danmakuError.value = '弹幕暂时无法加载'
+      danmakuEnded.value = true
+    } else {
+      danmakuEnded.value = true
+    }
+  } finally {
+    if (!disposed && epoch === danmakuEpoch) danmakuLoading.value = false
+  }
+}
+
+function startDanmakuFor(ep: Episode, durationSec: number): void {
+  resetDanmaku()
+  if (!http || !caps.crypto || !detail.value) return
+  const seconds = ep.duration > 0 ? ep.duration : Number(durationSec) || 0
+  danmakuDurationMs = Math.max(0, Math.floor(seconds * 1000))
+  danmakuEpisodeVid = ep.vid
+  void loadDanmakuPage(ep.vid, danmakuDurationMs, 0, '', true)
+}
+
+function maybeLoadNextDanmaku(epVid: string): void {
+  if (danmakuEnded.value || danmakuLoading.value) return
+  if (epVid !== danmakuEpisodeVid) return
+  if (playheadMs.value + 5000 < danmakuNextStart) return
+  void loadDanmakuPage(epVid, danmakuDurationMs, danmakuNextStart, danmakuCursor, false)
+}
+
+async function sendCurrentDanmaku(): Promise<void> {
+  const client = http
+  const data = detail.value
+  const session = playSession.value
+  if (!client || !caps.crypto || !data || !session || danmakuSending.value) return
+  if (!loggedIn.value) {
+    goMine()
+    return
+  }
+  const text = danmakuText.value.trim()
+  if (!text) {
+    toast('请输入弹幕内容', 'warning')
+    return
+  }
+  if (Array.from(text).length > 50) {
+    toast('弹幕最多 50 字', 'warning')
+    return
+  }
+  const now = Date.now()
+  if (danmakuCooldownUntil > now) {
+    toast(`弹幕发送过快，请 ${Math.ceil((danmakuCooldownUntil - now) / 1000)} 秒后再试`, 'warning')
+    return
+  }
+  danmakuSending.value = true
+  try {
+    const ep = data.episodes[session.episodeIndex]
+    const durationMs = Math.max(
+      0,
+      Math.floor((ep?.duration || session.option.Duration || 0) * 1000),
+    )
+    const offsetMs = Math.max(0, Math.floor(playheadMs.value))
+    await sendDanmaku(
+      client,
+      {
+        kind: 'danmaku',
+        seriesId: data.series.id,
+        videoId: session.vid,
+        text,
+        offsetMs,
+        durationMs,
+      },
+      now,
+    )
+    if (disposed) return
+    danmakuText.value = ''
+    danmakuItems.value = [
+      ...danmakuItems.value,
+      { id: `local-${now}`, offsetMs, text, diggCount: 0 },
+    ]
+    toast('弹幕已发送', 'success')
+  } catch (failure) {
+    if (disposed) return
+    const record = failure as { cooldownMs?: unknown; message?: unknown }
+    if (typeof record.cooldownMs === 'number' && record.cooldownMs > 0) {
+      danmakuCooldownUntil = Date.now() + record.cooldownMs
+      toast(`弹幕发送过快，请 ${Math.max(1, Math.round(record.cooldownMs / 1000))} 秒后再试`, 'warning')
+    } else if (isAuthExpiredError(failure)) {
+      toast('登录状态已失效，请重新登录', 'error')
+    } else {
+      toast(`发送弹幕失败：${friendlyServiceError(failure, '请稍后重试')}`, 'error')
+    }
+  } finally {
+    if (!disposed) danmakuSending.value = false
+  }
+}
+
+/* ---------------- episode comments ---------------- */
+
+const comments = ref<CommentItem[]>([])
+const commentsCursor = ref<string | null>(null)
+const commentsLoading = ref(false)
+const commentsLoadingMore = ref(false)
+const commentsLoaded = ref(false)
+const commentsError = ref('')
+const commentText = ref('')
+const commentPublishing = ref(false)
+const likedCommentIds = ref<Set<string>>(new Set())
+const busyLikeCommentId = ref('')
+let commentsToken = 0
+
+function resetComments(): void {
+  comments.value = []
+  commentsCursor.value = null
+  commentsLoading.value = false
+  commentsLoadingMore.value = false
+  commentsLoaded.value = false
+  commentsError.value = ''
+  likedCommentIds.value = new Set()
+  busyLikeCommentId.value = ''
+}
+
+async function loadCommentsPage(reset: boolean): Promise<void> {
+  const client = http
+  const data = detail.value
+  const ep = selectedEpisode.value
+  if (!client || !caps.crypto || !data || !ep) return
+  if (!loggedIn.value) {
+    resetComments()
+    commentsLoaded.value = true
+    return
+  }
+  if (!reset && (commentsLoading.value || commentsLoadingMore.value || !commentsCursor.value)) {
+    return
+  }
+  const token = reset ? ++commentsToken : commentsToken
+  const cursor = reset ? '' : commentsCursor.value || ''
+  if (reset) {
+    comments.value = []
+    commentsCursor.value = null
+    commentsLoading.value = true
+    commentsLoadingMore.value = false
+    commentsLoaded.value = false
+    commentsError.value = ''
+    likedCommentIds.value = new Set()
+  } else {
+    commentsLoadingMore.value = true
+    commentsError.value = ''
+  }
+  try {
+    const page = await loadComments(client, data.series.id, ep.vid, cursor, Date.now())
+    if (disposed || token !== commentsToken || selectedEpisode.value?.vid !== ep.vid) return
+    if (reset) {
+      comments.value = page.comments
+    } else {
+      const seen = new Set(comments.value.map((item) => item.id))
+      for (const item of page.comments) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        comments.value.push(item)
+      }
+    }
+    commentsCursor.value = page.nextCursor
+    commentsLoaded.value = true
+  } catch (failure) {
+    if (disposed || token !== commentsToken) return
+    commentsError.value = isAuthExpiredError(failure)
+      ? '登录状态已失效，请重新登录。'
+      : friendlyServiceError(failure, '加载评论失败，请稍后重试。')
+    commentsLoaded.value = true
+  } finally {
+    if (!disposed && token === commentsToken) {
+      if (reset) commentsLoading.value = false
+      else commentsLoadingMore.value = false
+    }
+  }
+}
+
+async function submitComment(): Promise<void> {
+  const client = http
+  const data = detail.value
+  const ep = selectedEpisode.value
+  if (!client || !caps.crypto || !data || !ep || commentPublishing.value) return
+  if (!loggedIn.value) {
+    goMine()
+    return
+  }
+  const text = commentText.value.trim()
+  if (!text) {
+    toast('请输入评论内容', 'warning')
+    return
+  }
+  if (Array.from(text).length > 500) {
+    toast('评论最多 500 字', 'warning')
+    return
+  }
+  commentPublishing.value = true
+  try {
+    const posted = await publishComment(
+      client,
+      { kind: 'comments', seriesId: data.series.id, videoId: ep.vid, text },
+      Date.now(),
+    )
+    if (disposed) return
+    commentText.value = ''
+    if (posted) {
+      if (!comments.value.some((item) => item.id === posted.id)) {
+        comments.value = [posted, ...comments.value]
+      }
+      commentsLoaded.value = true
+    } else {
+      void loadCommentsPage(true)
+    }
+    toast('评论已发布', 'success')
+  } catch (failure) {
+    if (disposed) return
+    toast(
+      `发表评论失败：${
+        isAuthExpiredError(failure) ? '登录状态已失效，请重新登录' : friendlyServiceError(failure, '请稍后重试')
+      }`,
+      'error',
+    )
+  } finally {
+    if (!disposed) commentPublishing.value = false
+  }
+}
+
+async function toggleCommentLike(comment: CommentItem): Promise<void> {
+  const client = http
+  if (!client || !caps.crypto || busyLikeCommentId.value) return
+  if (!loggedIn.value) {
+    goMine()
+    return
+  }
+  const likedNow = likedCommentIds.value.has(comment.id)
+  const nextLiked = !likedNow
+  busyLikeCommentId.value = comment.id
+  try {
+    await likeComment(
+      client,
+      {
+        kind: 'comments',
+        commentId: comment.id,
+        videoId: selectedEpisode.value?.vid || '',
+        liked: nextLiked,
+      },
+      Date.now(),
+    )
+    if (disposed) return
+    const updated = new Set(likedCommentIds.value)
+    if (nextLiked) updated.add(comment.id)
+    else updated.delete(comment.id)
+    likedCommentIds.value = updated
+    comments.value = comments.value.map((item) =>
+      item.id === comment.id
+        ? { ...item, likes: Math.max(0, item.likes + (nextLiked ? 1 : -1)) }
+        : item,
+    )
+  } catch (failure) {
+    if (!disposed) {
+      toast(
+        `评论点赞失败：${
+          isAuthExpiredError(failure) ? '登录状态已失效，请重新登录' : friendlyServiceError(failure, '请稍后重试')
+        }`,
+        'error',
+      )
+    }
+  } finally {
+    if (!disposed) busyLikeCommentId.value = ''
+  }
+}
+
+watch(
+  () => [loggedIn.value, selectedEpisode.value?.vid || ''] as const,
+  ([isLoggedIn, vid]) => {
+    commentsToken += 1
+    if (!isLoggedIn || !vid) {
+      resetComments()
+      return
+    }
+    void loadCommentsPage(true)
+  },
+)
+
 watch(seriesId, () => {
   void loadDetail()
 })
@@ -642,6 +1027,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   loadToken += 1
+  commentsToken += 1
   disposePlaybackSync()
 })
 </script>
@@ -948,13 +1334,171 @@ onBeforeUnmount(() => {
 
             <div v-if="playSession.embedded" class="player-stage">
               <div ref="playerScreen" class="player-screen" aria-hidden="true"></div>
+              <div v-if="activeDanmaku.length" class="danmaku-layer" aria-hidden="true">
+                <span
+                  v-for="item in activeDanmaku"
+                  :key="item.key"
+                  class="danmaku-item"
+                  :style="{ top: item.top + '%', left: item.left + '%' }"
+                >
+                  {{ item.text }}
+                </span>
+              </div>
             </div>
             <div v-else class="player-overlay-note">
-              当前 VBox 未启用页面内嵌播放（player.embed），已使用 VBox 覆盖层播放；可在宿主覆盖层或上方按钮控制播放。连播开启时本集结束会自动解析并播放下一集。
+              当前 VBox 未启用页面内嵌播放（player.embed），已使用 VBox 覆盖层播放；可在宿主覆盖层或上方按钮控制播放。页面弹幕层仅在内嵌模式叠加显示。连播开启时本集结束会自动解析并播放下一集。
             </div>
             <p v-if="playSession.embedded" class="hint">
               原生 mpv 画面绘制在透明矩形区域；离开页面或停止播放时释放句柄。连播开启时本集结束会自动解析并播放下一集。
             </p>
+            <div class="danmaku-bar">
+              <template v-if="loggedIn">
+                <ElInput
+                  v-model="danmakuText"
+                  size="small"
+                  :maxlength="50"
+                  class="danmaku-input"
+                  placeholder="发一条弹幕…（最多 50 字）"
+                  aria-label="弹幕内容"
+                  @keyup.enter="sendCurrentDanmaku"
+                />
+                <ElButton
+                  size="small"
+                  type="primary"
+                  class="danmaku-send"
+                  :loading="danmakuSending"
+                  @click="sendCurrentDanmaku"
+                >
+                  发送弹幕
+                </ElButton>
+              </template>
+              <ElButton v-else size="small" @click="goMine">
+                <AppIcon name="user" :size="14" />
+                <span>登录后发送弹幕</span>
+              </ElButton>
+              <span v-if="danmakuError" class="meta" role="status">{{ danmakuError }}</span>
+            </div>
+          </template>
+        </section>
+
+        <section class="card detail-comments" aria-labelledby="comments-heading">
+          <div class="section-head">
+            <div>
+              <h2 id="comments-heading" class="section-title">评论</h2>
+              <p class="meta">
+                第 {{ episodeNumber(selectedEpisode, selectedIndex) }} 集
+                <template v-if="selectedEpisode && selectedEpisode.commentCount > 0">
+                  · 共 {{ formatCount(selectedEpisode.commentCount) }} 条
+                </template>
+              </p>
+            </div>
+            <ElButton
+              v-if="loggedIn && commentsLoaded && !commentsLoading"
+              size="small"
+              :loading="commentsLoading || commentsLoadingMore"
+              @click="loadCommentsPage(true)"
+            >
+              <AppIcon name="refresh" :size="14" />
+              <span>刷新</span>
+            </ElButton>
+          </div>
+
+          <div v-if="!loggedIn" class="comments-login-prompt">
+            <p class="body-text">登录后可查看评论、点赞与发表评论。</p>
+            <ElButton size="small" @click="goMine">
+              <AppIcon name="user" :size="14" />
+              <span>去登录</span>
+            </ElButton>
+          </div>
+
+          <template v-else>
+            <form class="comment-form" novalidate @submit.prevent="submitComment">
+              <ElInput
+                v-model="commentText"
+                class="comment-input"
+                type="textarea"
+                :rows="2"
+                :maxlength="500"
+                resize="none"
+                placeholder="说说你对这一集的看法…"
+                aria-label="评论内容"
+              />
+              <div class="comment-form-actions">
+                <span class="meta">{{ Array.from(commentText).length }}/500</span>
+                <ElButton
+                  type="primary"
+                  native-type="submit"
+                  size="small"
+                  class="comment-submit"
+                  :loading="commentPublishing"
+                >
+                  发表评论
+                </ElButton>
+              </div>
+            </form>
+
+            <div v-if="commentsLoading" class="comments-loading" role="status">
+              <span class="spinner" aria-hidden="true"></span>
+              <span class="meta">正在加载评论…</span>
+            </div>
+            <div v-else-if="commentsError && !comments.length" class="state-card comment-state">
+              <ElAlert
+                type="error"
+                :closable="false"
+                show-icon
+                title="加载评论失败"
+                :description="commentsError"
+              />
+              <div class="state-actions">
+                <ElButton type="primary" size="small" @click="loadCommentsPage(true)">重试</ElButton>
+              </div>
+            </div>
+            <div v-else-if="!comments.length && commentsLoaded" class="comment-empty">
+              <ElEmpty description="这一集还没有评论，来抢沙发吧" />
+            </div>
+            <template v-else-if="comments.length">
+              <ul class="comment-list">
+                <li v-for="comment in comments" :key="comment.id" class="comment-item">
+                  <div class="comment-avatar">
+                    <MediaCover
+                      :src="comment.avatarUrl"
+                      :alt="`${comment.author} 头像`"
+                      ratio="1 / 1"
+                      icon="user"
+                    />
+                  </div>
+                  <div class="comment-main">
+                    <div class="comment-head">
+                      <strong class="comment-author">{{ comment.author }}</strong>
+                      <span class="meta">{{ comment.createdAt ? formatTime(comment.createdAt) : '刚刚' }}</span>
+                    </div>
+                    <p class="comment-text">{{ comment.text }}</p>
+                    <div class="comment-actions">
+                      <ElButton
+                        size="small"
+                        :type="likedCommentIds.has(comment.id) ? 'primary' : 'default'"
+                        :plain="!likedCommentIds.has(comment.id)"
+                        :loading="busyLikeCommentId === comment.id"
+                        @click="toggleCommentLike(comment)"
+                      >
+                        <AppIcon name="heart" :size="14" />
+                        <span>{{ comment.likes }}</span>
+                      </ElButton>
+                    </div>
+                  </div>
+                </li>
+              </ul>
+              <p v-if="commentsError" class="form-error" role="alert">{{ commentsError }}</p>
+              <div v-if="commentsCursor" class="comments-more">
+                <ElButton
+                  size="small"
+                  :loading="commentsLoadingMore"
+                  @click="loadCommentsPage(false)"
+                >
+                  {{ commentsLoadingMore ? '加载中…' : '加载更多评论' }}
+                </ElButton>
+              </div>
+            </template>
           </template>
         </section>
       </template>

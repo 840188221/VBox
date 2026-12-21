@@ -8,7 +8,7 @@
     "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
     "audit": "node tests/audit-dist.mjs",
     "package": "node scripts/package.mjs",
-    "test": "tsx tests/protocol.test.ts && tsx tests/ui-logic.test.ts && tsx tests/api-contract.test.ts && tsx tests/recommend.test.ts && tsx tests/search-detail.test.ts && tsx tests/account.test.ts && tsx tests/history-sync.test.ts"
+    "test": "tsx tests/protocol.test.ts && tsx tests/ui-logic.test.ts && tsx tests/api-contract.test.ts && tsx tests/recommend.test.ts && tsx tests/search-detail.test.ts && tsx tests/account.test.ts && tsx tests/history-sync.test.ts && tsx tests/comments-danmaku.test.ts"
   },
   "dependencies": {
     "element-plus": "^2.11.0",
