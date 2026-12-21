@@ -6,9 +6,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
+import CoverWall from '../components/immersive/CoverWall.vue'
+import DanmakuLayer from '../components/immersive/DanmakuLayer.vue'
 import EpisodeSheet from '../components/EpisodeSheet.vue'
+import FeedMetaPanel from '../components/immersive/FeedMetaPanel.vue'
+import FeedTopBar from '../components/immersive/FeedTopBar.vue'
 import FilterPanel from '../components/FilterPanel.vue'
+import ImmersiveActionRail from '../components/immersive/ImmersiveActionRail.vue'
 import MediaCover from '../components/MediaCover.vue'
+import PlayerControlsBar from '../components/immersive/PlayerControlsBar.vue'
 import type { DanmakuItem, Episode, FeedCard, FeedTab, VideoDetail } from '../api/types'
 import { formatDuration, friendlyError } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
@@ -500,23 +506,6 @@ function selectTab(tab: FeedTab): void {
   activeTab.value = tab
   categoryPlaying.value = false
   ensureTabLoaded(tab)
-  if (tab !== '16') {
-    void nextTick(() => {
-      if (coverScroll.value) coverScroll.value.scrollTop = 0
-    })
-  }
-}
-
-const coverScroll = ref<HTMLElement | null>(null)
-let coverScrollTimer: ReturnType<typeof setTimeout> | null = null
-function onCoverScroll(): void {
-  if (coverScrollTimer) clearTimeout(coverScrollTimer)
-  coverScrollTimer = setTimeout(() => {
-    coverScrollTimer = null
-    const el = coverScroll.value
-    if (!el || activeTab.value === '16') return
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) void loadMore(activeTab.value)
-  }, 140)
 }
 
 function playFromCover(item: FeedCard): void {
@@ -572,6 +561,10 @@ const volume = ref(100)
 const preferredQuality = ref('')
 const autoNext = ref(true)
 const displayTime = computed(() => (seekPreview.value != null ? seekPreview.value : currentTime.value))
+const displayTimeLabel = computed(() => {
+  const value = Math.max(0, Number(displayTime.value) || 0)
+  return value > 0.01 ? formatDuration(value) : '0:00'
+})
 const currentSeriesTitle = computed(() => currentDetail.value?.series.title || currentCard.value?.title || '红果短剧')
 const currentDescription = computed(
   () => currentDetail.value?.series.description || currentCard.value?.description || '',
@@ -604,6 +597,11 @@ const playStateLabel = computed(() => {
   if (playState.value === 'error') return '播放出错'
   return '待播放'
 })
+const videoVisible = computed(
+  () =>
+    !!currentOption.value &&
+    (playState.value === 'playing' || playState.value === 'paused' || playState.value === 'ended'),
+)
 
 function errorMessage(error: unknown, fallback: string): string {
   const record = error as { code?: unknown; message?: unknown } | null
@@ -620,6 +618,7 @@ function errorMessage(error: unknown, fallback: string): string {
 const danmakuItems = ref<DanmakuItem[]>([])
 const danmakuLoading = ref(false)
 const danmakuEnded = ref(true)
+const danmakuResetKey = ref(0)
 let danmakuEpoch = 0
 let danmakuNextStart = 0
 let danmakuCursor = ''
@@ -628,6 +627,7 @@ let danmakuEpisodeId = ''
 
 function resetDanmaku(): void {
   danmakuEpoch += 1
+  danmakuResetKey.value += 1
   danmakuItems.value = []
   danmakuLoading.value = false
   danmakuEnded.value = true
@@ -703,24 +703,6 @@ function maybeLoadNextDanmaku(): void {
   void loadDanmakuPage(danmakuEpisodeId, danmakuDurationMs, danmakuNextStart, danmakuCursor, false)
 }
 
-const activeDanmaku = computed(() => {
-  const nowMs = Math.floor(currentTime.value * 1000)
-  const out: Array<{ key: string; text: string; style: Record<string, string> }> = []
-  for (const item of danmakuItems.value) {
-    const elapsed = nowMs - item.offsetMs
-    if (elapsed < 0 || elapsed > 8000) continue
-    const top = 12 + ((out.length * 13) % 62)
-    const left = 100 - (elapsed / 8000) * 118
-    out.push({
-      key: item.id || `${item.offsetMs}:${item.text}`,
-      text: item.text,
-      style: { top: `${top}%`, left: `${Math.max(-10, left)}%` },
-    })
-    if (out.length >= 24) break
-  }
-  return out
-})
-
 function onDanmakuSent(payload: { text: string; offsetMs: number }): void {
   const item: DanmakuItem = {
     id: `local-${Date.now()}`,
@@ -738,10 +720,35 @@ const filterOpen = ref(false)
 const episodeSheetOpen = ref(false)
 const qualityOpen = ref(false)
 const filterIds = ref<string[]>([])
-const metaHovered = ref(false)
+const controlsOpen = ref(false)
+let controlsHideTimer: ReturnType<typeof setTimeout> | null = null
 
 function openComments(): void {
   commentsOpen.value = true
+}
+
+function openEpisodeSheet(): void {
+  closeMenus()
+  episodeSheetOpen.value = true
+}
+
+function closeMenus(): void {
+  qualityOpen.value = false
+  filterOpen.value = false
+}
+
+function toggleQualityMenu(): void {
+  const next = !qualityOpen.value
+  closeMenus()
+  episodeSheetOpen.value = false
+  qualityOpen.value = next
+}
+
+function toggleFilterPanel(): void {
+  const next = !filterOpen.value
+  closeMenus()
+  episodeSheetOpen.value = false
+  filterOpen.value = next
 }
 
 function needLoginFromDrawer(): void {
@@ -773,6 +780,10 @@ function clearFilters(): void {
   void applyFilters()
 }
 
+function closeFilterPanel(): void {
+  filterOpen.value = false
+}
+
 async function clearHostFilters(): Promise<void> {
   try {
     await vbox?.filters?.clear?.()
@@ -781,9 +792,34 @@ async function clearHostFilters(): Promise<void> {
   }
 }
 
+function showControls(): void {
+  if (controlsHideTimer) {
+    clearTimeout(controlsHideTimer)
+    controlsHideTimer = null
+  }
+  controlsOpen.value = true
+}
+
+function scheduleHideControls(): void {
+  if (controlsHideTimer) clearTimeout(controlsHideTimer)
+  controlsHideTimer = setTimeout(() => {
+    controlsHideTimer = null
+    controlsOpen.value = false
+  }, 280)
+}
+
+function handleControlsHover(active: boolean): void {
+  if (active) showControls()
+  else scheduleHideControls()
+}
+
+function toggleAutoNext(): void {
+  autoNext.value = !autoNext.value
+}
+
 const controlsVisible = computed(
   () =>
-    metaHovered.value ||
+    controlsOpen.value ||
     playState.value === 'paused' ||
     playState.value === 'error' ||
     episodeSheetOpen.value ||
@@ -837,8 +873,8 @@ async function stopHandleOnly(): Promise<void> {
 
 async function stopPlayback(clear = true): Promise<void> {
   if (currentDetail.value && currentEpisode.value) persistCurrent()
-  if (metaLeaveTimer) clearTimeout(metaLeaveTimer)
-  metaLeaveTimer = null
+  if (controlsHideTimer) clearTimeout(controlsHideTimer)
+  controlsHideTimer = null
   await stopHandleOnly()
   if (clear) {
     currentDetail.value = null
@@ -1128,18 +1164,16 @@ async function changeQuality(option: PlaybackOption): Promise<void> {
   await startPlayback(option, ep, currentEpisodeIndex.value, time, token)
 }
 
-function onSeekInput(event: Event): void {
-  const target = event.target as HTMLInputElement
-  const value = Number(target.value)
-  if (Number.isFinite(value)) seekPreview.value = Math.max(0, Math.min(duration.value || value, value))
+function onSeekPreview(value: number): void {
+  if (!Number.isFinite(value)) return
+  seekPreview.value = Math.max(0, Math.min(duration.value || value, value))
 }
 
-async function onSeekChange(event: Event): Promise<void> {
-  const target = event.target as HTMLInputElement
-  const value = Number(seekPreview.value ?? target.value)
+async function onSeekCommit(value: number): Promise<void> {
+  const target = Number(seekPreview.value ?? value)
   seekPreview.value = null
-  if (!Number.isFinite(value) || !rawHandle) return
-  const clamped = Math.max(0, Math.min(duration.value || value, value))
+  if (!Number.isFinite(target) || !rawHandle) return
+  const clamped = Math.max(0, Math.min(duration.value || target, target))
   try {
     await rawHandle.seek(clamped)
     currentTime.value = clamped
@@ -1148,15 +1182,14 @@ async function onSeekChange(event: Event): Promise<void> {
   }
 }
 
-function onVolumeInput(event: Event): void {
-  const target = event.target as HTMLInputElement
-  const value = Math.max(0, Math.min(100, Number(target.value) || 0))
-  volume.value = value
-  if (muted.value && value > 0) {
+function onVolumeValue(value: number): void {
+  const next = Math.max(0, Math.min(100, Number(value) || 0))
+  volume.value = next
+  if (muted.value && next > 0) {
     muted.value = false
     void rawHandle?.setMuted(false).catch(() => undefined)
   }
-  void rawHandle?.setVolume(value).catch(() => undefined)
+  void rawHandle?.setVolume(next).catch(() => undefined)
 }
 
 function toggleMute(): void {
@@ -1178,7 +1211,6 @@ let dragging = false
 let dragStartY = 0
 let dragStartScroll = 0
 let dragPointerId = -1
-let metaLeaveTimer: ReturnType<typeof setTimeout> | null = null
 
 function registerScreen(el: unknown, id: string): void {
   if (el instanceof HTMLElement) screenEls.set(id, el)
@@ -1293,20 +1325,6 @@ function onFeedPointerUp(): void {
   if (index >= displayQueue.value.length - 2) void loadMore(activeTab.value)
 }
 
-function onMetaEnter(): void {
-  if (metaLeaveTimer) clearTimeout(metaLeaveTimer)
-  metaLeaveTimer = null
-  metaHovered.value = true
-}
-
-function onMetaLeave(): void {
-  if (metaLeaveTimer) clearTimeout(metaLeaveTimer)
-  metaLeaveTimer = setTimeout(() => {
-    metaLeaveTimer = null
-    metaHovered.value = false
-  }, 280)
-}
-
 /* ---------------- watchers / lifecycle ---------------- */
 
 watch(
@@ -1392,8 +1410,7 @@ onBeforeUnmount(() => {
   playToken += 1
   persistCurrent()
   if (scrollTimer) clearTimeout(scrollTimer)
-  if (coverScrollTimer) clearTimeout(coverScrollTimer)
-  if (metaLeaveTimer) clearTimeout(metaLeaveTimer)
+  if (controlsHideTimer) clearTimeout(controlsHideTimer)
   if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
   void stopHandleOnly()
   resetDanmaku()
@@ -1411,81 +1428,28 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else>
-      <header class="hg-topbar">
-        <button type="button" class="hg-top-btn hg-search-btn" aria-label="搜索短剧" @click="goSearch">
-          <AppIcon name="search" :size="18" />
-          <span>搜索</span>
-        </button>
+      <FeedTopBar
+        :active-tab="activeTab"
+        :tabs="TABS"
+        @select="selectTab"
+        @search="goSearch"
+        @mine="goMine"
+      />
 
-        <nav class="hg-tabs" aria-label="视频分类">
-          <button
-            v-for="tab in TABS"
-            :key="tab.key"
-            type="button"
-            class="hg-tab"
-            :class="{ 'is-active': activeTab === tab.key }"
-            :aria-pressed="activeTab === tab.key"
-            @click="selectTab(tab.key)"
-          >
-            {{ tab.label }}
-          </button>
-        </nav>
+      <CoverWall
+        v-if="!feedVisible"
+        :items="activeCoverItems"
+        :loading="activeCoverState.loading"
+        :loading-more="activeCoverState.loadingMore"
+        :loaded="activeCoverState.loaded"
+        :error="activeCoverState.error"
+        :more-error="activeCoverState.moreError"
+        :has-more="activeCoverState.hasMore"
+        @play="playFromCover"
+        @retry="retryTab(activeTab)"
+        @load-more="loadMore(activeTab, $event)"
+      />
 
-        <button type="button" class="hg-top-btn hg-mine-btn" aria-label="我的" @click="goMine">
-          <span>我的</span>
-          <AppIcon name="user" :size="18" />
-        </button>
-      </header>
-
-      <!-- Category cover wall -->
-      <section v-if="!feedVisible" ref="coverScroll" class="hg-cover-view" @scroll.passive="onCoverScroll">
-        <div v-if="activeCoverState.loading && !activeCoverItems.length" class="hg-cover-loading">
-          <div v-for="n in 8" :key="n" class="hg-cover-skeleton"></div>
-        </div>
-        <div v-else-if="activeCoverState.error && !activeCoverItems.length" class="hg-cover-state">
-          <AppIcon name="alert" :size="28" />
-          <p>{{ activeCoverState.error }}</p>
-          <button type="button" class="hg-primary-btn" @click="retryTab(activeTab)">重试</button>
-        </div>
-        <div v-else-if="!activeCoverItems.length" class="hg-cover-state">
-          <AppIcon name="film" :size="28" />
-          <p>该分类暂时没有可展示的短剧</p>
-        </div>
-        <template v-else>
-          <div class="hg-cover-grid">
-            <button
-              v-for="item in activeCoverItems"
-              :key="item.id"
-              type="button"
-              class="hg-cover-card"
-              :aria-label="`播放 ${item.title}`"
-              @click="playFromCover(item)"
-            >
-              <div class="hg-cover-poster">
-                <MediaCover :src="item.cover" :alt="`${item.title} 封面`" ratio="3 / 4" />
-                <span v-if="item.badge" class="hg-cover-badge">{{ item.badge }}</span>
-                <span class="hg-cover-play" aria-hidden="true"><AppIcon name="play" :size="18" filled /></span>
-              </div>
-              <strong class="hg-cover-title">{{ item.title || '短剧' }}</strong>
-              <span class="hg-cover-meta">
-                {{ item.episodeCount > 0 ? `共 ${item.episodeCount} 集` : '短剧' }}
-                <template v-if="item.tags?.length"> · {{ item.tags[0] }}</template>
-              </span>
-            </button>
-          </div>
-          <div v-if="activeCoverState.loadingMore" class="hg-cover-more">加载更多中…</div>
-          <div v-else-if="activeCoverState.moreError" class="hg-cover-more">
-            <span>{{ activeCoverState.moreError }}</span>
-            <button type="button" class="hg-text-btn" @click="loadMore(activeTab, true)">重试</button>
-          </div>
-          <div v-else-if="activeCoverState.hasMore" class="hg-cover-more">
-            <button type="button" class="hg-text-btn" @click="loadMore(activeTab)">加载更多</button>
-          </div>
-          <p v-else class="hg-cover-end">已展示全部分类短剧</p>
-        </template>
-      </section>
-
-      <!-- Immersive vertical video feed -->
       <template v-else>
         <div
           ref="feedViewport"
@@ -1515,10 +1479,7 @@ onBeforeUnmount(() => {
               class="hg-feed-screen"
               aria-hidden="true"
             ></div>
-            <div
-              v-if="index !== displayIndex || (!currentOption && playState !== 'playing')"
-              class="hg-feed-poster"
-            >
+            <div v-if="index !== displayIndex || !videoVisible" class="hg-feed-poster">
               <MediaCover :src="item.cover" :alt="`${item.title} 封面`" fill icon="clapperboard" />
             </div>
             <div class="hg-feed-scrim" aria-hidden="true"></div>
@@ -1539,226 +1500,90 @@ onBeforeUnmount(() => {
             </div>
           </template>
           <template v-else>
-            <AppIcon name="film" :size="30" />
+            <AppIcon name="play" :size="30" />
             <p>暂无推荐短剧</p>
             <button type="button" class="hg-primary-btn" @click="retryTab('16')">换一批</button>
           </template>
         </div>
 
         <template v-if="currentCard">
-          <!-- Danmaku layer -->
-          <div v-if="activeDanmaku.length" class="hg-danmaku-layer" aria-hidden="true">
-            <span
-              v-for="item in activeDanmaku"
-              :key="item.key"
-              class="hg-danmaku-item"
-              :style="item.style"
-            >
-              {{ item.text }}
-            </span>
-          </div>
+          <DanmakuLayer
+            :items="danmakuItems"
+            :current-time="currentTime"
+            :playing="playState === 'playing'"
+            :epoch="danmakuResetKey"
+          />
 
-          <!-- Right action rail -->
-          <aside class="hg-action-rail" aria-label="互动操作">
-            <button
-              type="button"
-              class="hg-rail-btn"
-              :class="{ 'is-active': currentLiked }"
-              :disabled="likeBusy"
-              :aria-label="currentLiked ? '取消点赞' : '点赞'"
-              @click="toggleLike"
-            >
-              <span class="hg-rail-icon"><AppIcon name="heart" :size="24" /></span>
-              <span>点赞</span>
-            </button>
-            <button
-              type="button"
-              class="hg-rail-btn"
-              :class="{ 'is-active': currentFavorited }"
-              :disabled="favoriteBusy"
-              :aria-label="currentFavorited ? '取消收藏' : '收藏'"
-              @click="toggleFavorite"
-            >
-              <span class="hg-rail-icon"><AppIcon name="bookmark" :size="23" /></span>
-              <span>收藏</span>
-            </button>
-            <button type="button" class="hg-rail-btn" aria-label="评论" @click="openComments">
-              <span class="hg-rail-icon"><AppIcon name="message" :size="23" /></span>
-              <span>评论</span>
-            </button>
-            <button
-              type="button"
-              class="hg-rail-btn"
-              aria-label="切换静音"
-              @click="toggleMute"
-            >
-              <span class="hg-rail-icon">
-                <AppIcon :name="muted ? 'mute' : 'volume'" :size="22" />
-              </span>
-              <span>{{ muted ? '已静音' : '声音' }}</span>
-            </button>
-          </aside>
+          <ImmersiveActionRail
+            :liked="currentLiked"
+            :favorited="currentFavorited"
+            :muted="muted"
+            :like-busy="likeBusy"
+            :favorite-busy="favoriteBusy"
+            @like="toggleLike"
+            @favorite="toggleFavorite"
+            @comment="openComments"
+            @mute="toggleMute"
+          />
 
-          <!-- Bottom-left meta + hover controls -->
-          <div class="hg-meta-area" @mouseenter="onMetaEnter" @mouseleave="onMetaLeave">
-            <div class="hg-meta-info">
-              <span v-if="currentBadge" class="hg-badge">{{ currentBadge }}</span>
-              <h1 class="hg-title">{{ currentDetail ? currentSeriesTitle : '正在加载短剧…' }}</h1>
-              <p class="hg-desc">{{ currentDetail ? currentDescription : '正在获取短剧信息与分集列表' }}</p>
-              <div v-if="currentTags.length" class="hg-tags">
-                <span v-for="tag in currentTags" :key="tag">{{ tag }}</span>
-                <span v-if="episodeCount > 0">共 {{ episodeCount }} 集</span>
-              </div>
-            </div>
+          <FeedMetaPanel
+            :title="currentDetail ? currentSeriesTitle : '正在加载短剧…'"
+            :description="currentDetail ? currentDescription : '正在获取短剧信息与分集列表'"
+            :tags="currentTags"
+            :badge="currentBadge"
+            :episode-count="episodeCount"
+            :episode-label="episodeSubLabel"
+            :play-state-label="playStateLabel"
+            :play-state="playState"
+            :has-detail="!!currentDetail"
+            :detail-loading="detailLoading"
+            @mouseenter="showControls"
+            @mouseleave="scheduleHideControls"
+            @open-episodes="openEpisodeSheet"
+          />
 
-            <div class="hg-episode-row" @click="episodeSheetOpen = true">
-              <button
-                type="button"
-                class="hg-episode-trigger"
-                :disabled="!currentDetail && !detailLoading"
-                :aria-expanded="episodeSheetOpen"
-                aria-label="打开选集"
-              >
-                <AppIcon name="list" :size="15" />
-                <span>选集 · {{ currentEpisodeIndex >= 0 ? episodeSubLabel : '加载中…' }}</span>
-                <AppIcon name="arrowRight" :size="13" />
-              </button>
-              <span class="hg-play-state">
-                <i class="hg-state-dot" :class="`is-${playState}`"></i>{{ playStateLabel }}
-              </span>
-            </div>
-
-            <div class="hg-controls" :class="{ 'is-open': controlsVisible }" aria-label="视频播放控件">
-              <div class="hg-progress-row">
-                <span class="hg-time">{{ formatDuration(displayTime) }}</span>
-                <input
-                  class="hg-progress-input"
-                  type="range"
-                  min="0"
-                  :max="Math.max(1, duration || 1)"
-                  step="0.1"
-                  :value="seekPreview ?? currentTime"
-                  :disabled="!handleReady || duration <= 0"
-                  aria-label="播放进度"
-                  @input="onSeekInput"
-                  @change="onSeekChange"
-                />
-                <span class="hg-time">{{ formatDuration(duration) }}</span>
-              </div>
-              <div class="hg-control-row">
-                <button
-                  type="button"
-                  class="hg-ctrl-btn"
-                  :disabled="!currentDetail || currentEpisodeIndex <= 0"
-                  aria-label="上一集"
-                  title="上一集"
-                  @click="playPrevEpisode"
-                >
-                  <AppIcon name="skipBack" :size="18" />
-                </button>
-                <button
-                  type="button"
-                  class="hg-ctrl-btn hg-ctrl-main"
-                  :aria-label="playState === 'playing' ? '暂停' : '播放'"
-                  :title="playState === 'playing' ? '暂停' : '播放'"
-                  @click="togglePlayback"
-                >
-                  <AppIcon :name="playState === 'playing' ? 'pause' : 'play'" :size="20" :filled="playState !== 'playing'" />
-                </button>
-                <button
-                  type="button"
-                  class="hg-ctrl-btn"
-                  :disabled="!currentDetail || currentEpisodeIndex >= episodes.length - 1"
-                  aria-label="下一集"
-                  title="下一集"
-                  @click="playNextEpisode"
-                >
-                  <AppIcon name="skipForward" :size="18" />
-                </button>
-                <span class="hg-ctrl-divider"></span>
-                <button
-                  type="button"
-                  class="hg-ctrl-btn"
-                  :aria-label="muted ? '取消静音' : '静音'"
-                  :title="muted ? '取消静音' : '静音'"
-                  @click="toggleMute"
-                >
-                  <AppIcon :name="muted ? 'mute' : 'volume'" :size="18" />
-                </button>
-                <input
-                  class="hg-volume-input"
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  :value="muted ? 0 : volume"
-                  aria-label="音量"
-                  @input="onVolumeInput"
-                />
-                <span class="hg-ctrl-divider"></span>
-                <div class="hg-pop-anchor">
-                  <button
-                    type="button"
-                    class="hg-ctrl-btn hg-ctrl-text"
-                    :disabled="!currentOptions.length"
-                    :aria-expanded="qualityOpen"
-                    title="清晰度"
-                    @click="qualityOpen = !qualityOpen; filterOpen = false; episodeSheetOpen = false"
-                  >
-                    <AppIcon name="sparkles" :size="16" />
-                    <span>{{ currentOption?.Quality || '清晰度' }}</span>
-                  </button>
-                  <div v-if="qualityOpen" class="hg-quality-menu" role="menu">
-                    <button
-                      v-for="option in currentOptions"
-                      :key="option.URL"
-                      type="button"
-                      class="hg-quality-item"
-                      :class="{ 'is-active': currentOption?.URL === option.URL }"
-                      role="menuitem"
-                      @click="changeQuality(option)"
-                    >
-                      <span>{{ option.Quality || `${option.Height}P` }}</span>
-                      <small>{{ option.Width }}×{{ option.Height }} · {{ option.Codec }}</small>
-                      <AppIcon v-if="currentOption?.URL === option.URL" name="check" :size="14" />
-                    </button>
-                  </div>
-                </div>
-                <div class="hg-pop-anchor">
-                  <button
-                    type="button"
-                    class="hg-ctrl-btn hg-ctrl-text"
-                    :class="{ 'is-active': filterIds.length > 0 || filterOpen }"
-                    :aria-expanded="filterOpen"
-                    title="视频滤镜"
-                    @click="filterOpen = !filterOpen; qualityOpen = false; episodeSheetOpen = false"
-                  >
-                    <AppIcon name="filter" :size="16" />
-                    <span>滤镜{{ filterIds.length ? `(${filterIds.length})` : '' }}</span>
-                  </button>
-                </div>
-                <span class="hg-ctrl-spacer"></span>
-                <button
-                  type="button"
-                  class="hg-ctrl-btn hg-ctrl-text"
-                  :class="{ 'is-active': autoNext }"
-                  :aria-pressed="autoNext"
-                  title="自动连播"
-                  @click="autoNext = !autoNext"
-                >
-                  <span>连播{{ autoNext ? '开' : '关' }}</span>
-                </button>
-              </div>
-            </div>
-          </div>
+          <PlayerControlsBar
+            :visible="controlsVisible"
+            :playing="playState === 'playing'"
+            :has-prev="currentEpisodeIndex > 0"
+            :has-next="currentEpisodeIndex >= 0 && currentEpisodeIndex < episodes.length - 1"
+            :has-handle="handleReady"
+            :duration="duration"
+            :seek-value="seekPreview ?? currentTime"
+            :display-time="displayTimeLabel"
+            :total-time="formatDuration(duration)"
+            :muted="muted"
+            :volume="volume"
+            :quality-open="qualityOpen"
+            :quality-label="currentOption?.Quality || '清晰度'"
+            :options="currentOptions"
+            :current-option="currentOption"
+            :filter-open="filterOpen"
+            :filter-count="filterIds.length"
+            :auto-next="autoNext"
+            @hover="handleControlsHover"
+            @prev="playPrevEpisode"
+            @next="playNextEpisode"
+            @toggle="togglePlayback"
+            @seek-input="onSeekPreview"
+            @seek-change="onSeekCommit"
+            @mute="toggleMute"
+            @volume="onVolumeValue"
+            @toggle-quality="toggleQualityMenu"
+            @select-quality="changeQuality"
+            @toggle-filter="toggleFilterPanel"
+            @toggle-auto-next="toggleAutoNext"
+          />
 
           <div
             v-if="playState === 'opening' || episodeLoading || detailLoading"
             class="hg-buffering"
             role="status"
           >
-            <AppIcon name="loader" :size="22" class="hg-spin" />
-            <span>{{ detailLoading ? '正在加载短剧…' : episodeLoading ? '正在解析播放地址…' : '正在打开视频…' }}</span>
+            <AppIcon name="loader" :size="20" class="hg-spin" />
+            <span>
+              {{ detailLoading ? '正在加载短剧…' : episodeLoading ? '正在解析播放地址…' : '正在打开视频…' }}
+            </span>
           </div>
 
           <div v-if="playError" class="hg-play-error" role="alert">
@@ -1800,7 +1625,7 @@ onBeforeUnmount(() => {
       <FilterPanel
         :open="filterOpen"
         :active-ids="filterIds"
-        @close="filterOpen = false"
+        @close="closeFilterPanel"
         @toggle="toggleFilter"
         @clear="clearFilters"
       />

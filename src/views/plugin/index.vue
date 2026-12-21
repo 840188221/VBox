@@ -18,6 +18,7 @@ import type {
   DownloadTask,
   ExtSessionInfo,
   PlayerState,
+  PluginInfo,
 } from '@/types'
 
 type PlaybackState = 'idle' | 'opening' | 'playing' | 'paused' | 'ended' | 'error'
@@ -283,9 +284,14 @@ watch(
 
 /* ---------------- 会话生命周期 ---------------- */
 
+function clearSessionFilters() {
+  void api.pluginClearSessionFilters().catch(() => {})
+}
+
 function closeCurrentSession() {
   const current = session.value
   session.value = null
+  clearSessionFilters()
   if (current) {
     void api.appPluginSessionClose(current.sessionId).catch(() => {})
   }
@@ -294,6 +300,7 @@ function closeCurrentSession() {
 async function init() {
   const target = key.value
   const seq = ++loadSeq
+  clearSessionFilters()
   void stopPluginPlayback(false)
   stopDownloadPolling()
   downloads.clear()
@@ -766,6 +773,96 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
   return { handleId: handle.id, state: 'opening' }
 }
 
+interface PluginFilterPack {
+  id: string
+  name: string
+  kind: 'shader' | 'lavfi' | 'bundle'
+  version: string
+  description: string
+  author: string
+  enabled: boolean
+}
+
+function isFilterPlugin(plugin: PluginInfo): boolean {
+  return (
+    plugin.status !== 'error' &&
+    (plugin.shaders.length > 0 || plugin.videoFilters.length > 0 || plugin.audioFilters.length > 0)
+  )
+}
+
+function filterPackKind(plugin: PluginInfo): PluginFilterPack['kind'] {
+  const hasShader = plugin.shaders.length > 0
+  const hasFilter = plugin.videoFilters.length > 0 || plugin.audioFilters.length > 0
+  if (hasShader && hasFilter) return 'bundle'
+  if (hasShader) return 'shader'
+  if (hasFilter) return 'lavfi'
+  return plugin.type === 'shader' ? 'shader' : plugin.type === 'filter' ? 'lavfi' : 'bundle'
+}
+
+async function handleFiltersCall(method: string, params: Record<string, unknown>): Promise<unknown> {
+  requirePermission('filters')
+  if (method === 'list') {
+    const overview = await api.pluginOverview()
+    if (overview.disabled) return []
+    return overview.plugins
+      .filter(isFilterPlugin)
+      .slice()
+      .sort((a, b) => a.order - b.order)
+      .map<PluginFilterPack>((plugin) => ({
+        id: plugin.id,
+        name: plugin.name || plugin.id,
+        kind: filterPackKind(plugin),
+        version: plugin.version || '',
+        description: plugin.description || '',
+        author: plugin.author || '',
+        // `enabled` is the global VBox toggle; plugins may still attach a
+        // globally disabled pack to their own session.
+        enabled: plugin.enabled,
+      }))
+  }
+  if (method === 'clear') {
+    await api.pluginClearSessionFilters()
+    return undefined
+  }
+  if (method === 'apply') {
+    const raw = params.packIds
+    if (!Array.isArray(raw)) {
+      throw rpcError('E_INVALID_ARGUMENT', 'filters.apply 需要 packIds 数组')
+    }
+    const ids: string[] = []
+    for (const item of raw) {
+      if (typeof item !== 'string' || !item.trim()) {
+        throw rpcError('E_INVALID_ARGUMENT', 'packIds 必须是非空字符串数组')
+      }
+      if (!ids.includes(item)) ids.push(item)
+    }
+    if (!ids.length) {
+      await api.pluginClearSessionFilters()
+      return undefined
+    }
+    const overview = await api.pluginOverview()
+    if (overview.disabled) throw rpcError('E_NOT_FOUND', '当前 VBox 已禁用滤镜插件')
+    const installed = new Map(overview.plugins.map((plugin) => [plugin.id, plugin]))
+    for (const id of ids) {
+      const plugin = installed.get(id)
+      if (!plugin || !isFilterPlugin(plugin)) {
+        throw rpcError('E_NOT_FOUND', `滤镜包不存在或未安装: ${id}`)
+      }
+    }
+    try {
+      await api.pluginSetSessionFilters(ids)
+    } catch (error) {
+      const text = api.formatError(error)
+      if (/不存在|未安装|不可用|不包含滤镜/.test(text)) {
+        throw rpcError('E_NOT_FOUND', text)
+      }
+      throw error
+    }
+    return undefined
+  }
+  throw rpcError('E_NOT_SUPPORTED', `filters.${method} 尚未支持`)
+}
+
 async function handlePlayerPlay(params: Record<string, unknown>): Promise<unknown> {
   // 同一时刻只允许一路原生播放；串行化 play 请求，后一次调用接管前一次。
   return enqueuePlayerOp(() => startPluginPlay(params))
@@ -1101,7 +1198,7 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
     case 'filters.list':
     case 'filters.apply':
     case 'filters.clear':
-      throw rpcError('E_NOT_SUPPORTED', '滤镜能力尚未在插件运行时开放（规划中）')
+      return handleFiltersCall(method.split('.')[1], params)
     case 'storage.get':
       return api.appPluginStorageGet(current.sessionId, asString(params.key))
     case 'storage.set':
@@ -1187,6 +1284,7 @@ function onMessage(event: MessageEvent) {
 
 function onIframeLoad() {
   sdkReady = false
+  clearSessionFilters()
   if (embeddedActive) void stopPluginPlayback(true)
 }
 

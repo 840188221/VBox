@@ -537,6 +537,8 @@ pub fn run() {
             plugins::plugin_set_enabled,
             plugins::plugin_set_order,
             plugins::plugin_set_preset,
+            plugins::plugin_set_session_filters,
+            plugins::plugin_clear_session_filters,
             plugins::plugin_open_dir,
             plugins::plugin_open_url,
             app_plugins::ext_overview,

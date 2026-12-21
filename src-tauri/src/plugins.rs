@@ -197,6 +197,8 @@ pub struct PluginStore {
     root: PathBuf,
     state_path: PathBuf,
     state: Mutex<PluginState>,
+    /// 插件会话附加的滤镜包 id（按 apply 顺序）；不写入全局配置。
+    session_filters: Mutex<Vec<String>>,
     disabled: bool,
 }
 
@@ -213,6 +215,7 @@ impl PluginStore {
             root,
             state_path,
             state: Mutex::new(state),
+            session_filters: Mutex::new(Vec::new()),
             disabled,
         }
     }
@@ -428,7 +431,49 @@ impl PluginStore {
         })
     }
 
-    /// 返回已启用且校验通过的插件（按 order 排序）。
+    fn session_filters(&self) -> Vec<String> {
+        match self.session_filters.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    /// 校验并记录插件会话附加的滤镜包（只接受已安装且有效的包 id）。
+    pub fn set_session_filters(&self, ids: &[String]) -> Result<(), String> {
+        let state = self.state();
+        let all = self.scan_all(&state);
+        let mut next = Vec::new();
+        for id in ids {
+            if next.iter().any(|item| item == id) {
+                continue;
+            }
+            let Some(plugin) = all.iter().find(|item| &item.id == id) else {
+                return Err(format!("滤镜包不存在或未安装: {id}"));
+            };
+            if plugin.error.is_some() {
+                return Err(format!("滤镜包不可用: {id}"));
+            }
+            if plugin.shaders.is_empty() && plugin.video_filters.is_empty() && plugin.audio_filters.is_empty() {
+                return Err(format!("资源包不包含滤镜内容: {id}"));
+            }
+            next.push(id.clone());
+        }
+        drop(state);
+        match self.session_filters.lock() {
+            Ok(mut guard) => *guard = next,
+            Err(poisoned) => *poisoned.into_inner() = next,
+        }
+        Ok(())
+    }
+
+    pub fn clear_session_filters(&self) {
+        match self.session_filters.lock() {
+            Ok(mut guard) => guard.clear(),
+            Err(poisoned) => poisoned.into_inner().clear(),
+        }
+    }
+
+    /// 扫描插件目录，返回有效且启用的滤镜资源包（按 order 排序）。
     fn enabled_plugins(&self, state: &PluginState) -> Result<Vec<PluginInfo>, String> {
         let mut items = self.scan_all(state);
         items.retain(|item| item.enabled && item.error.is_none());
@@ -833,10 +878,23 @@ pub fn apply_render(app: &AppHandle) -> Result<(), String> {
         return apply_plan(app, &[], "", "");
     }
 
-    let (plugins, had_error) = {
+    let session_filters = store.session_filters();
+    let (mut plugins, had_error) = {
         let state = store.state();
         (store.enabled_plugins(&state)?, state.last_error.is_some())
     };
+    if !session_filters.is_empty() {
+        let state = store.state();
+        let all = store.scan_all(&state);
+        for id in &session_filters {
+            if plugins.iter().any(|plugin| &plugin.id == id) {
+                continue;
+            }
+            if let Some(found) = all.iter().find(|plugin| &plugin.id == id && plugin.error.is_none()) {
+                plugins.push(found.clone());
+            }
+        }
+    }
 
     // 第三方插件声明 stackWithBuiltin=false 时，顶掉内置 Anime4K（换一套算法而不是叠加）。
     // 多个「替换型」超分同时启用时只取顺序最靠前的一个，避免两条放大链同时跑。
@@ -1126,6 +1184,27 @@ pub fn plugin_set_preset(
     Ok(store.overview())
 }
 
+/// 设置插件会话附加的滤镜包（不修改 VBox 全局滤镜配置）。
+#[tauri::command]
+pub fn plugin_set_session_filters(
+    app: AppHandle,
+    store: State<'_, PluginStore>,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    store.set_session_filters(&ids)?;
+    apply_if_playing(&app)
+}
+
+/// 清空插件会话附加的滤镜包。
+#[tauri::command]
+pub fn plugin_clear_session_filters(
+    app: AppHandle,
+    store: State<'_, PluginStore>,
+) -> Result<(), String> {
+    store.clear_session_filters();
+    apply_if_playing(&app)
+}
+
 #[tauri::command]
 pub fn plugin_open_dir(app: AppHandle, store: State<'_, PluginStore>) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
@@ -1263,6 +1342,21 @@ mod tests {
         std::fs::write(&path, "{ broken").expect("write");
         let fallback = PluginState::load(&path);
         assert!(fallback.enabled.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn session_filters_validate_order_dedupe_and_clear() {
+        let dir = temp_dir("session_filters");
+        let store = PluginStore::new(&dir);
+        store.install_bundled().expect("install bundled plugins");
+        assert!(store.set_session_filters(&["missing.pack".to_string()]).is_err());
+        assert!(store.session_filters().is_empty());
+        let first = BUNDLED_PLUGIN_ID.to_string();
+        assert!(store.set_session_filters(&[first.clone(), first.clone()]).is_ok());
+        assert_eq!(store.session_filters(), vec![first]);
+        store.clear_session_filters();
+        assert!(store.session_filters().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

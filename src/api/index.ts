@@ -899,6 +899,14 @@ export function pluginSetPreset(pluginId: string, preset: string): Promise<Plugi
     : core.pluginSetPreset(pluginId, preset)
 }
 
+export function pluginSetSessionFilters(ids: string[]): Promise<void> {
+  return demoMode ? Promise.resolve() : core.pluginSetSessionFilters(ids)
+}
+
+export function pluginClearSessionFilters(): Promise<void> {
+  return demoMode ? Promise.resolve() : core.pluginClearSessionFilters()
+}
+
 export function pluginOpenDir(): Promise<void> {
   return demoMode ? Promise.resolve() : core.pluginOpenDir()
 }
