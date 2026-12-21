@@ -19,8 +19,11 @@ import type {
   DownloadStartPayload,
   DownloadTask,
   DanmakuOverlayItem,
+  ExtFileFilter,
+  ExtFilePickOptions,
   ExtSessionInfo,
   PlayerState,
+  PlayerTrack,
   PluginInfo,
   PluginDanmakuConfig,
   PluginPlayerControlQuality,
@@ -40,7 +43,47 @@ interface PlayerHandle {
   state: PlaybackState
   ready: Promise<void>
   lastProgressAt: number
-  mode: 'overlay' | 'embedded'
+  mode: 'overlay' | 'embedded' | 'surface'
+}
+
+type PluginFit = 'contain' | 'cover'
+
+interface PluginPlaySource {
+  url: string
+  headers?: Record<string, string>
+  referer?: string
+  userAgent?: string
+  title?: string
+  startSec?: number
+  decryptKey?: string
+  subtitles?: Array<{ url: string; title?: string; lang?: string }>
+}
+
+interface PluginSurfaceState {
+  id: string
+  fit: PluginFit
+  autoPause: boolean
+  muted: boolean
+  volume: number
+  source: PluginPlaySource | null
+  handle: PlayerHandle | null
+  autoPaused: boolean
+  rect: Record<string, unknown> | null
+}
+
+interface PluginTrackSnapshotItem {
+  id: string
+  label: string
+  lang?: string
+  codec?: string
+  external: boolean
+}
+
+interface PluginTracksSnapshot {
+  audioTracks: PluginTrackSnapshotItem[]
+  subtitleTracks: PluginTrackSnapshotItem[]
+  activeAudioId: string
+  activeSubtitleId: string
 }
 
 interface PluginDownloadEntry {
@@ -81,6 +124,13 @@ let controlsSeq = 0
 
 const pluginDanmaku = ref<{ id: string; config: PluginDanmakuConfig } | null>(null)
 let danmakuSeq = 0
+
+let surfaceSeq = 0
+let pluginSurface: PluginSurfaceState | null = null
+let embeddedVisibleRatio = 0
+const pickedFilePaths = new Set<string>()
+let imageRequestSeq = 0
+const MAX_IMAGE_PREFETCH = 64
 
 const overlayVisible = ref(false)
 const playerTitle = ref('')
@@ -125,7 +175,7 @@ async function resumeEmbedIfNeeded(): Promise<void> {
   embedResumeOnEnd = false
   embedResumeHandleId = ''
   if (!shouldResume) return
-  if (!embeddedActive || activeHandle?.mode !== 'embedded' || activeHandle?.id !== handleId) return
+  if (!embeddedActive || !activeHandle || !isEmbeddedMode(activeHandle.mode) || activeHandle.id !== handleId) return
   const status = playback.snapshot.status
   if (status === 'idle' || status === 'ended' || status === 'error') return
   try {
@@ -207,6 +257,103 @@ function requirePermission(permission: string): ExtSessionInfo {
     throw rpcError('E_PERMISSION', `插件清单未声明 ${permission} 权限`)
   }
   return current
+}
+
+function normalizePluginFit(value: unknown): PluginFit {
+  if (value === undefined || value === null || value === '') return 'contain'
+  if (value === 'contain' || value === 'cover') return value
+  throw rpcError('E_INVALID_ARGUMENT', 'fit 只能是 contain 或 cover')
+}
+
+function normalizePluginSource(raw: Record<string, unknown> | null): PluginPlaySource {
+  if (!raw) throw rpcError('E_INVALID_ARGUMENT', '缺少播放源')
+  const url = asString(raw.url).trim()
+  if (!/^https?:\/\//i.test(url)) {
+    throw rpcError('E_INVALID_ARGUMENT', '需要有效的 http(s) 视频 URL')
+  }
+  const headers: Record<string, string> = {}
+  const rawHeaders = asRecord(raw.headers)
+  if (rawHeaders) {
+    for (const [name, value] of Object.entries(rawHeaders)) {
+      if (name.trim() && typeof value === 'string') headers[name] = value
+    }
+  }
+  const startRaw = Number(raw.startSec)
+  const subtitles: NonNullable<PluginPlaySource['subtitles']> = []
+  if (Array.isArray(raw.subtitles)) {
+    for (const item of raw.subtitles.slice(0, 16)) {
+      const row = asRecord(item)
+      const subtitleUrl = asString(row?.url).trim()
+      if (!row || !/^https?:\/\//i.test(subtitleUrl)) continue
+      const track: { url: string; title?: string; lang?: string } = { url: subtitleUrl }
+      const title = asString(row.title)
+      const lang = asString(row.lang)
+      if (title) track.title = title.slice(0, 120)
+      if (lang) track.lang = lang.slice(0, 32)
+      subtitles.push(track)
+    }
+  }
+  const source: PluginPlaySource = { url }
+  if (Object.keys(headers).length) source.headers = headers
+  const referer = asString(raw.referer).trim()
+  if (referer) source.referer = referer
+  const userAgent = asString(raw.userAgent).trim()
+  if (userAgent) source.userAgent = userAgent
+  const title = asString(raw.title).trim()
+  if (title) source.title = title.slice(0, 200)
+  const decryptKey = asString(raw.decryptKey).trim()
+  if (decryptKey) source.decryptKey = decryptKey
+  if (Number.isFinite(startRaw) && startRaw > 0) source.startSec = startRaw
+  if (subtitles.length) source.subtitles = subtitles
+  return source
+}
+
+function pluginFitOrThrow(fit: unknown): PluginFit {
+  if (fit !== 'contain' && fit !== 'cover') {
+    throw rpcError('E_INVALID_ARGUMENT', 'fit 只能是 contain 或 cover')
+  }
+  return fit
+}
+
+/** 当前插件播放的轨道快照；无活动播放时返回空轨道，避免带出其它页面状态。 */
+function currentPluginTracks(): PluginTracksSnapshot {
+  const snap = playback.snapshot
+  const mapTrack = (track: PlayerTrack): PluginTrackSnapshotItem => {
+    const item: PluginTrackSnapshotItem = {
+      id: String(track.id),
+      label: track.label || `轨道 ${track.id}`,
+      external: Boolean(track.external),
+    }
+    if (track.lang) item.lang = track.lang
+    if (track.codec) item.codec = track.codec
+    return item
+  }
+  return {
+    audioTracks: (snap.audioTracks ?? []).map(mapTrack),
+    subtitleTracks: (snap.subtitleTracks ?? []).map(mapTrack),
+    activeAudioId: snap.activeAudioId || 'no',
+    activeSubtitleId: snap.activeSubtitleId || 'no',
+  }
+}
+
+function emptyPluginTracks(): PluginTracksSnapshot {
+  return {
+    audioTracks: [],
+    subtitleTracks: [],
+    activeAudioId: 'no',
+    activeSubtitleId: 'no',
+  }
+}
+
+function emitPluginTracks(): void {
+  const handle = activeHandle
+  if (!sdkReady || !handle || !isHandleLive(handle)) return
+  sendEvent('player-tracks', { handleId: handle.id, ...currentPluginTracks() })
+}
+
+function fileNameFromPath(path: string): string {
+  const parts = path.split(/[\\/]/)
+  return parts[parts.length - 1] || path
 }
 
 function sendToPlugin(message: Record<string, unknown>) {
@@ -311,6 +458,9 @@ function closeCurrentSession() {
   pluginControls.value = null
   pluginControlsTick.value = 0
   pluginDanmaku.value = null
+  pluginSurface = null
+  pickedFilePaths.clear()
+  embeddedVisibleRatio = 0
   clearSessionFilters()
   if (current) {
     void api.appPluginSessionClose(current.sessionId).catch(() => {})
@@ -323,6 +473,8 @@ async function init() {
   pluginControls.value = null
   pluginControlsTick.value = 0
   pluginDanmaku.value = null
+  pluginSurface = null
+  pickedFilePaths.clear()
   clearSessionFilters()
   void stopPluginPlayback(false)
   stopDownloadPolling()
@@ -397,7 +549,7 @@ function setHandleState(handle: PlayerHandle, state: PlaybackState) {
 
 function isHandleLive(handle: PlayerHandle | null): handle is PlayerHandle {
   if (!handle) return false
-  return handle.mode === 'embedded' ? embeddedActive : overlayVisible.value
+  return handle.mode === 'overlay' ? overlayVisible.value : embeddedActive
 }
 
 watch(
@@ -445,11 +597,48 @@ watch(
   },
 )
 
+watch(
+  () => {
+    const snap = playback.snapshot
+    const trackKey = (tracks: PlayerTrack[] | undefined) =>
+      (tracks ?? [])
+        .map(
+          (track) =>
+            `${track.id}:${track.label}:${track.lang ?? ''}:${track.codec ?? ''}:${
+              track.external ? 1 : 0
+            }`,
+        )
+        .join('|')
+    return `${snap.activeAudioId}|${snap.activeSubtitleId}|${trackKey(
+      snap.audioTracks,
+    )}|${trackKey(snap.subtitleTracks)}`
+  },
+  () => {
+    emitPluginTracks()
+  },
+)
+
+watch(
+  () => [playback.snapshot.status, playback.snapshot.paused] as const,
+  () => {
+    evaluateSurfaceAutoPause()
+  },
+)
+
+function isEmbeddedMode(mode: PlayerHandle['mode']): boolean {
+  return mode === 'embedded' || mode === 'surface'
+}
+
 async function stopPluginPlayback(notifySdk: boolean): Promise<void> {
   resetEmbedFreeze()
   const handle = activeHandle
+  const wasSurface = handle?.mode === 'surface'
   if (handle) {
     activeHandle = null
+    if (pluginSurface && pluginSurface.id === handle.id) {
+      pluginSurface.handle = null
+      pluginSurface.autoPaused = false
+    }
     if (notifySdk) {
       handle.state = 'idle'
       sendPlayerEvent(handle.id, 'state', 'idle')
@@ -462,6 +651,7 @@ async function stopPluginPlayback(notifySdk: boolean): Promise<void> {
     embeddedActive = false
     pluginEmbeddedActive.value = false
     lastEmbeddedRect = null
+    embeddedVisibleRatio = 0
     try {
       await setEmbedVisible(false)
     } catch {
@@ -495,18 +685,53 @@ async function stopPluginPlayback(notifySdk: boolean): Promise<void> {
       }
     }
   }
+
+  // 表面停止后恢复普通播放器的默认填充；下次表面 mount / setFit 会重新设置。
+  if (wasSurface) {
+    try {
+      await api.playerSetFit('contain')
+    } catch {
+      // 旧后端或演示模式忽略
+    }
+  }
+}
+
+/** 释放当前插件表面（destroy / 新 play / 页面切换）：通知句柄 idle 并停止播放。 */
+async function releasePluginSurface(notifySdk: boolean): Promise<void> {
+  const surface = pluginSurface
+  if (!surface) return
+  pluginSurface = null
+  const handle = activeHandle
+  if (handle && handle.mode === 'surface' && handle.id === surface.id) {
+    await stopPluginPlayback(notifySdk)
+    return
+  }
+  if (notifySdk) {
+    if (surface.handle) surface.handle.state = 'idle'
+    sendPlayerEvent(surface.id, 'state', 'idle')
+  }
+  surface.handle = null
+  try {
+    await api.playerSetFit('contain')
+  } catch {
+    // 忽略
+  }
 }
 
 function stopFromOverlay() {
   void stopPluginPlayback(true)
 }
 
-function buildPlayHeaders(source: Record<string, unknown>): Record<string, string> {
+function buildPlayHeaders(source: {
+  headers?: unknown
+  referer?: unknown
+  userAgent?: unknown
+}): Record<string, string> {
   const headers: Record<string, string> = {}
   const rawHeaders = asRecord(source.headers)
   if (rawHeaders) {
     for (const [name, value] of Object.entries(rawHeaders)) {
-      if (typeof value === 'string') headers[name] = value
+      if (name.trim() && typeof value === 'string') headers[name] = value
     }
   }
   const referer = asString(source.referer)
@@ -528,6 +753,7 @@ function intersectCssRect(
 }
 
 function resetEmbeddedStage(): void {
+  embeddedVisibleRatio = 0
   const stage = embedStageEl.value
   if (stage) {
     stage.style.left = '0px'
@@ -538,6 +764,7 @@ function resetEmbeddedStage(): void {
     stage.style.setProperty('-webkit-clip-path', '')
   }
   if (stage) embeddedPlayer.syncRect(stage, { full: null, clip: null })
+  evaluateSurfaceAutoPause()
 }
 
 /** 把插件 iframe 里上报的「完整元素矩形 + 可见裁剪矩形」换算成宿主坐标并同步。 */
@@ -579,6 +806,10 @@ function applyEmbeddedRect(rect: Record<string, unknown> | null): void {
     height: window.innerHeight,
   })
   const visibleClip = clip.width >= 1 && clip.height >= 1 ? clip : null
+  embeddedVisibleRatio =
+    visibleClip && full.width * full.height > 0
+      ? (visibleClip.width * visibleClip.height) / (full.width * full.height)
+      : 0
   const rawRadius = Number(rect.radius)
   const radius = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 0
 
@@ -599,6 +830,30 @@ function applyEmbeddedRect(rect: Record<string, unknown> | null): void {
     stage.style.setProperty('-webkit-clip-path', 'inset(100%)')
   }
   embeddedPlayer.syncRect(stage, { full, clip: visibleClip, radius })
+  evaluateSurfaceAutoPause()
+}
+
+function evaluateSurfaceAutoPause(): void {
+  const surface = pluginSurface
+  if (!surface || !surface.autoPause) return
+  const handle = activeHandle
+  if (!embeddedActive || !handle || handle.mode !== 'surface' || handle.id !== surface.id) return
+  const frame = iframeEl.value
+  const frameRect = frame?.getBoundingClientRect()
+  const visibleInHost =
+    document.visibilityState !== 'hidden' &&
+    !!frameRect &&
+    frameRect.width >= 1 &&
+    frameRect.height >= 1
+  if (visibleInHost && embeddedVisibleRatio >= 0.5) {
+    surface.autoPaused = false
+    return
+  }
+  if (surface.autoPaused) return
+  const snap = playback.snapshot
+  if (snap.paused || !['playing', 'buffering'].includes(snap.status)) return
+  surface.autoPaused = true
+  void embeddedPlayer.pause().catch(() => {})
 }
 
 function refreshEmbeddedRect() {
@@ -613,7 +868,7 @@ function refreshEmbeddedRect() {
  */
 async function beginEmbedFreeze(): Promise<{ dataUrl: string; width: number; height: number } | null> {
   if (embedFreezeActive || embedFreezeInFlight) return null
-  if (!embeddedActive || activeHandle?.mode !== 'embedded' || !activeHandle) return null
+  if (!embeddedActive || !activeHandle || !isEmbeddedMode(activeHandle.mode)) return null
   const snap = playback.snapshot
   if (
     !snap.videoReady ||
@@ -639,8 +894,8 @@ async function beginEmbedFreeze(): Promise<{ dataUrl: string; width: number; hei
   await pendingPause
   if (token !== embedFreezeToken) return null
   embedFreezeInFlight = false
-  if (!frame?.dataUrl || !embeddedActive || activeHandle?.mode !== 'embedded') {
-    if (embeddedActive && activeHandle?.mode === 'embedded') {
+  if (!frame?.dataUrl || !embeddedActive || !activeHandle || !isEmbeddedMode(activeHandle.mode)) {
+    if (embeddedActive && activeHandle && isEmbeddedMode(activeHandle.mode)) {
       await setEmbedVisible(true)
     }
     await resumeEmbedIfNeeded()
@@ -655,7 +910,7 @@ async function endEmbedFreeze(): Promise<void> {
   const wasHidden = embedFreezeActive || embedFreezeInFlight
   embedFreezeActive = false
   embedFreezeInFlight = false
-  if (wasHidden && embeddedActive && activeHandle?.mode === 'embedded') {
+  if (wasHidden && embeddedActive && activeHandle && isEmbeddedMode(activeHandle.mode)) {
     applyEmbeddedRect(lastEmbeddedRect)
     await setEmbedVisible(true)
   }
@@ -666,7 +921,7 @@ async function handlePlayerScroll(params: Record<string, unknown>): Promise<unkn
   requirePermission('player')
   const phase = asString(params.phase)
   if (phase === 'precapture') {
-    if (!embeddedActive || activeHandle?.mode !== 'embedded') return null
+    if (!embeddedActive || !activeHandle || !isEmbeddedMode(activeHandle.mode)) return null
     if (embedFreezeActive || embedFreezeInFlight) return null
     const snap = playback.snapshot
     if (
@@ -686,7 +941,7 @@ async function handlePlayerScroll(params: Record<string, unknown>): Promise<unkn
   if (phase === 'start') return beginEmbedFreeze()
   if (phase === 'end') {
     const fresh = asRecord(params.rect)
-    if (fresh && embeddedActive && activeHandle?.mode === 'embedded') {
+    if (fresh && embeddedActive && activeHandle && isEmbeddedMode(activeHandle.mode)) {
       lastEmbeddedRect = fresh
       applyEmbeddedRect(fresh)
     }
@@ -712,14 +967,10 @@ function markSurfaceOwned(): void {
 
 async function startPluginPlay(params: Record<string, unknown>): Promise<unknown> {
   const current = requirePermission('player')
-  const source = asRecord(params.source)
-  const url = asString(source?.url)
-  if (!source || !/^https?:\/\//i.test(url)) {
-    throw rpcError('E_INVALID_ARGUMENT', 'player.play 需要有效的视频 URL')
-  }
+  const source = normalizePluginSource(asRecord(params.source))
   const options = asRecord(params.options) ?? {}
   const embedded = options.embedded === true
-  const decryptKey = asString(source?.decryptKey) || undefined
+  if (pluginSurface) await releasePluginSurface(true)
   if (activeHandle) await stopPluginPlayback(true)
   const handle: PlayerHandle = {
     id: `ph-${++handleSeq}`,
@@ -729,11 +980,8 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     mode: embedded ? 'embedded' : 'overlay',
   }
   activeHandle = handle
-  playerTitle.value = asString(source.title) || current.name
-  const startSec =
-    typeof source.startSec === 'number' && Number.isFinite(source.startSec) && source.startSec > 0
-      ? source.startSec
-      : 0
+  playerTitle.value = source.title || current.name
+  const startSec = source.startSec ?? 0
   const applyVolume = async (): Promise<void> => {
     if (options.muted === true) {
       await api.playerSetMute(true).catch(() => {})
@@ -755,7 +1003,14 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     } catch {
       // 原生窗口尚未就绪时由状态流程兜底
     }
-    handle.ready = embeddedPlayer.open(url, buildPlayHeaders(source), startSec, null, false, decryptKey).then(
+    handle.ready = embeddedPlayer.open(
+      source.url,
+      buildPlayHeaders(source),
+      startSec,
+      null,
+      false,
+      source.decryptKey,
+    ).then(
       () => {
         void applyVolume()
       },
@@ -778,7 +1033,12 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     overlayVisible.value = false
     throw rpcError('E_INTERNAL', '播放器组件未就绪')
   }
-  handle.ready = pane.open(url, buildPlayHeaders(source), startSec, { decryptKey }).then(
+  handle.ready = pane.open(
+    source.url,
+    buildPlayHeaders(source),
+    startSec,
+    { decryptKey: source.decryptKey },
+  ).then(
     () => {
       void applyVolume()
     },
@@ -796,6 +1056,147 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     },
   )
   return { handleId: handle.id, state: 'opening' }
+}
+
+async function applySurfaceAudio(surface: PluginSurfaceState): Promise<void> {
+  if (surface.muted) {
+    await api.playerSetMute(true).catch(() => {})
+  } else {
+    await api.playerSetMute(false).catch(() => {})
+  }
+  const volume = Math.min(100, Math.max(0, surface.volume))
+  await api.playerSetVolume(volume).catch(() => {})
+}
+
+function handleSurfaceOpenError(handle: PlayerHandle, error: unknown): void {
+  if (activeHandle?.id !== handle.id) return
+  if (handle.state !== 'error') {
+    handle.state = 'error'
+    sendPlayerEvent(handle.id, 'state', 'error')
+    sendPlayerEvent(handle.id, 'error', serializeError(error))
+  }
+}
+
+async function startSurfacePlayback(
+  surface: PluginSurfaceState,
+  source: PluginPlaySource,
+  initialRect?: Record<string, unknown> | null,
+): Promise<PlayerHandle> {
+  const handle: PlayerHandle = {
+    id: surface.id,
+    state: 'opening',
+    ready: Promise.resolve(),
+    lastProgressAt: 0,
+    mode: 'surface',
+  }
+  activeHandle = handle
+  surface.handle = handle
+  surface.source = source
+  surface.autoPaused = false
+  if (initialRect) surface.rect = initialRect
+  playerTitle.value = source.title || session.value?.name || ''
+  await nextTick()
+  markSurfaceOwned()
+  embeddedActive = true
+  pluginEmbeddedActive.value = true
+  lastEmbeddedRect = surface.rect
+  applyEmbeddedRect(lastEmbeddedRect)
+  try {
+    await setEmbedVisible(!embedFreezeActive && !embedFreezeInFlight)
+  } catch {
+    // 原生窗口尚未就绪时由状态流程兜底
+  }
+  try {
+    await api.playerSetFit(surface.fit)
+  } catch {
+    // 旧后端不支持 fit 时保持 contain
+  }
+  handle.ready = embeddedPlayer.open(
+    source.url,
+    buildPlayHeaders(source),
+    source.startSec ?? 0,
+    null,
+    false,
+    source.decryptKey,
+  ).then(
+    () => {
+      if (activeHandle?.id !== handle.id) return
+      void applySurfaceAudio(surface)
+      evaluateSurfaceAutoPause()
+    },
+    (error) => handleSurfaceOpenError(handle, error),
+  )
+  evaluateSurfaceAutoPause()
+  return handle
+}
+
+async function startPluginSurface(params: Record<string, unknown>): Promise<unknown> {
+  requirePermission('player')
+  if (pluginSurface) throw rpcError('E_BUSY', '当前插件已有活动表面')
+  const source = normalizePluginSource(asRecord(params.source))
+  const options = asRecord(params.options) ?? {}
+  const fit = normalizePluginFit(options.fit)
+  const autoPause = options.autoPause !== false
+  const muted = options.muted === true
+  const volumeRaw = Number(options.volume)
+  const volume =
+    options.volume !== undefined && Number.isFinite(volumeRaw)
+      ? Math.min(100, Math.max(0, volumeRaw))
+      : 100
+  const rect = asRecord(params.rect)
+  if (!rect) throw rpcError('E_INVALID_ARGUMENT', 'player.mount 缺少表面元素矩形')
+  if (activeHandle) await stopPluginPlayback(true)
+  const surface: PluginSurfaceState = {
+    id: `sf-${++surfaceSeq}`,
+    fit,
+    autoPause,
+    muted,
+    volume,
+    source,
+    handle: null,
+    autoPaused: false,
+    rect,
+  }
+  pluginSurface = surface
+  try {
+    await startSurfacePlayback(surface, source, rect)
+  } catch (error) {
+    pluginSurface = null
+    throw error
+  }
+  return { surfaceId: surface.id, handleId: surface.id, state: 'opening' }
+}
+
+async function handleSurfaceSetSource(
+  surface: PluginSurfaceState,
+  source: PluginPlaySource,
+): Promise<void> {
+  surface.source = source
+  const handle = surface.handle
+  if (!handle || !activeHandle || activeHandle.id !== surface.id || activeHandle.mode !== 'surface') {
+    await startSurfacePlayback(surface, source)
+    return
+  }
+  playerTitle.value = source.title || session.value?.name || ''
+  surface.autoPaused = false
+  handle.state = 'opening'
+  handle.lastProgressAt = 0
+  sendPlayerEvent(handle.id, 'state', 'opening')
+  handle.ready = embeddedPlayer.open(
+    source.url,
+    buildPlayHeaders(source),
+    source.startSec ?? 0,
+    null,
+    false,
+    source.decryptKey,
+  ).then(
+    () => {
+      if (activeHandle?.id !== handle.id) return
+      evaluateSurfaceAutoPause()
+    },
+    (error) => handleSurfaceOpenError(handle, error),
+  )
+  evaluateSurfaceAutoPause()
 }
 
 interface PluginFilterPack {
@@ -1291,14 +1692,27 @@ async function handlePlayerPlay(params: Record<string, unknown>): Promise<unknow
   return enqueuePlayerOp(() => startPluginPlay(params))
 }
 
+async function handlePlayerMount(params: Record<string, unknown>): Promise<unknown> {
+  return enqueuePlayerOp(() => startPluginSurface(params))
+}
+
 function handlePlayerRect(params: Record<string, unknown>): void {
   requirePermission('player')
   const handle = activeHandle
   const handleId = asString(params.handleId)
-  if (!handle || handle.id !== handleId || handle.mode !== 'embedded') return
+  if (!handle || handle.id !== handleId || !isEmbeddedMode(handle.mode)) return
   const rect = asRecord(params.rect)
+  if (!rect) return
   lastEmbeddedRect = rect
+  if (pluginSurface && pluginSurface.id === handle.id) pluginSurface.rect = rect
   applyEmbeddedRect(rect)
+}
+
+function stalePlayerHandleError(handleId: string): RpcError {
+  if (handleId.startsWith('sf-')) {
+    return rpcError('E_PLAYER', '播放器表面句柄已失效')
+  }
+  return rpcError('E_INVALID_ARGUMENT', '播放器句柄已失效')
 }
 
 async function handlePlayerControl(params: Record<string, unknown>): Promise<void> {
@@ -1306,17 +1720,21 @@ async function handlePlayerControl(params: Record<string, unknown>): Promise<voi
   const handle = activeHandle
   const handleId = asString(params.handleId)
   if (!handle || handle.id !== handleId) {
-    throw rpcError('E_INVALID_ARGUMENT', '播放器句柄已失效')
+    throw stalePlayerHandleError(handleId)
   }
   await handle.ready
   if (!activeHandle || activeHandle.id !== handleId) {
-    throw rpcError('E_INVALID_ARGUMENT', '播放器句柄已失效')
+    throw stalePlayerHandleError(handleId)
   }
   const action = asString(params.action)
   const value = params.value
+  const surface =
+    handle.mode === 'surface' && pluginSurface?.id === handle.id ? pluginSurface : null
   switch (action) {
     case 'play':
+      if (surface) surface.autoPaused = false
       await api.playerPlay()
+      if (surface) evaluateSurfaceAutoPause()
       break
     case 'pause':
       await api.playerPause()
@@ -1345,6 +1763,176 @@ async function handlePlayerControl(params: Record<string, unknown>): Promise<voi
     default:
       throw rpcError('E_INVALID_ARGUMENT', `未知的播放器操作: ${action}`)
   }
+}
+
+async function handleSurfaceCall(
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  requirePermission('player')
+  const surfaceId = asString(params.surfaceId)
+  if (method === 'destroy') {
+    if (pluginSurface && pluginSurface.id === surfaceId) {
+      await enqueuePlayerOp(() => releasePluginSurface(true))
+    }
+    return undefined
+  }
+  const surface = pluginSurface
+  if (!surface || surface.id !== surfaceId) {
+    throw rpcError('E_PLAYER', '播放器表面句柄已失效')
+  }
+  if (method === 'setFit') {
+    const fit = pluginFitOrThrow(params.fit)
+    surface.fit = fit
+    if (activeHandle?.mode === 'surface' && activeHandle.id === surface.id) {
+      await api.playerSetFit(fit)
+    }
+    return undefined
+  }
+  if (method === 'setSource') {
+    const source = normalizePluginSource(asRecord(params.source))
+    await enqueuePlayerOp(() => handleSurfaceSetSource(surface, source))
+    return undefined
+  }
+  throw rpcError('E_NOT_SUPPORTED', `player.surface.${method} 尚未支持`)
+}
+
+/* ---------------- 字幕 / 音轨（player.tracks） ---------------- */
+
+async function handleTracksCall(
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  requirePermission('player')
+  if (method === 'get') {
+    const handle = activeHandle
+    return handle && isHandleLive(handle) ? currentPluginTracks() : emptyPluginTracks()
+  }
+  const requirePlayback = () => {
+    const handle = activeHandle
+    if (!handle || !isHandleLive(handle)) {
+      throw rpcError('E_PLAYER', '当前没有本插件正在播放的原生媒体')
+    }
+    return handle
+  }
+  const normalizeTrackId = (): string => {
+    const id = asString(params.id).trim()
+    if (!id || id.length > 64) throw rpcError('E_INVALID_ARGUMENT', '轨道 id 不合法')
+    return id
+  }
+  const ensureTrack = (kind: 'audio' | 'subtitle', id: string) => {
+    if (id === 'no') return
+    const snapshot = currentPluginTracks()
+    const tracks = kind === 'audio' ? snapshot.audioTracks : snapshot.subtitleTracks
+    if (tracks.length && !tracks.some((track) => track.id === id)) {
+      throw rpcError('E_NOT_FOUND', `轨道不存在: ${id}`)
+    }
+  }
+  if (method === 'setAudio') {
+    requirePlayback()
+    const id = normalizeTrackId()
+    ensureTrack('audio', id)
+    await api.playerSetAudioTrack(id)
+    playback.patch({ activeAudioId: id })
+    emitPluginTracks()
+    return undefined
+  }
+  if (method === 'setSubtitle') {
+    requirePlayback()
+    const id = normalizeTrackId()
+    ensureTrack('subtitle', id)
+    await api.playerSetSubtitleTrack(id)
+    playback.patch({ activeSubtitleId: id })
+    emitPluginTracks()
+    return undefined
+  }
+  if (method === 'pickSubtitle') {
+    requirePlayback()
+    const path = await api.playerPickSubtitle()
+    if (!path) return null
+    pickedFilePaths.add(path)
+    await api.playerAddSubtitle(path)
+    return { path, name: fileNameFromPath(path) }
+  }
+  if (method === 'addSubtitle') {
+    requirePlayback()
+    const path = asString(params.path).trim()
+    if (!path) throw rpcError('E_INVALID_ARGUMENT', 'addSubtitle 需要 path')
+    if (!pickedFilePaths.has(path)) {
+      throw rpcError('E_PERMISSION_DENIED', 'addSubtitle 只能加载本会话通过宿主文件选择器选中的字幕文件')
+    }
+    await api.playerAddSubtitle(path)
+    return undefined
+  }
+  throw rpcError('E_NOT_SUPPORTED', `player.tracks.${method} 尚未支持`)
+}
+
+function normalizeFileFilters(raw: unknown): ExtFileFilter[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw) || raw.length > 8) {
+    throw rpcError('E_INVALID_ARGUMENT', 'files.pick 的 filters 必须是不超过 8 项的数组')
+  }
+  const out: ExtFileFilter[] = []
+  for (const item of raw) {
+    const row = asRecord(item)
+    if (!row) throw rpcError('E_INVALID_ARGUMENT', 'files.pick 的 filters 项必须是对象')
+    const rawName = row.name === undefined ? '' : row.name
+    if (typeof rawName !== 'string' || rawName.length > 40 || /[\u0000-\u001f\u007f]/.test(rawName)) {
+      throw rpcError('E_INVALID_ARGUMENT', '文件类型过滤器名称必须是不超过 40 个字符的单行文本')
+    }
+    if (!Array.isArray(row.extensions) || row.extensions.length > 16) {
+      throw rpcError('E_INVALID_ARGUMENT', '文件类型扩展名必须是不超过 16 项的数组')
+    }
+    const extensions: string[] = []
+    for (const rawExt of row.extensions) {
+      if (typeof rawExt !== 'string') {
+        throw rpcError('E_INVALID_ARGUMENT', '文件扩展名必须是字符串')
+      }
+      const ext = rawExt.trim().replace(/^\.+/, '').toLowerCase()
+      if (!ext || ext.length > 16 || !/^[a-z0-9]+$/.test(ext)) {
+        throw rpcError('E_INVALID_ARGUMENT', `文件扩展名不合法: ${rawExt}`)
+      }
+      if (!extensions.includes(ext)) extensions.push(ext)
+    }
+    if (!extensions.length) continue
+    out.push({ name: rawName.trim() || '文件', extensions })
+  }
+  return out.length ? out : undefined
+}
+
+function normalizeFilePickOptions(
+  raw: Record<string, unknown>,
+  multiple: boolean,
+): ExtFilePickOptions {
+  const options: ExtFilePickOptions = { multiple }
+  if (raw.title !== undefined) {
+    const title = asString(raw.title)
+    if (typeof raw.title !== 'string' || title.length > 80 || /[\u0000-\u001f\u007f]/.test(title)) {
+      throw rpcError('E_INVALID_ARGUMENT', '文件选择框标题必须是不超过 80 个字符的单行文本')
+    }
+    if (title.trim()) options.title = title.trim()
+  }
+  const filters = normalizeFileFilters(raw.filters)
+  if (filters) options.filters = filters
+  return options
+}
+
+async function handleFilesCall(
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  requirePermission('files')
+  if (method !== 'pick' && method !== 'pickMultiple') {
+    throw rpcError('E_NOT_SUPPORTED', `files.${method} 尚未支持`)
+  }
+  const raw = asRecord(params.options) ?? {}
+  const multiple = method === 'pickMultiple'
+  const options = normalizeFilePickOptions(raw, multiple)
+  const files = await api.appPluginPickFiles(options)
+  for (const file of files) {
+    if (file && typeof file.path === 'string' && file.path) pickedFilePaths.add(file.path)
+  }
+  return multiple ? files : files[0] ?? null
 }
 
 /* ---------------- 下载桥接 ---------------- */
@@ -1495,29 +2083,80 @@ async function handleDownloadCall(method: string, params: Record<string, unknown
 
 /* ---------------- 其他 RPC ---------------- */
 
-function buildImageProxy(params: Record<string, unknown>): string {
+interface ImageAccessOptions {
+  cache: 'auto' | 'refresh' | 'no-store'
+  ttlSec?: number
+}
+
+function normalizeImageAccessOptions(raw: Record<string, unknown> | null): ImageAccessOptions {
+  const src = raw ?? {}
+  const cacheRaw = src.cache === undefined ? 'auto' : src.cache
+  if (cacheRaw !== 'auto' && cacheRaw !== 'refresh' && cacheRaw !== 'no-store') {
+    throw rpcError('E_INVALID_ARGUMENT', 'media.image cache 只能是 auto / refresh / no-store')
+  }
+  const access: ImageAccessOptions = { cache: cacheRaw }
+  if (src.ttlSec !== undefined) {
+    const ttl = Number(src.ttlSec)
+    if (!Number.isFinite(ttl)) {
+      throw rpcError('E_INVALID_ARGUMENT', 'media.image ttlSec 必须是数字')
+    }
+    access.ttlSec = Math.min(604800, Math.max(60, Math.round(ttl)))
+  }
+  return access
+}
+
+function buildImageProxy(
+  sourceRaw: Record<string, unknown> | null,
+  access: ImageAccessOptions,
+): string {
   requirePermission('media')
-  const source = asRecord(params.source)
-  const url = asString(source?.url)
-  if (!source || !/^https?:\/\//i.test(url)) {
+  const url = asString(sourceRaw?.url)
+  if (!sourceRaw || !/^https?:\/\//i.test(url)) {
     throw rpcError('E_INVALID_ARGUMENT', 'media.image 需要有效的 URL')
   }
   const base = localBase.value
   if (!base) throw rpcError('E_NOT_READY', '本地服务尚未启动')
   const current = requireSession()
   const query = new URLSearchParams({ url, sid: current.sessionId })
-  const headers = asRecord(source.headers)
+  const headers = asRecord(sourceRaw.headers)
   const referer =
-    asString(source.referer) ||
+    asString(sourceRaw.referer) ||
     asString(headers?.Referer) ||
     asString(headers?.referer)
   const userAgent =
-    asString(source.userAgent) ||
+    asString(sourceRaw.userAgent) ||
     asString(headers?.['User-Agent']) ||
     asString(headers?.['user-agent'])
   if (referer) query.set('ref', referer)
   if (userAgent) query.set('ua', userAgent)
+  if (access.cache !== 'auto') {
+    query.set('cache', access.cache)
+    // refresh / no-store 需要绕开浏览器按 URL 命中的旧缓存
+    query.set('cb', `${Date.now().toString(36)}-${++imageRequestSeq}`)
+  }
+  if (access.ttlSec !== undefined) query.set('ttl', String(access.ttlSec))
   return `${base}/img?${query.toString()}`
+}
+
+function buildImageProxyFromParams(params: Record<string, unknown>): string {
+  const access = normalizeImageAccessOptions(asRecord(params.options))
+  return buildImageProxy(asRecord(params.source), access)
+}
+
+async function handleMediaPrefetch(params: Record<string, unknown>): Promise<unknown> {
+  requirePermission('media')
+  if (!Array.isArray(params.sources)) {
+    throw rpcError('E_INVALID_ARGUMENT', 'media.prefetch 需要 sources 数组')
+  }
+  if (params.sources.length > MAX_IMAGE_PREFETCH) {
+    throw rpcError('E_INVALID_ARGUMENT', `media.prefetch 单次最多 ${MAX_IMAGE_PREFETCH} 张图片`)
+  }
+  const access = normalizeImageAccessOptions(asRecord(params.options))
+  const urls = params.sources.map((item) => {
+    const source = typeof item === 'string' ? { url: item } : asRecord(item)
+    return buildImageProxy(source, access)
+  })
+  return { urls }
 }
 
 async function handleMediaStream(params: Record<string, unknown>) {
@@ -1596,7 +2235,9 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
       requirePermission('net')
       return api.appPluginNetRequest(current.sessionId, params.request as Record<string, unknown>)
     case 'media.image':
-      return buildImageProxy(params)
+      return buildImageProxyFromParams(params)
+    case 'media.prefetch':
+      return handleMediaPrefetch(params)
     case 'media.stream':
       return handleMediaStream(params)
     case 'media.streamRelease':
@@ -1618,10 +2259,23 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
     case 'danmaku.destroy':
       return handleDanmakuCall(method.split('.')[1], params)
     case 'player.mount':
-      throw rpcError('E_NOT_SUPPORTED', '内嵌播放器表面尚未开放（规划中）')
+      return handlePlayerMount(params)
+    case 'player.surface.setFit':
+    case 'player.surface.setSource':
+    case 'player.surface.destroy':
+      return handleSurfaceCall(method.split('.')[2], params)
+    case 'player.tracks.get':
+    case 'player.tracks.setAudio':
+    case 'player.tracks.setSubtitle':
+    case 'player.tracks.addSubtitle':
+    case 'player.tracks.pickSubtitle':
+      return handleTracksCall(method.split('.')[2], params)
     case 'player.handle':
       await handlePlayerControl(params)
       return undefined
+    case 'files.pick':
+    case 'files.pickMultiple':
+      return handleFilesCall(method.split('.')[1], params)
     case 'download.create':
     case 'download.list':
     case 'download.get':
@@ -1697,6 +2351,7 @@ function onMessage(event: MessageEvent) {
   if (data.type === 'ready') {
     sdkReady = true
     sendTheme()
+    emitPluginTracks()
     return
   }
   if (
@@ -1715,12 +2370,15 @@ function onMessage(event: MessageEvent) {
 }
 
 function onIframeLoad() {
-  sdkReady = false
+  // 新文档的 SDK 可能在 load 事件之前就 post 了 ready；这里不要在 load 时把
+  // sdkReady 重置为 false，否则会吞掉后续的轨道/主题事件。
   pluginControls.value = null
   pluginControlsTick.value = 0
   pluginDanmaku.value = null
+  pluginSurface = null
+  pickedFilePaths.clear()
   clearSessionFilters()
-  if (embeddedActive) void stopPluginPlayback(true)
+  if (embeddedActive || activeHandle) void stopPluginPlayback(true)
 }
 
 async function retry() {
@@ -1737,6 +2395,7 @@ onMounted(() => {
   window.addEventListener('message', onMessage)
   window.addEventListener('resize', refreshEmbeddedRect)
   document.addEventListener('fullscreenchange', onFullscreenChange)
+  document.addEventListener('visibilitychange', evaluateSurfaceAutoPause)
   void init()
   void (async () => {
     try {
@@ -1759,11 +2418,14 @@ onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
   window.removeEventListener('resize', refreshEmbeddedRect)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
+  document.removeEventListener('visibilitychange', evaluateSurfaceAutoPause)
   if (document.fullscreenElement === pluginPageEl.value) {
     void document.exitFullscreen().catch(() => {})
   }
   pluginControls.value = null
   pluginDanmaku.value = null
+  pluginSurface = null
+  pickedFilePaths.clear()
   pluginFullscreen.value = false
   embeddedObserver?.disconnect()
   embeddedObserver = null

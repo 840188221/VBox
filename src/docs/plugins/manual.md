@@ -1,8 +1,8 @@
 # VBox 插件开发手册
 
-本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.0》为准，类型声明见 `vbox-api.d.ts`。
+本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.1.0）。
 
-> 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式已实现；仅 `player.surface` 为规划能力。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
+> 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed` / `player.surface`）、宿主控制条（`player.controls`）、字幕/音轨轨道（`player.tracks`）、弹幕（`danmaku`）、统一文件选择（`files.pick`）、图片批量预取（`media.prefetch`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式均已实现。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
 
 完整可运行示例位于仓库 `examples/plugins/hello-vbox/`：它覆盖所有公开能力（包括规划能力的降级处理），并通过 `player.embed` 与宿主 libmpv 演示竖屏视频流的上下滑动切换；既可以通过开发者模式直接打开目录调试，也可以用 `examples/plugins/hello-vbox.vboxpkg` 安装运行。
 
@@ -334,11 +334,21 @@ const cover = await vbox.media.image({
   referer: 'https://www.douyin.com/',
 })
 coverEl.src = cover
+
+// 批量预取（可选 cache: 'auto' | 'refresh' | 'no-store'，ttlSec: 60–604800）
+if (vbox.supports('media.prefetch')) {
+  const batch = await vbox.media.prefetch(
+    list.slice(0, 12).map((row) => ({ url: row.cover, referer: 'https://www.douyin.com/' })),
+    { cache: 'auto', ttlSec: 86400, concurrency: 6 },
+  )
+  // batch.urls 与输入顺序一致；batch.loaded / batch.failed 为预加载计数
+}
 ```
 
 - 直接 `<img src="https://...">` 会被 CSP 拦截；远程图片一律经 `vbox.media.image()` 换成宿主代理地址。
-- 返回地址有时效（至少 10 分钟）；不要持久化到存储里，渲染时重新获取即可。
-- 支持传入 `headers` / `userAgent`，Cookie 由宿主自动附带。
+- 返回地址有时效（至少 10 分钟）；不要持久化到存储里，渲染时重新获取即可。宿主磁盘缓存默认 1 天（`Cache-Control: public, max-age=86400`），并限制 64 MB / 512 文件按时间淘汰；需要刷新用 `{ cache: 'refresh' }`，不希望落缓存用 `{ cache: 'no-store' }`。
+- `media.prefetch` 一次最多 64 张，默认在插件页用 `Image` 按并发数（1–16，默认 6）预加载；`load: false` 仅解析地址。单张失败只计入 `failed`。
+- 支持传入 `headers` / `userAgent`，Cookie 由宿主自动附带；缓存键按 URL + 生效请求头隔离，不会串用其它插件的登录态。
 
 ### 5.3 视频预览流（`media.stream`，已实现）
 
@@ -434,7 +444,7 @@ if (vbox.supports('player.embed')) {
 - **单实例全局播放**：整个 VBox 同一时间只有一路原生 mpv。再次调用 `player.play()` 会接管当前播放；切换卡片时建议先 `await handle.stop()` 再播新卡片，或用旧的 `handle.stop()` 后创建新句柄（当前 `play` 句柄没有 `setSource`）。
 - **控制与事件**：返回的仍是 `VBoxPlaybackHandle`，`play/pause/toggle/seek/setVolume/setMuted/stop` 和 `state/progress/ended/error` 事件都可用；`muted`、`volume` 会在起播后生效。
 - **自管理可见性**：内嵌模式不会替你做 `autoPause`。上下滑动时由插件监听 `IntersectionObserver` 或滚动停稳，决定暂停旧卡片、停止旧句柄并播放新卡片。信息流推荐 `muted: true`，用户点击后 `handle.setMuted(false)`。
-- **元素尺寸**：当前内嵌模式保持视频比例，在元素矩形内完整显示；`fit: 'cover'` 裁剪、`setSource()` 换片源、独立的 `setFit()` 留给规划中的 `player.surface` 表面 API。
+- **元素尺寸**：内嵌模式始终按比例完整显示；`fit: 'cover'` 裁剪、`setSource()` 换片源、`setFit()` 与 `autoPause` 请使用下面的 `player.surface` 表面 API。
 - **与覆盖层互斥**：覆盖层和嵌入画面共享同一个全局播放器；打开任一方都会停止另一方。关闭视频流或离开插件页时记得 `stop()`。
 
 ### 6.3 竖屏视频流示例（`player.embed` + `scroll-snap`）
@@ -479,10 +489,75 @@ if (vbox.supports('player.controls')) {
 - 先检测 `vbox.supports('player.controls')`；缺失时退回覆盖层播放以保留宿主原版控件。打开自己的抽屉/弹层时调用 `controls.setHidden(true)`，关闭后恢复；`controls.destroy()` 或页面卸载会移除控制条并清理会话滤镜。
 - 启用 `enhance` 按钮需要 `filters` 权限；按钮只能取 `vbox-api.d.ts` 中的 `VBoxPlayerControlButton` 列表。
 
-### 6.5 表面 API（规划 v1.1）
+### 6.5 表面 API（`player.surface`，已实现）
 
-`vbox.player.mount(element, source, options)` 是规划中的独立表面接口（`player.surface`），会提供 `setFit()`、`setSource()`、`autoPause` 等更强的信息流控制。当前请使用 `player.embed`（`player.play` 的 `element` 选项）；在 `supports('player.surface')` 返回 true 之前不要调用 `mount()`。
+```ts
+const slot = card.querySelector<HTMLElement>('.video-slot')!
 
+if (vbox.supports('player.surface')) {
+  const surface = await vbox.player.mount(slot, playSource, {
+    fit: 'cover',       // 'contain'（默认）| 'cover'
+    muted: true,
+    volume: 100,
+    autoPause: true,    // 可见比例 < 50% / 页面隐藏时暂停，恢复后不自动续播
+  })
+  surface.on('state', (state) => updateIcon(state))
+  // 信息流换片：await surface.setSource(nextSource)
+  // 动态切换填充：await surface.setFit('contain')
+  // 用户离开：await surface.destroy()
+} else {
+  // 降级：player.embed / 覆盖层 player.play
+}
+```
+
+- 与 `player.embed` 一样，`element` 只是透明占位，mpv 画面在宿主窗口层；宿主逐帧测量元素矩形并自动同步，滚动时沿用冻结帧机制。每插件只能有一个表面，重复 `mount()` 返回 `E_BUSY`；`destroy()` 释放后可重新挂载。
+- `setFit()` 动态切换填充；`setSource()` 保持表面与位置不变换片源并重新进入起播；`stop()` 停止但保留表面，`destroy()` 停止并释放。
+- `autoPause: true` 时元素可见面积低于 50%、iframe/页面隐藏时宿主暂停播放；恢复可见不会自动续播，由插件决定何时 `play()`。`autoPause: false` 则保持播放只隐藏画面。
+- `play()` 会先释放本插件当前表面；被接管的表面句柄后续操作 reject `E_PLAYER` 并收到 `state: 'idle'`。
+
+### 6.5.1 字幕与音轨（`player.tracks`，已实现）
+
+```ts
+if (vbox.supports('player.tracks')) {
+  const tracks = await vbox.player.tracks.get()
+  // tracks.audioTracks / subtitleTracks / activeAudioId / activeSubtitleId
+
+  await vbox.player.tracks.setAudio('2')
+  await vbox.player.tracks.setSubtitle('no') // 'no' = 关闭字幕
+
+  const picked = await vbox.player.tracks.pickSubtitle() // 宿主原生字幕选择框；取消 null
+  // 或先统一选文件，再加载本会话选过的路径：
+  const file = await vbox.files.pick({
+    title: '选择字幕',
+    filters: [{ name: '字幕', extensions: ['srt', 'ass', 'vtt'] }],
+  })
+  if (file) await vbox.player.tracks.addSubtitle(file.path)
+
+  const off = vbox.player.tracks.onChange((next) => renderTracks(next))
+  off()
+}
+```
+
+- `get()` 返回当前插件原生播放的轨道（来自 mpv `track-list`）；没有活动播放时返回空快照。切换不存在的 id 返回 `E_NOT_FOUND`，无活动播放返回 `E_PLAYER`；需要 `player` 权限。
+- `pickSubtitle()` 选完即加载并返回 `{ path, name }`；`addSubtitle(path)` 只允许本会话通过宿主文件选择器选过的路径，iframe 重载或会话切换后白名单清空。
+
+### 6.5.2 统一文件选择（`vbox.files.pick`，需 `files` 权限）
+
+```ts
+const file = await vbox.files.pick({
+  title: '选择本地字幕',
+  filters: [{ name: '字幕文件', extensions: ['srt', 'ass', 'vtt'] }],
+})
+if (file) {
+  // { path, name, size }
+  await vbox.player.tracks.addSubtitle(file.path)
+}
+
+const files = await vbox.files.pickMultiple({ filters: [{ name: '图片', extensions: ['png', 'jpg', 'webp'] }] })
+```
+
+- `pick()` 取消返回 `null`，`pickMultiple()` 取消返回 `[]`；只返回用户明确选择的普通文件。标题 ≤ 80 字符、最多 8 个过滤器、每个过滤器最多 16 个扩展名（字母数字，长度 1–16）。
+- 插件沙箱仍无法直接读文件内容；路径只能交给需要本地路径的宿主能力（如 `addSubtitle`，且另受本会话选择白名单限制）。不要持久化或泄露本地路径。
 
 ### 6.6 弹幕叠加层（`vbox.danmaku`，已实现）
 

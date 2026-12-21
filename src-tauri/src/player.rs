@@ -132,6 +132,8 @@ pub struct PlayerHub {
     player: Mutex<Option<Arc<Player>>>,
     /// 前端上报的播放器窗格 rect（物理像素，相对窗口客户区）
     rect: Mutex<(i32, i32, i32, i32)>,
+    /// 当前画面填充方式（插件 surface 可切 cover；默认 contain）
+    fit: Mutex<vbox_video::rect::FitMode>,
     /// 最近一次已知的主窗口客户区尺寸（物理像素）；视频宽高比就绪后在事件线程重排用
     window_size: Mutex<(u32, u32)>,
     /// 前端是否允许显示视频（滚出视口 / 离开页面时置 false）
@@ -172,6 +174,7 @@ impl Default for PlayerHub {
             state: Arc::new(Mutex::new(PlayerSnapshot::default())),
             player: Mutex::new(None),
             rect: Mutex::new((0, 0, 960, 540)),
+            fit: Mutex::new(vbox_video::rect::FitMode::Contain),
             window_size: Mutex::new((1280, 720)),
             visible_allowed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             hls_session: Mutex::new(None),
@@ -200,6 +203,14 @@ impl PlayerHub {
 
     fn set_rect(&self, rect: (i32, i32, i32, i32)) {
         *self.rect.lock().unwrap_or_else(|e| e.into_inner()) = rect;
+    }
+
+    fn fit(&self) -> vbox_video::rect::FitMode {
+        *self.fit.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_fit(&self, fit: vbox_video::rect::FitMode) {
+        *self.fit.lock().unwrap_or_else(|e| e.into_inner()) = fit;
     }
 
     fn window_size(&self) -> (u32, u32) {
@@ -450,7 +461,8 @@ impl PlayerHub {
                 if let Some(player) = hub.player() {
                     let rect = hub.current_rect();
                     let (ww, wh) = hub.window_size();
-                    apply_video_rect_with_size(&player, rect, ww, wh);
+                    let fit = hub.fit();
+                    apply_video_rect_with_size(&player, rect, ww, wh, fit);
                 }
             }
             // 本集自然播放结束：HLS 自动保存不再等用户切集/关窗。
@@ -665,16 +677,28 @@ fn apply_margins(app: &AppHandle, hub: &PlayerHub) {
     let Some(player) = hub.player() else {
         return;
     };
-    apply_margins_for(app, &player, &hub.target_label(), hub.current_rect());
+    apply_margins_for(
+        app,
+        &player,
+        &hub.target_label(),
+        hub.current_rect(),
+        hub.fit(),
+    );
 }
 
 /// 给指定实例应用视频区域（不要求它是 active 会话）。
-fn apply_margins_for(app: &AppHandle, player: &Player, label: &str, rect: (i32, i32, i32, i32)) {
+fn apply_margins_for(
+    app: &AppHandle,
+    player: &Player,
+    label: &str,
+    rect: (i32, i32, i32, i32),
+    fit: vbox_video::rect::FitMode,
+) {
     // macOS 内嵌不靠 margin 留边：macvk 子窗口本身就是详情页窗格。
     #[cfg(target_os = "macos")]
     {
         // 主线程不能调 libmpv：mpv 改窗口时会同步等主线程，两边会互相卡住。
-        let _ = player;
+        let _ = (player, fit);
         if label == "main" {
             crate::macos_video::place_main_view(app, rect);
         } else {
@@ -683,7 +707,7 @@ fn apply_margins_for(app: &AppHandle, player: &Player, label: &str, rect: (i32, 
         return;
     }
     #[cfg(not(target_os = "macos"))]
-    apply_margins_by_ratio(app, player, label, rect);
+    apply_margins_by_ratio(app, player, label, rect, fit);
 }
 
 /// Windows / Linux：把完整洞矩形交给播放层，由 mpv 自己按窗口裁切（洞滚出可视区不缩放）。
@@ -693,6 +717,7 @@ fn apply_margins_by_ratio(
     player: &Player,
     label: &str,
     rect: (i32, i32, i32, i32),
+    fit: vbox_video::rect::FitMode,
 ) {
     // 独立播放器窗口：视频铺满整个窗口，不需要挖洞留边。
     if label != "main" {
@@ -710,14 +735,20 @@ fn apply_margins_by_ratio(
     if let Some(hub) = app.try_state::<PlayerHub>() {
         hub.set_window_size(width, height);
     }
-    apply_video_rect_with_size(player, rect, width, height);
+    apply_video_rect_with_size(player, rect, width, height, fit);
 }
 
 /// 按已缓存的窗口尺寸下发视频布局（事件线程重排时不需要再访问窗口）。
 #[cfg(not(target_os = "macos"))]
-fn apply_video_rect_with_size(player: &Player, rect: (i32, i32, i32, i32), width: u32, height: u32) {
+fn apply_video_rect_with_size(
+    player: &Player,
+    rect: (i32, i32, i32, i32),
+    width: u32,
+    height: u32,
+    fit: vbox_video::rect::FitMode,
+) {
     let (x, y, w, h) = rect;
-    player.set_video_rect(
+    player.set_video_rect_with_fit(
         vbox_video::rect::RectPx {
             x,
             y,
@@ -726,6 +757,7 @@ fn apply_video_rect_with_size(player: &Player, rect: (i32, i32, i32, i32), width
         },
         width,
         height,
+        fit,
     );
 }
 
@@ -847,8 +879,10 @@ fn configure_player(
     label: &str,
     prefs: &crate::player_prefs::PlaybackPrefs,
 ) {
-    let rect = app.state::<PlayerHub>().current_rect();
-    apply_margins_for(app, player, label, rect);
+    let hub = app.state::<PlayerHub>();
+    let rect = hub.current_rect();
+    let fit = hub.fit();
+    apply_margins_for(app, player, label, rect, fit);
     if let Some(store) = app.try_state::<crate::download::DownloadStore>() {
         let cache_dir = store.cache_dir();
         if std::fs::create_dir_all(&cache_dir).is_ok() {
@@ -1010,7 +1044,8 @@ impl HandoffSessions for LiveSessions<'_> {
         crate::macos_video::set_main_visible(self.app, visible);
         if let Some(player) = self.hub.slot_player(slot) {
             // 重新下发 margins：回到内嵌时视频要落回详情页窗格。
-            apply_margins_for(self.app, &player, "main", self.hub.current_rect());
+            let fit = self.hub.fit();
+            apply_margins_for(self.app, &player, "main", self.hub.current_rect(), fit);
         }
     }
 }
@@ -2583,6 +2618,17 @@ pub fn player_set_rect(
 ) -> Result<(), String> {
     let hub = app.state::<PlayerHub>();
     hub.set_rect((x, y, width.max(1), height.max(1)));
+    apply_margins(&app, &hub);
+    Ok(())
+}
+
+/// 设置画面填充方式（contain / cover）；插件表面 API 使用，停止后恢复 contain。
+#[tauri::command]
+pub fn player_set_fit(app: AppHandle, fit: String) -> Result<(), String> {
+    let mode = vbox_video::rect::FitMode::parse(&fit)
+        .ok_or_else(|| format!("不支持的画面填充方式: {fit}"))?;
+    let hub = app.state::<PlayerHub>();
+    hub.set_fit(mode);
     apply_margins(&app, &hub);
     Ok(())
 }

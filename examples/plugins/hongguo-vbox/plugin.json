@@ -3,7 +3,7 @@
   "id": "com.example.hongguo-vbox",
   "name": "红果短剧解析",
   "version": "1.0.0",
-  "sdk": "^1.0.0",
+  "sdk": "^1.1.0",
   "entry": "dist/index.html",
   "description": "红果短剧应用：首页推荐、搜索、剧集详情播放（连播/评论/弹幕）、按视频 ID 解析、CENC 解密播放/下载、登录与收藏点赞、历史与下载任务。",
   "author": {

@@ -4,7 +4,7 @@
 
 **规范的效力顺序**：`spec.md`（行为契约）＞ `vbox-api.d.ts`（类型）＞ `manual.md`（实操）＞ 本文。任何文档与类型冲突时，以 `spec.md` 为准，并在插件仓库的 issue 里报告文档差异；不要自行猜测新接口。
 
-> 状态：插件管理、运行时、内嵌元素播放（`player.embed`）、宿主播放器控制条（`player.controls`）、弹幕叠加层（`danmaku`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式已实现；仅 `player.surface` 标注为「规划」。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发时可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `examples/plugins/hello-vbox/`。
+> 状态（SDK 1.1.0）：插件管理、运行时、内嵌元素播放（`player.embed`）、独立表面（`player.surface`）、字幕/音轨轨道（`player.tracks`）、宿主播放器控制条（`player.controls`）、弹幕叠加层（`danmaku`）、图片批量预取与缓存（`media.prefetch`）、统一本地文件选择与本地字幕选择（`files.pick` + `player.tracks`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式均已实现。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发者模式可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `examples/plugins/hello-vbox/`。
 
 ## 1. 给 AI 的固定输入
 
@@ -37,7 +37,9 @@
 
 - 远程请求 → `vbox.net.request/json/text`。请求的主机必须在清单 `net` 白名单里。
 - 图片 → `vbox.media.image`。远程 `<img src>` 被 CSP 禁止。
-- 原生播放（VBox 的 mpv、覆盖层控件、滤镜、字幕）→ `vbox.player.play`；要把原生 mpv 画面嵌进插件页面的元素，传 `options.element`（`player.embed`，调用前检查 `vbox.supports('player.embed')`）。内嵌播放时可挂载 `vbox.player.controls` 声明并复用 VBox 原版播放器控制条（`buttons` 选择按钮，`qualities` 提供分辨率选择，`episodes` 提供选集）。更完整的独立表面 API `vbox.player.mount` 仍为规划（需 `player.surface`）。
+- 原生播放（VBox 的 mpv、覆盖层控件、滤镜、字幕）→ `vbox.player.play`；要把原生 mpv 画面嵌进插件页面的元素，传 `options.element`（`player.embed`，调用前检查 `vbox.supports('player.embed')`）。需要 `fit: 'cover'`、`setSource()`、`autoPause` 时用 `vbox.player.mount(element, source, options)`（`player.surface`，先 `supports('player.surface')`）。内嵌播放时可挂载 `vbox.player.controls` 声明并复用 VBox 原版播放器控制条（`buttons` 选择按钮，`qualities` 提供分辨率选择，`episodes` 提供选集）。
+- 字幕 / 音轨 → `vbox.player.tracks.get / setAudio / setSubtitle / pickSubtitle / addSubtitle / onChange`（需 `player` 权限）；统一选文件用 `vbox.files.pick / pickMultiple`（需 `files` 权限）；`addSubtitle` 仅接受本会话由宿主文件选择器选过的路径。
+- 图片预取与缓存 → `vbox.media.prefetch(sources, { cache, ttlSec, concurrency, load })`（能力键 `media.prefetch`，需 `media` 权限）；`vbox.media.image(source, { cache, ttlSec })`（`cache`: `auto` / `refresh` / `no-store`）。
 - 竖屏视频流的上下滑动切换用 `scroll-snap-type: y mandatory` + `IntersectionObserver`；当前卡片挂载一个透明的 `.video-screen` 元素，通过 `vbox.player.play(source, { element, muted: true })` 让宿主 libmpv 画在该元素位置，切换前 `stop()` 旧句柄；不要用 iframe 内 `<video>` 播放信息流来冒充 mpv。视频素材随包提供，远程视频流等 `vbox.media.stream` 可用后再接入。
 - 下载 → `vbox.download.create`，任务进入 VBox 全局下载队列。不要自己下载文件再保存（插件也没有文件系统权限）。
 - 滤镜 → `vbox.filters.list` / `apply` / `clear`，参数是已安装滤镜包的 id。不要内联 GLSL 或 lavfi 字符串；不要引导用户绕过 VBox 的滤镜设置；不要自动安装滤镜包。
@@ -102,9 +104,10 @@ AI 应按下面的顺序工作，每一步产出可见结果，再进入下一�
 | 需求 | 能力 | 状态 | 降级/备注 |
 | --- | --- | --- | --- |
 | 推荐流接口 | `vbox.net.json` | 首期 | 域名必须进 `net` 白名单 |
-| 封面/头像 | `vbox.media.image` | 首期 | 不持久化代理地址 |
+| 封面/头像 | `vbox.media.image` / `vbox.media.prefetch` | 首期 | 不持久化代理地址；预取可配缓存策略 |
 | 登录 | `vbox.auth.openLogin` | 已实现 | 不支持时提示升级，不伪造登录 |
-| 信息流内嵌 mpv | `vbox.player.play` + `options.element`（`player.embed`） | 首期 | 不支持时降级为覆盖层 `player.play`；`player.mount` 更强表面能力为规划 v1.1 |
+| 信息流内嵌 mpv | `vbox.player.play` + `options.element`（`player.embed`）或 `vbox.player.mount`（`player.surface`） | 首期 | 不支持 `player.surface` 时降级为 `player.embed` / 覆盖层 `player.play` |
+| 字幕 / 音轨 / 本地字幕 | `vbox.player.tracks` + `vbox.files.pick` | 已实现 | 能力/权限缺失时隐藏对应 UI；`addSubtitle` 仅用本会话选过的路径 |
 | 下载 | `vbox.download.create` | 首期 | 进入 VBox 下载队列 |
 | 滤镜 | `vbox.filters.apply` | 已实现 | 只引用已安装的包 id；不可用时提示 |
 
@@ -195,7 +198,7 @@ AI 完成任务时，用下面的结构汇报，避免只说「已完成」：
 3. **能力状态**：哪些是首期可用，哪些依赖规划能力，降级方案是什么。
 4. **验证情况**：执行过的命令与结果（如 `npm run build` 通过）、在 VBox 里实际验证过的范围；没验证的要明说。
 5. **已知限制与风险**：站点接口变化、登录/风控、版权/条款、宿主最低版本。
-6. **下一步**：可选项（例如接入规划中的 `player.surface` 提升信息流体验）。
+6. **下一步**：可选项（例如接入 `player.surface`、`player.tracks` 或 `vbox.files.pick` 提升体验）。
 
 ## 8. 供人使用的审查要点
 
@@ -233,7 +236,7 @@ AI 完成任务时，用下面的结构汇报，避免只说「已完成」：
 - 网络只用 `vbox.net.*`；图片只用 `vbox.media.image`；下载只用 `vbox.download`；滤镜只用已安装包的 id；存储只用 `vbox.storage`。
 - 不修改 VBox 源码，不依赖 VBox 内部 CSS/组件；UI 只用主题 token。
 - 清单权限最小化；`net` 逐主机列出，禁止宽泛通配。
-- `player.surface` 是规划能力，必须先用 `vbox.supports()` 检查并提供降级；`player.embed`、`player.controls`、`danmaku`、`media.stream`、`auth.login`、`filters` 已实现，但仍需按能力检测并准备降级。
+- 能力是否可用先用 `vbox.supports()` 检查并提供降级；`player.embed`、`player.surface`、`player.tracks`、`player.controls`、`danmaku`、`media.prefetch`、`media.stream`、`files.pick`、`auth.login`、`filters` 均已实现，但仍需按能力检测并准备降级。
 - 不得绕过登录、验证码、风控、DRM、付费墙；不得读取 Cookie/令牌。
 - 使用 hash 路由与 `base: './'`；Vue 只用预编译 SFC，不使用运行时模板编译。
 - 所有监听/定时器/观察者/播放句柄/表面句柄在卸载时清理。

@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
-pub const SDK_VERSION: &str = "1.0.0";
+pub const SDK_VERSION: &str = "1.1.0";
 
 const ROOT_NAME: &str = "extensions";
 const DATA_ROOT_NAME: &str = "extensions-data";
@@ -44,7 +44,7 @@ const MAX_COOKIE_BRIDGES: usize = 8;
 const MAX_COOKIE_BRIDGE_HOSTS: usize = 16;
 const MAX_COOKIE_BRIDGE_NAMES: usize = 32;
 
-const PERMISSIONS: &[&str] = &["net", "media", "player", "download", "filters", "storage", "auth"];
+const PERMISSIONS: &[&str] = &["net", "media", "player", "download", "filters", "storage", "auth", "files"];
 
 /// 明确不允许出现在插件包里的可执行文件 / 原生库 / 安装脚本后缀。
 const BLOCKED_EXTENSIONS: &[&str] = &[
@@ -226,6 +226,31 @@ pub struct ExtPreview {
     /// 相对已安装版本的新增主机白名单（全新安装时为空）。
     added_net: Vec<String>,
     source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtPickedFile {
+    path: String,
+    name: String,
+    size: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtFileFilter {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExtFilePickOptions {
+    title: Option<String>,
+    filters: Option<Vec<ExtFileFilter>>,
+    multiple: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1218,6 +1243,13 @@ impl ExtRuntime {
 
     pub fn set_media_cache_root(&self, root: PathBuf) {
         *lock(&self.media_cache_root) = Some(root);
+    }
+
+    /// 图片代理的磁盘缓存目录：`<plugin-media-cache>/images`。
+    pub fn image_cache_dir(&self) -> Option<PathBuf> {
+        lock(&self.media_cache_root)
+            .as_ref()
+            .map(|root| root.join("images"))
     }
 
     pub fn set_dev_host_base(&self, base: String) {
@@ -2984,6 +3016,120 @@ pub fn ext_dev_overview(store: State<'_, ExtStore>) -> Vec<ExtDevSessionInfo> {
     store.dev_overview()
 }
 
+/// 打开原生文件选择框（插件统一文件选择能力）。
+///
+/// 只把用户明确选择的普通文件路径/大小返回给宿主桥接层；
+/// 插件实际能否使用某文件仍由对应能力（如 subtitle 只能加载本会话选过的路径）校验。
+#[tauri::command]
+pub async fn ext_pick_files(
+    options: Option<ExtFilePickOptions>,
+) -> Result<Vec<ExtPickedFile>, String> {
+    let opts = normalize_file_pick_options(options)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<ExtPickedFile>, String> {
+        let mut dialog = rfd::FileDialog::new();
+        if let Some(title) = opts
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            dialog = dialog.set_title(title);
+        }
+        for filter in opts.filters.unwrap_or_default() {
+            let name = if filter.name.trim().is_empty() {
+                "文件"
+            } else {
+                filter.name.trim()
+            };
+            let exts: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
+            if !exts.is_empty() {
+                dialog = dialog.add_filter(name, &exts);
+            }
+        }
+        let paths: Vec<PathBuf> = if opts.multiple.unwrap_or(false) {
+            dialog.pick_files().unwrap_or_default()
+        } else {
+            dialog.pick_file().into_iter().collect()
+        };
+        let mut files = Vec::new();
+        for path in paths {
+            let Ok(meta) = fs::metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            files.push(ExtPickedFile {
+                path: path.to_string_lossy().into_owned(),
+                name,
+                size: meta.len(),
+            });
+        }
+        Ok(files)
+    })
+    .await
+    .map_err(|err| format!("文件选择任务失败: {err}"))?
+}
+
+fn normalize_file_pick_options(
+    options: Option<ExtFilePickOptions>,
+) -> Result<ExtFilePickOptions, String> {
+    let mut options = options.unwrap_or_default();
+    let title = options.title.take().unwrap_or_default();
+    let title = title.trim();
+    if title.chars().count() > 80 || title.chars().any(|c| c.is_control()) {
+        return Err("文件选择框标题必须为不超过 80 个字符的单行文本".to_string());
+    }
+    let raw_filters = options.filters.take().unwrap_or_default();
+    if raw_filters.len() > 8 {
+        return Err("文件类型过滤器最多 8 项".to_string());
+    }
+    let mut filters = Vec::new();
+    for filter in raw_filters {
+        let name = filter.name.trim();
+        if name.chars().count() > 40 || name.chars().any(|c| c.is_control()) {
+            return Err("文件类型过滤器名称不合法".to_string());
+        }
+        if filter.extensions.len() > 16 {
+            return Err("单个文件类型过滤器的扩展名最多 16 项".to_string());
+        }
+        let mut extensions: Vec<String> = Vec::new();
+        for raw in filter.extensions {
+            let ext = raw.trim().trim_start_matches('.').to_ascii_lowercase();
+            if ext.is_empty() || ext.len() > 16 || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return Err(format!("文件扩展名不合法: {raw}"));
+            }
+            if !extensions.iter().any(|known| known == &ext) {
+                extensions.push(ext);
+            }
+        }
+        if extensions.is_empty() {
+            continue;
+        }
+        filters.push(ExtFileFilter {
+            name: if name.is_empty() {
+                "文件".to_string()
+            } else {
+                name.to_string()
+            },
+            extensions,
+        });
+    }
+    let filtered = !filters.is_empty();
+    options.title = if title.is_empty() {
+        None
+    } else {
+        Some(title.to_string())
+    };
+    options.filters = if filtered { Some(filters) } else { None };
+    options.multiple = Some(options.multiple.unwrap_or(false));
+    Ok(options)
+}
+
 /// 打开原生目录选择框，只返回所选目录路径（取消返回 None）。
 #[tauri::command]
 pub async fn ext_dev_pick_dir() -> Result<Option<String>, String> {
@@ -3994,6 +4140,35 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         TempDir(base)
+    }
+
+    #[test]
+    fn file_pick_options_validate_and_normalize_filters() {
+        let opts: ExtFilePickOptions = serde_json::from_value(serde_json::json!({
+            "title": " 选择字幕 ",
+            "filters": [{ "name": " 字幕 ", "extensions": [".SRT", "ass", "srt"] }],
+            "multiple": true
+        }))
+        .unwrap();
+        let normalized = normalize_file_pick_options(Some(opts)).unwrap();
+        assert_eq!(normalized.title.as_deref(), Some("选择字幕"));
+        let filters = normalized.filters.expect("filters");
+        assert_eq!(filters.len(), 1);
+        assert_eq!(filters[0].name, "字幕");
+        assert_eq!(filters[0].extensions, vec!["srt", "ass"]);
+        assert_eq!(normalized.multiple, Some(true));
+
+        let bad: ExtFilePickOptions = serde_json::from_value(serde_json::json!({
+            "filters": [{ "name": "bad", "extensions": ["exe/../x"] }]
+        }))
+        .unwrap();
+        assert!(normalize_file_pick_options(Some(bad)).is_err());
+    }
+
+    #[test]
+    fn sdk_version_is_bumped_with_capabilities() {
+        assert_eq!(SDK_VERSION, "1.1.0");
+        assert!(PERMISSIONS.contains(&"files"));
     }
 
     #[test]

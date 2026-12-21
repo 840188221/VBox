@@ -26,6 +26,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   filters: '滤镜',
   storage: '本地存储',
   auth: '账号登录',
+  files: '本地文件',
 }
 
 const ui = useUiStore()
@@ -977,6 +978,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+
+/* 保留：开发弹窗 textarea / 按钮 flex 布局，本弹窗特有 */
 .plugin-manager {
   scroll-margin-top: 64px;
 }
