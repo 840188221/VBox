@@ -61,6 +61,18 @@ export function sm3(data: Uint8Array | ArrayBuffer | string): Buffer {
   return getHostCrypto().sm3(data)
 }
 
+export function uuid(): string {
+  return getHostCrypto().uuid()
+}
+
+export function le32(value: number): Buffer {
+  return getHostCrypto().le32(value)
+}
+
+export function base64Encode(data: Uint8Array | ArrayBuffer | string): string {
+  return getHostCrypto().base64Encode(data)
+}
+
 export function parseExactJSON<T = any>(text: string): T {
   return getHostCrypto().parseExactJSON<T>(text)
 }

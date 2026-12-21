@@ -8,9 +8,10 @@
     "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
     "audit": "node tests/audit-dist.mjs",
     "package": "node scripts/package.mjs",
-    "test": "tsx tests/protocol.test.ts && tsx tests/ui-logic.test.ts && tsx tests/api-contract.test.ts"
+    "test": "tsx tests/protocol.test.ts && tsx tests/ui-logic.test.ts && tsx tests/api-contract.test.ts && tsx tests/recommend.test.ts"
   },
   "dependencies": {
+    "element-plus": "^2.11.0",
     "vue": "^3.5.47"
   },
   "devDependencies": {

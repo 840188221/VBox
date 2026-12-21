@@ -57,6 +57,7 @@ export interface FeedPage {
   flow: FeedFlow | null
   filterIds: string[]
   hasMore: boolean
+  nextOffset: number | null
 }
 
 export interface SearchItem extends SeriesSummary {

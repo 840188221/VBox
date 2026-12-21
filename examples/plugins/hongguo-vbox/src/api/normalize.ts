@@ -346,13 +346,19 @@ export function parseFeedPage(rootJson: unknown, options: FeedParseOptions = {})
       }
     }
   }
+  let nextOffset: number | null = null
+  if (hasOwn(data, 'next_offset') && data.next_offset !== null) {
+    const parsedOffset = num(data.next_offset)
+    if (Number.isFinite(parsedOffset) && parsedOffset >= 0) nextOffset = Math.floor(parsedOffset)
+  }
   return {
     items,
     sessionId,
     served,
     flow,
     filterIds,
-    hasMore: Boolean(sessionId && (flow || options.cell || options.flow)),
+    hasMore: Boolean(sessionId && (flow || options.cell || options.flow || items.length > 0)),
+    nextOffset,
   }
 }
 
