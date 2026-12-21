@@ -4,9 +4,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import * as api from '@/api'
 import PlayerPane from '@/components/PlayerPane.vue'
+import PluginPlayerControls from '@/components/PluginPlayerControls.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { usePlaybackStore } from '@/store/playback'
 import { usePluginsStore } from '@/store/plugins'
@@ -19,6 +20,9 @@ import type {
   ExtSessionInfo,
   PlayerState,
   PluginInfo,
+  PluginPlayerControlQuality,
+  PluginPlayerControlsAction,
+  PluginPlayerControlsConfig,
 } from '@/types'
 
 type PlaybackState = 'idle' | 'opening' | 'playing' | 'paused' | 'ended' | 'error'
@@ -65,6 +69,12 @@ const localBase = ref('')
 const loading = ref(true)
 const errorText = ref('')
 const iframeEl = ref<HTMLIFrameElement | null>(null)
+const pluginPageEl = ref<HTMLElement | null>(null)
+
+const pluginControls = ref<{ id: string; config: PluginPlayerControlsConfig } | null>(null)
+const pluginControlsTick = ref(0)
+const pluginFullscreen = ref(false)
+let controlsSeq = 0
 
 const overlayVisible = ref(false)
 const playerTitle = ref('')
@@ -75,6 +85,7 @@ let handleSeq = 0
 let sdkReady = false
 let loadSeq = 0
 let embeddedActive = false
+const pluginEmbeddedActive = ref(false)
 let lastEmbeddedRect: Record<string, unknown> | null = null
 let embeddedObserver: ResizeObserver | null = null
 let playerOp: Promise<unknown> = Promise.resolve()
@@ -291,6 +302,8 @@ function clearSessionFilters() {
 function closeCurrentSession() {
   const current = session.value
   session.value = null
+  pluginControls.value = null
+  pluginControlsTick.value = 0
   clearSessionFilters()
   if (current) {
     void api.appPluginSessionClose(current.sessionId).catch(() => {})
@@ -300,6 +313,8 @@ function closeCurrentSession() {
 async function init() {
   const target = key.value
   const seq = ++loadSeq
+  pluginControls.value = null
+  pluginControlsTick.value = 0
   clearSessionFilters()
   void stopPluginPlayback(false)
   stopDownloadPolling()
@@ -437,6 +452,7 @@ async function stopPluginPlayback(notifySdk: boolean): Promise<void> {
 
   if (embeddedActive) {
     embeddedActive = false
+    pluginEmbeddedActive.value = false
     lastEmbeddedRect = null
     try {
       await setEmbedVisible(false)
@@ -723,6 +739,7 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     await nextTick()
     markSurfaceOwned()
     embeddedActive = true
+    pluginEmbeddedActive.value = true
     lastEmbeddedRect = asRecord(options.rect)
     applyEmbeddedRect(lastEmbeddedRect)
     try {
@@ -861,6 +878,269 @@ async function handleFiltersCall(method: string, params: Record<string, unknown>
     return undefined
   }
   throw rpcError('E_NOT_SUPPORTED', `filters.${method} 尚未支持`)
+}
+
+const PLUGIN_CONTROL_BUTTONS = [
+  'prev',
+  'play',
+  'next',
+  'replay',
+  'loop',
+  'episodes',
+  'intro',
+  'outro',
+  'danmaku',
+  'enhance',
+  'quality',
+  'rate',
+  'volume',
+  'fullscreen',
+] as const
+const PLUGIN_CONTROL_BUTTON_SET = new Set<string>(PLUGIN_CONTROL_BUTTONS)
+
+function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlayerControlsConfig {
+  const out: PluginPlayerControlsConfig = {}
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(raw, key)
+  if (has('buttons')) {
+    if (!Array.isArray(raw.buttons)) {
+      throw rpcError('E_INVALID_ARGUMENT', 'player.controls 的 buttons 必须是字符串数组')
+    }
+    const next: string[] = []
+    for (const item of raw.buttons) {
+      if (typeof item !== 'string' || !PLUGIN_CONTROL_BUTTON_SET.has(item)) {
+        throw rpcError('E_INVALID_ARGUMENT', `不支持的播放器控制按钮: ${String(item)}`)
+      }
+      if (!next.includes(item)) next.push(item)
+    }
+    out.buttons = next
+  }
+  if (has('episodes')) {
+    if (!Array.isArray(raw.episodes) || raw.episodes.length > 2000) {
+      throw rpcError('E_INVALID_ARGUMENT', 'player.controls 的 episodes 必须是不超过 2000 项的数组')
+    }
+    out.episodes = raw.episodes.map((item) => {
+      const row = asRecord(item)
+      if (!row) throw rpcError('E_INVALID_ARGUMENT', 'episodes 项必须是对象')
+      return { title: typeof row.title === 'string' ? row.title.slice(0, 200) : '' }
+    })
+  }
+  if (has('activeEpisode')) {
+    const value = Number(raw.activeEpisode)
+    if (!Number.isFinite(value)) {
+      throw rpcError('E_INVALID_ARGUMENT', 'activeEpisode 必须是数字')
+    }
+    out.activeEpisode = Math.trunc(value)
+  }
+  if (has('qualities')) {
+    if (!Array.isArray(raw.qualities) || raw.qualities.length > 32) {
+      throw rpcError('E_INVALID_ARGUMENT', 'player.controls 的 qualities 必须是不超过 32 项的数组')
+    }
+    out.qualities = raw.qualities.map((item) => {
+      const row = asRecord(item)
+      if (!row) throw rpcError('E_INVALID_ARGUMENT', 'qualities 项必须是对象')
+      const id = typeof row.id === 'string' ? row.id.trim() : ''
+      const label = typeof row.label === 'string' ? row.label.trim() : ''
+      if (!id || !label) throw rpcError('E_INVALID_ARGUMENT', 'qualities 项需要非空 id 与 label')
+      const quality: PluginPlayerControlQuality = {
+        id: id.slice(0, 200),
+        label: label.slice(0, 80),
+      }
+      if (typeof row.detail === 'string' && row.detail.trim()) {
+        quality.detail = row.detail.trim().slice(0, 120)
+      }
+      if (typeof row.badge === 'string' && row.badge.trim()) {
+        quality.badge = row.badge.trim().slice(0, 24)
+      }
+      return quality
+    })
+  }
+  if (has('activeQuality')) {
+    if (typeof raw.activeQuality !== 'string') {
+      throw rpcError('E_INVALID_ARGUMENT', 'activeQuality 必须是字符串')
+    }
+    out.activeQuality = raw.activeQuality.slice(0, 200)
+  }
+  if (has('loop')) {
+    if (typeof raw.loop !== 'boolean') throw rpcError('E_INVALID_ARGUMENT', 'loop 必须是布尔值')
+    out.loop = raw.loop
+  }
+  if (has('danmaku')) {
+    if (typeof raw.danmaku !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmaku 必须是布尔值')
+    }
+    out.danmaku = raw.danmaku
+  }
+  for (const key of ['introSec', 'outroSec'] as const) {
+    if (!has(key)) continue
+    const value = raw[key]
+    if (value === null) {
+      out[key] = null
+    } else if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      out[key] = value
+    } else {
+      throw rpcError('E_INVALID_ARGUMENT', `${key} 必须是非负数字或 null`)
+    }
+  }
+  if (has('hidden')) {
+    if (typeof raw.hidden !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'hidden 必须是布尔值')
+    }
+    out.hidden = raw.hidden
+  }
+  return out
+}
+
+function createPlayerControlsConfig(
+  raw: Record<string, unknown>,
+  sessionInfo: ExtSessionInfo,
+): PluginPlayerControlsConfig {
+  const explicitButtons = Object.prototype.hasOwnProperty.call(raw, 'buttons')
+  const patch = normalizePlayerControlsPatch(raw)
+  const defaults: PluginPlayerControlsConfig = {
+    buttons: explicitButtons
+      ? patch.buttons
+      : PLUGIN_CONTROL_BUTTONS.filter(
+          (key) => key !== 'enhance' || sessionInfo.permissions.includes('filters'),
+        ),
+    episodes: [],
+    activeEpisode: -1,
+    qualities: [],
+    activeQuality: '',
+    loop: false,
+    danmaku: false,
+    introSec: null,
+    outroSec: null,
+    hidden: false,
+  }
+  const next = { ...defaults, ...patch }
+  if (explicitButtons && next.buttons?.includes('enhance')) requirePermission('filters')
+  return next
+}
+
+function updatePlayerControlsConfig(
+  current: PluginPlayerControlsConfig,
+  raw: Record<string, unknown>,
+): PluginPlayerControlsConfig {
+  const next = { ...current, ...normalizePlayerControlsPatch(raw) }
+  if (next.buttons?.includes('enhance')) requirePermission('filters')
+  return next
+}
+
+async function handlePlayerControlsCall(
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  requirePermission('player')
+  if (method === 'mount') {
+    if (pluginControls.value) throw rpcError('E_BUSY', '播放器控制条已挂载')
+    const rawOptions = asRecord(params.options) ?? {}
+    const config = createPlayerControlsConfig(rawOptions, requireSession())
+    const id = `pc-${++controlsSeq}`
+    pluginControls.value = { id, config }
+    pluginControlsTick.value = 0
+    return { controlsId: id }
+  }
+  if (method === 'update') {
+    const current = pluginControls.value
+    const controlsId = asString(params.controlsId)
+    if (!current || current.id !== controlsId) {
+      throw rpcError('E_NOT_FOUND', '播放器控制条句柄已失效')
+    }
+    const patch = asRecord(params.patch) ?? {}
+    const config = updatePlayerControlsConfig(current.config, patch)
+    pluginControls.value = { id: current.id, config }
+    return undefined
+  }
+  if (method === 'activity') {
+    const current = pluginControls.value
+    if (current && current.id === asString(params.controlsId)) {
+      pluginControlsTick.value += 1
+    }
+    return undefined
+  }
+  if (method === 'destroy') {
+    const current = pluginControls.value
+    if (current && current.id === asString(params.controlsId)) {
+      pluginControls.value = null
+      pluginControlsTick.value = 0
+      clearSessionFilters()
+    }
+    return undefined
+  }
+  throw rpcError('E_NOT_SUPPORTED', `player.controls.${method} 尚未支持`)
+}
+
+function sendControlsAction(action: Record<string, unknown>): void {
+  const current = pluginControls.value
+  if (!current) return
+  sendEvent('player-controls', { controlsId: current.id, action })
+}
+
+async function togglePluginFullscreen(): Promise<void> {
+  const target = pluginPageEl.value
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen()
+    } else if (target?.requestFullscreen) {
+      await target.requestFullscreen()
+    }
+  } catch (error) {
+    ElMessage.error(api.formatError(error))
+  }
+}
+
+function onFullscreenChange(): void {
+  pluginFullscreen.value = !!pluginPageEl.value && document.fullscreenElement === pluginPageEl.value
+}
+
+async function handlePluginControlsAction(action: PluginPlayerControlsAction): Promise<void> {
+  const current = pluginControls.value
+  if (!current || action.controlsId !== current.id) return
+  try {
+    switch (action.type) {
+      case 'toggle':
+        await embeddedPlayer.togglePause()
+        break
+      case 'seek': {
+        const sec = Number(action.value)
+        if (!Number.isFinite(sec) || sec < 0) return
+        await embeddedPlayer.seek(sec)
+        break
+      }
+      case 'volume': {
+        const value = Math.min(100, Math.max(0, Math.round(Number(action.value) || 0)))
+        await embeddedPlayer.setVolume(value)
+        sendControlsAction({
+          type: 'volume',
+          value,
+          muted: value > 0 ? false : playback.snapshot.muted,
+        })
+        break
+      }
+      case 'mute': {
+        const next = !playback.snapshot.muted
+        await embeddedPlayer.setMute(next)
+        sendControlsAction({ type: 'mute', muted: next })
+        break
+      }
+      case 'rate': {
+        const rate = Number(action.value)
+        if (!Number.isFinite(rate)) return
+        await embeddedPlayer.setRate(Math.min(4, Math.max(0.25, rate)))
+        break
+      }
+      case 'fullscreen':
+        await togglePluginFullscreen()
+        break
+      default: {
+        const { controlsId: _controlsId, ...forwarded } = action
+        sendControlsAction(forwarded)
+        break
+      }
+    }
+  } catch (error) {
+    ElMessage.error(api.formatError(error))
+  }
 }
 
 async function handlePlayerPlay(params: Record<string, unknown>): Promise<unknown> {
@@ -1185,6 +1465,11 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
     case 'player.rect':
       handlePlayerRect(params)
       return undefined
+    case 'player.controls.mount':
+    case 'player.controls.update':
+    case 'player.controls.activity':
+    case 'player.controls.destroy':
+      return handlePlayerControlsCall(method.split('.')[2], params)
     case 'player.mount':
       throw rpcError('E_NOT_SUPPORTED', '内嵌播放器表面尚未开放（规划中）')
     case 'player.handle':
@@ -1284,6 +1569,8 @@ function onMessage(event: MessageEvent) {
 
 function onIframeLoad() {
   sdkReady = false
+  pluginControls.value = null
+  pluginControlsTick.value = 0
   clearSessionFilters()
   if (embeddedActive) void stopPluginPlayback(true)
 }
@@ -1301,6 +1588,7 @@ let devChangedUnlisten: (() => void) | null = null
 onMounted(() => {
   window.addEventListener('message', onMessage)
   window.addEventListener('resize', refreshEmbeddedRect)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
   void init()
   void (async () => {
     try {
@@ -1322,6 +1610,12 @@ onBeforeUnmount(() => {
   devChangedUnlisten = null
   window.removeEventListener('message', onMessage)
   window.removeEventListener('resize', refreshEmbeddedRect)
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+  if (document.fullscreenElement === pluginPageEl.value) {
+    void document.exitFullscreen().catch(() => {})
+  }
+  pluginControls.value = null
+  pluginFullscreen.value = false
   embeddedObserver?.disconnect()
   embeddedObserver = null
   stopDownloadPolling()
@@ -1342,7 +1636,7 @@ watch(iframeEl, (el, prev) => {
 </script>
 
 <template>
-  <div class="plugin-page">
+  <div ref="pluginPageEl" class="plugin-page">
     <div v-if="loading" class="plugin-page-state">
       <span class="plugin-page-spinner" aria-hidden="true" />
       <p>正在启动插件…</p>
@@ -1371,6 +1665,16 @@ watch(iframeEl, (el, prev) => {
 
     <!-- 原生视频区的占位层：只提供位置同步（滚动冻结帧由插件 DOM 内同步绘制）。 -->
     <div ref="embedStageEl" class="plugin-embed-stage" aria-hidden="true" />
+
+    <PluginPlayerControls
+      v-if="pluginControls"
+      :controls-id="pluginControls.id"
+      :config="pluginControls.config"
+      :active="pluginEmbeddedActive"
+      :fullscreen="pluginFullscreen"
+      :activity-tick="pluginControlsTick"
+      @action="handlePluginControlsAction"
+    />
 
     <div v-if="overlayVisible" class="plugin-player-overlay" aria-label="插件播放器">
       <PlayerPane ref="playerPane" :title="playerTitle" :has-media="true" window-mode />

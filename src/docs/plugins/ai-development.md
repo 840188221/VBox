@@ -4,7 +4,7 @@
 
 **规范的效力顺序**：`spec.md`（行为契约）＞ `vbox-api.d.ts`（类型）＞ `manual.md`（实操）＞ 本文。任何文档与类型冲突时，以 `spec.md` 为准，并在插件仓库的 issue 里报告文档差异；不要自行猜测新接口。
 
-> 状态：插件管理、运行时、内嵌元素播放（`player.embed`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式已实现；仅 `player.surface` 标注为「规划」。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发时可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `examples/plugins/hello-vbox/`。
+> 状态：插件管理、运行时、内嵌元素播放（`player.embed`）、宿主播放器控制条（`player.controls`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式已实现；仅 `player.surface` 标注为「规划」。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发时可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `examples/plugins/hello-vbox/`。
 
 ## 1. 给 AI 的固定输入
 
@@ -37,7 +37,7 @@
 
 - 远程请求 → `vbox.net.request/json/text`。请求的主机必须在清单 `net` 白名单里。
 - 图片 → `vbox.media.image`。远程 `<img src>` 被 CSP 禁止。
-- 原生播放（VBox 的 mpv、覆盖层控件、滤镜、字幕）→ `vbox.player.play`；要把原生 mpv 画面嵌进插件页面的元素，传 `options.element`（`player.embed`，调用前检查 `vbox.supports('player.embed')`）。更完整的独立表面 API `vbox.player.mount` 仍为规划（需 `player.surface`）。
+- 原生播放（VBox 的 mpv、覆盖层控件、滤镜、字幕）→ `vbox.player.play`；要把原生 mpv 画面嵌进插件页面的元素，传 `options.element`（`player.embed`，调用前检查 `vbox.supports('player.embed')`）。内嵌播放时可挂载 `vbox.player.controls` 声明并复用 VBox 原版播放器控制条（`buttons` 选择按钮，`qualities` 提供分辨率选择，`episodes` 提供选集）。更完整的独立表面 API `vbox.player.mount` 仍为规划（需 `player.surface`）。
 - 竖屏视频流的上下滑动切换用 `scroll-snap-type: y mandatory` + `IntersectionObserver`；当前卡片挂载一个透明的 `.video-screen` 元素，通过 `vbox.player.play(source, { element, muted: true })` 让宿主 libmpv 画在该元素位置，切换前 `stop()` 旧句柄；不要用 iframe 内 `<video>` 播放信息流来冒充 mpv。视频素材随包提供，远程视频流等 `vbox.media.stream` 可用后再接入。
 - 下载 → `vbox.download.create`，任务进入 VBox 全局下载队列。不要自己下载文件再保存（插件也没有文件系统权限）。
 - 滤镜 → `vbox.filters.list` / `apply` / `clear`，参数是已安装滤镜包的 id。不要内联 GLSL 或 lavfi 字符串；不要引导用户绕过 VBox 的滤镜设置；不要自动安装滤镜包。
@@ -233,7 +233,7 @@ AI 完成任务时，用下面的结构汇报，避免只说「已完成」：
 - 网络只用 `vbox.net.*`；图片只用 `vbox.media.image`；下载只用 `vbox.download`；滤镜只用已安装包的 id；存储只用 `vbox.storage`。
 - 不修改 VBox 源码，不依赖 VBox 内部 CSS/组件；UI 只用主题 token。
 - 清单权限最小化；`net` 逐主机列出，禁止宽泛通配。
-- `player.surface` 是规划能力，必须先用 `vbox.supports()` 检查并提供降级；`player.embed`、`media.stream`、`auth.login`、`filters` 已实现，但仍需按能力检测并准备降级。
+- `player.surface` 是规划能力，必须先用 `vbox.supports()` 检查并提供降级；`player.embed`、`player.controls`、`media.stream`、`auth.login`、`filters` 已实现，但仍需按能力检测并准备降级。
 - 不得绕过登录、验证码、风控、DRM、付费墙；不得读取 Cookie/令牌。
 - 使用 hash 路由与 `base: './'`；Vue 只用预编译 SFC，不使用运行时模板编译。
 - 所有监听/定时器/观察者/播放句柄/表面句柄在卸载时清理。

@@ -6,12 +6,16 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Danmaku from 'danmaku'
 import type { DanmakuItem } from '../../api/types'
 
-const props = defineProps<{
-  items: DanmakuItem[]
-  currentTime: number
-  playing: boolean
-  epoch: number
-}>()
+const props = withDefaults(
+  defineProps<{
+    items: DanmakuItem[]
+    currentTime: number
+    playing: boolean
+    enabled?: boolean
+    epoch: number
+  }>(),
+  { enabled: true },
+)
 
 const host = ref<HTMLElement | null>(null)
 let engine: Danmaku | null = null
@@ -76,7 +80,7 @@ function emitItem(item: DanmakuItem): void {
 
 function tick(): void {
   rafId = requestAnimationFrame(tick)
-  if (!engine || !props.playing) return
+  if (!engine || !props.playing || !props.enabled) return
   const elapsed = Math.max(0, nowSec() - clockAt)
   const current = clockBase + elapsed
   const list = sorted.value
@@ -128,8 +132,17 @@ watch(
   },
 )
 
+watch(
+  () => props.enabled,
+  (enabled) => {
+    if (!enabled) clearStage(false)
+    clockBase = Math.max(0, props.currentTime || 0)
+    clockAt = nowSec()
+  },
+)
+
 watch(sorted, (list) => {
-  if (!engine || !props.playing) return
+  if (!engine || !props.playing || !props.enabled) return
   const current = props.currentTime || 0
   for (const item of list) {
     if (item.offsetMs / 1000 > current + 0.2) break

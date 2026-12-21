@@ -263,6 +263,7 @@ form-action 'none';
 | 视频预览流代理 | `media.stream` | 已实现 | `media` |
 | 播放覆盖层 | `player.overlay` | 首期 | `player` |
 | 内嵌元素播放 | `player.embed` | 首期 | `player` |
+| 宿主播放器控制条 | `player.controls` | 已实现 | `player`（启用 `enhance` 还需 `filters`） |
 | 内嵌 mpv 表面 | `player.surface` | 规划 v1.1 | `player` |
 | 下载 | `download` | 首期 | `download` |
 | 滤镜 | `filters` | 已实现 | `filters` |
@@ -270,7 +271,7 @@ form-action 'none';
 | 登录窗口 | `auth.login` | 已实现 | `auth` |
 | 宿主 UI / 日志 / 主题 | `ui`、`log`、`theme` | 首期 | 无 |
 
-当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）、`media.stream`（带登录态的预览流代理，复用 HlsProxy）与 `filters`（插件会话级附加已安装滤镜包，不修改全局设置）；不包含 `player.surface`：需要该能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
+当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`player.controls`（宿主渲染 VBox 原版播放器控制条，插件声明按钮与分辨率选项）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）、`media.stream`（带登录态的预览流代理，复用 HlsProxy）与 `filters`（插件会话级附加已安装滤镜包，不修改全局设置）；不包含 `player.surface`：需要该能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
 
 ### 6.2 错误约定
 
@@ -488,6 +489,41 @@ surface.on('state', (s) => { /* 更新卡片上的播放/暂停图标 */ })
 - `play()` / `pause()` 对已在目标状态是 no-op；`stop()` 之后 handle 仍可读取状态（`idle`），但 `play()`/`seek()` 等会 reject `E_PLAYER`，除非覆盖层靠近 `play()` 重新创建。`destroy()` 后所有方法和事件失效。
 - 播放成功不等于内容能播放：DRM、付费墙、地区限制由站点决定。插件不得尝试绕过 DRM 或收费限制。
 - 滤镜：用 `vbox.filters` 在当前插件播放会话中附加滤镜包；不要尝试通过 `user-agent` / URL 参数注入 mpv 选项，宿主只接受受控的片源字段。
+
+#### 7.4.5 宿主播放器控制条：`vbox.player.controls`（`player.controls`）
+
+```ts
+if (vbox.supports('player.controls')) {
+  const controls = await vbox.player.controls.mount({
+    // 布局时声明显示哪些按钮；省略则使用宿主支持的全部按钮
+    buttons: ['prev', 'play', 'next', 'replay', 'loop', 'episodes', 'danmaku', 'enhance', 'quality', 'rate', 'volume', 'fullscreen'],
+    episodes: [{ title: '第1集' }, { title: '第2集' }],
+    activeEpisode: 0,
+    qualities: [
+      { id: '1080p', label: '1080P', detail: '1920×1080 · H.264' },
+      { id: '720p', label: '720P', detail: '1280×720 · H.264' },
+    ],
+    activeQuality: '1080p',
+    loop: false,
+    danmaku: true,
+  })
+  controls.on('action', (action) => {
+    if (action.type === 'next') { /* 插件切换下一集并 update activeEpisode */ }
+    if (action.type === 'select-quality') { /* 用 action.qualityId 切源，再 update activeQuality */ }
+  })
+  await controls.update({ activeEpisode: 1, activeQuality: '720p' })
+  // 打开插件自己的抽屉/弹层时临时隐藏；关闭后恢复
+  await controls.setHidden(true)
+  await controls.setHidden(false)
+}
+```
+
+- 宿主在插件页视频区底部直接渲染 VBox 原版的 `PlayerControls`（进度条、手势拖拽、音量浮层、倍速、全屏、选集、弹幕开关、滤镜/画质增强浮层等），插件不需要也不能复制一套自己的播放控制条样式。能力为 `player.controls`；调用前用 `vbox.supports('player.controls')` 检测，缺失时改用覆盖层播放（`player.play` 不传 `element`，由宿主自带控制条）。
+- `buttons` 是布局声明：只渲染列出的按钮，顺序沿用 VBox 原版布局；支持 `prev` / `play` / `next` / `replay` / `loop` / `episodes` / `intro` / `outro` / `danmaku` / `enhance` / `quality` / `rate` / `volume` / `fullscreen`。`quality` 需要同时传 `qualities`（当前 `activeQuality` 为选中项 id）；`episodes` 提供剧集标题列表，宿主用于选集浮层及上一集/下一集禁用判断。启用 `enhance` 还需要 `filters` 权限，会话滤镜由宿主控制条的原生浮层管理并遵守会话滤镜规则。
+- 宿主直接执行原生命令：播放/暂停、seek、音量/静音、倍速、全屏（以及 `enhance` 浮层里的会话滤镜开关）；`volume` / `mute` 执行后向插件派发同名 `action` 仅用于同步插件本地状态。其余变化发 `action` 给插件处理：`prev`、`next`、`replay`、`select-episode`（带 `index`）、`toggle-loop`、`toggle-danmaku`、`select-quality`（带 `qualityId`）、`set-intro` / `clear-intro`、`set-outro` / `clear-outro`。插件处理后用 `update()` 回写 `activeEpisode`、`activeQuality`、`loop`、`danmaku`、`introSec`、`outroSec` 等声明式状态。
+- `update(patch)` 只合并传入字段（浅合并，数组/对象整体替换）；`setHidden(true)` 用于插件打开自己的评论抽屉/全集弹层/表单时让出底部交互区域，关闭后恢复。控制条自身会根据播放状态与鼠标活动自动显隐（暂停/播完时保持可见）。
+- 同一时刻每个插件会话只允许挂载一个控制条，重复 `mount()` 返回 `E_BUSY`；`controls.destroy()` 或 iframe 重载/页面卸载会移除控制条并清理会话滤镜。宿主只在内嵌原生播放进行中显示控制条，覆盖层播放由宿主自己的播放器页面控件接管。
+- 控制条只负责 UI：播放画面仍是 `vbox.player.play(..., { element })` 的内嵌 mpv；`vbox.player.controls` 本身不启动播放。
 
 ### 7.5 vbox.download
 
@@ -751,6 +787,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 - VBox 现有的「滤镜资源包」位于 `<app_data_dir>/plugins/<id>/plugin.json`（Rust：`src-tauri/src/plugins.rs`），只做清单校验、路径安全、白色名单、体积限制和启用/预设状态，不执行脚本。应用型插件必须使用独立目录（建议 `<app_data_dir>/extensions/<id>/`）、独立状态文件（建议 `extensions.json`）、独立命令前缀（建议 `ext_`），避免与 `plugin_*` 命令和设置页「滤镜」分区冲突。
 - 当前 VBox 的滤镜能力通过 libmpv 的 `glsl-shaders` 与 lavfi 滤镜链实现；`vbox.filters` 只索引这些已安装资源包，不接收任意代码。
+- 宿主播放器控制条 `player.controls` 在插件页挂载 VBox 原版 `components/PlayerControls.vue`（通过 `PluginPlayerControls.vue` 桥接）。原生播放/进度/音量/静音/倍速/全屏和会话滤镜浮层由宿主直接驱动；插件只收到需要自身处理的 `action` 事件并回写声明式配置（`episodes` / `qualities` / `loop` / `danmaku` / `introSec` / `outroSec` / `hidden`）。按钮由 `buttons` 白名单控制，默认使用宿主支持的全部按钮，不改变普通详情页的默认控件。
 - 播放器是单实例单 mpv：现有命令 `player_open` 接收 URL 与请求头，`player_set_rect` 控制覆盖矩形的定位，Windows 用主窗口 HWND 起窗 + 透明 WebView 挖洞露画面，macOS 用子窗口贴合内容视图。`player.embed`（已实现）通过插件页里的占位元素矩形驱动同一套定位：SDK 逐帧测量元素并上报 `player.rect`，宿主把 mpv 的裁剪/挖洞放到背景层，保证 iframe 内的 DOM 覆盖层不会被裁掉；需要小心与页面切换、设置弹层、亚克力窗口、全屏的合成顺序。规划中的 `player.surface` 会把这套机制进一步抽象成独立的表面对象。
 - 网络请求应复用 VBox 既有 Rust HTTP 栈与代理/证书设置；本地媒体代理可扩展现有 `local_server.rs` 的 Range 文件服务，新增按令牌鉴权、按插件隔离的路由，并设置正确的 CSP 源与 CORS 头；严禁让现有仅按路径访问本地文件的代理路由暴露给插件。
 - 现有 `src-tauri/tauri.conf.json` 的 CSP 与 capabilities 需要为插件 iframe、SDK 桥和受控媒体源单独放行；不要为了插件把主窗口的来源限制整体放开。SDK 注入脚本由宿主从可信协议下发，插件不能伪造宿主侧 CSP。

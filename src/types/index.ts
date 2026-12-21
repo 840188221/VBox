@@ -1189,6 +1189,41 @@ export interface PluginOverview {
   plugins: PluginInfo[]
 }
 
+/** 应用型插件宿主控制条：可选按钮/选集/分辨率等声明式配置 */
+export interface PluginPlayerControlQuality {
+  id: string
+  label: string
+  detail?: string
+  badge?: string
+}
+
+export interface PluginPlayerControlEpisode {
+  title: string
+}
+
+export interface PluginPlayerControlsConfig {
+  buttons?: string[]
+  episodes?: PluginPlayerControlEpisode[]
+  activeEpisode?: number
+  qualities?: PluginPlayerControlQuality[]
+  activeQuality?: string
+  loop?: boolean
+  danmaku?: boolean
+  introSec?: number | null
+  outroSec?: number | null
+  hidden?: boolean
+}
+
+/** 应用型插件宿主控制条：转发给插件或原生执行的动作 */
+export interface PluginPlayerControlsAction {
+  controlsId: string
+  type: string
+  index?: number
+  qualityId?: string
+  value?: number
+  muted?: boolean
+}
+
 /** 应用型插件在左侧导航里新增的入口 */
 export interface AppPluginNav {
   id: string

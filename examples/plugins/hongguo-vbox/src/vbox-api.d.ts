@@ -415,6 +415,93 @@ interface VBoxSurfaceHandle extends VBoxPlaybackHandle {
   destroy(): Promise<void>
 }
 
+/* ---------------- 宿主播放器控制条（player.controls） ---------------- */
+
+type VBoxPlayerControlButton =
+  | 'prev'
+  | 'play'
+  | 'next'
+  | 'replay'
+  | 'loop'
+  | 'episodes'
+  | 'intro'
+  | 'outro'
+  | 'danmaku'
+  | 'enhance'
+  | 'quality'
+  | 'rate'
+  | 'volume'
+  | 'fullscreen'
+
+interface VBoxPlayerControlQuality {
+  id: string
+  label: string
+  detail?: string
+  badge?: string
+}
+
+interface VBoxPlayerControlEpisode {
+  title: string
+}
+
+interface VBoxPlayerControlsOptions {
+  /** 显示哪些按钮；省略 = 宿主支持的全部按钮（无 filters 权限时不含 enhance） */
+  buttons?: VBoxPlayerControlButton[]
+  episodes?: VBoxPlayerControlEpisode[]
+  activeEpisode?: number
+  qualities?: VBoxPlayerControlQuality[]
+  activeQuality?: string
+  loop?: boolean
+  danmaku?: boolean
+  introSec?: number | null
+  outroSec?: number | null
+  /** 临时隐藏控制条（例如插件打开自己的抽屉/弹层） */
+  hidden?: boolean
+}
+
+interface VBoxPlayerControlsAction {
+  type:
+    | 'prev'
+    | 'next'
+    | 'replay'
+    | 'select-episode'
+    | 'toggle-loop'
+    | 'toggle-danmaku'
+    | 'select-quality'
+    | 'set-intro'
+    | 'clear-intro'
+    | 'set-outro'
+    | 'clear-outro'
+    | 'volume'
+    | 'mute'
+  index?: number
+  qualityId?: string
+  /** volume 动作附带 0-100 的音量值 */
+  value?: number
+  /** mute/volume 同步宿主执行后的静音状态 */
+  muted?: boolean
+}
+
+interface VBoxPlayerControlsHandle {
+  readonly id: string
+  /** 局部更新声明式配置（只合并传入字段） */
+  update(patch: Partial<VBoxPlayerControlsOptions>): Promise<void>
+  /** 临时隐藏/恢复控制条，等价于 update({ hidden }) */
+  setHidden(hidden: boolean): Promise<void>
+  /**
+   * 监听宿主交互事件。播放/暂停/进度/音量/静音/倍速/全屏由宿主直接作用于
+   * 当前播放器；插件需要处理选集、重播、循环、弹幕、分辨率、片头片尾等事件。
+   * volume/mute 事件仅用于同步宿主已执行后的状态。
+   */
+  on(event: 'action', listener: (action: VBoxPlayerControlsAction) => void): () => void
+  destroy(): Promise<void>
+}
+
+interface VBoxPlayerControls {
+  /** 在宿主插件页底部渲染 VBox 原版 PlayerControls；需 player.controls 能力 */
+  mount(options?: VBoxPlayerControlsOptions): Promise<VBoxPlayerControlsHandle>
+}
+
 interface VBoxPlayer {
   /**
    * 使用 VBox 自带的播放覆盖层播放（复用 mpv / 滤镜 / 字幕 / 音量体系）。
@@ -422,6 +509,7 @@ interface VBoxPlayer {
    * 传入 options.element 时改为内嵌原生画面模式，画面跟随该元素位置。
    */
   play(source: VBoxPlaySource, options?: VBoxPlayOptions): Promise<VBoxPlaybackHandle>
+  controls: VBoxPlayerControls
   /**
    * 在插件页面内嵌原生 mpv 画面（规划：v1.1）。
    * 传入页面中的占位元素，宿主把原生画面绘制到该元素的位置，并在

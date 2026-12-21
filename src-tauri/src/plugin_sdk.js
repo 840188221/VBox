@@ -20,7 +20,11 @@
   var themeListeners = new Set()
   var downloadListeners = new Set()
   var playerHandles = new Map()
+  var controlsHandles = new Map()
   var pendingPlayerEvents = new Map()
+  var controlsActivityBound = false
+  var controlsActivityHandlers = null
+  var lastControlsActivityAt = 0
   var themeMode = 'dark'
   var themeTokens = {}
   var appliedTokens = new Set()
@@ -31,6 +35,7 @@
     'media.stream',
     'player.overlay',
     'player.embed',
+    'player.controls',
     'download',
     'filters',
     'storage',
@@ -140,6 +145,10 @@
     }
     if (name === 'player') {
       handlePlayerEvent(payload || {})
+      return
+    }
+    if (name === 'player-controls') {
+      handlePlayerControlsEvent(payload || {})
       return
     }
     if (name === 'download') {
@@ -577,6 +586,151 @@
     }
   }
 
+  /* ---------------- 宿主播放控制条（player.controls） ---------------- */
+
+  function hasOwnKey(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key)
+  }
+
+  function copyControlsOptions(input, partial) {
+    var src = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
+    var out = {}
+    if (hasOwnKey(src, 'buttons') && src.buttons !== undefined) {
+      out.buttons = Array.isArray(src.buttons)
+        ? src.buttons.filter(function (item) { return typeof item === 'string' })
+        : src.buttons
+    }
+    if (hasOwnKey(src, 'episodes')) {
+      out.episodes = Array.isArray(src.episodes)
+        ? src.episodes.map(function (item) {
+            return { title: String((item && item.title) || '') }
+          })
+        : src.episodes
+    }
+    if (hasOwnKey(src, 'activeEpisode')) out.activeEpisode = src.activeEpisode
+    if (hasOwnKey(src, 'qualities')) {
+      out.qualities = Array.isArray(src.qualities)
+        ? src.qualities.map(function (item) {
+            var quality = {
+              id: String((item && item.id) || ''),
+              label: String((item && item.label) || ''),
+            }
+            if (item && typeof item.detail === 'string') quality.detail = item.detail
+            if (item && typeof item.badge === 'string') quality.badge = item.badge
+            return quality
+          })
+        : src.qualities
+    }
+    if (hasOwnKey(src, 'activeQuality')) out.activeQuality = src.activeQuality
+    if (hasOwnKey(src, 'loop')) out.loop = Boolean(src.loop)
+    if (hasOwnKey(src, 'danmaku')) out.danmaku = Boolean(src.danmaku)
+    if (hasOwnKey(src, 'introSec')) {
+      out.introSec =
+        typeof src.introSec === 'number' && isFinite(src.introSec) ? src.introSec : null
+    }
+    if (hasOwnKey(src, 'outroSec')) {
+      out.outroSec =
+        typeof src.outroSec === 'number' && isFinite(src.outroSec) ? src.outroSec : null
+    }
+    if (hasOwnKey(src, 'hidden')) out.hidden = Boolean(src.hidden)
+    return partial ? out : out
+  }
+
+  function sendControlsActivity() {
+    if (!controlsHandles.size) return
+    var now = Date.now()
+    if (now - lastControlsActivityAt < 120) return
+    lastControlsActivityAt = now
+    controlsHandles.forEach(function (_record, controlsId) {
+      rpc('player.controls.activity', { controlsId: controlsId }).catch(function () {})
+    })
+  }
+
+  function bindControlsActivity() {
+    if (controlsActivityBound) return
+    controlsActivityBound = true
+    controlsActivityHandlers = {
+      pointermove: sendControlsActivity,
+      pointerdown: sendControlsActivity,
+      touchstart: sendControlsActivity,
+      keydown: sendControlsActivity,
+      wheel: sendControlsActivity,
+    }
+    Object.keys(controlsActivityHandlers).forEach(function (type) {
+      window.addEventListener(type, controlsActivityHandlers[type], true)
+    })
+  }
+
+  function unbindControlsActivity() {
+    if (!controlsActivityBound || !controlsActivityHandlers) return
+    controlsActivityBound = false
+    Object.keys(controlsActivityHandlers).forEach(function (type) {
+      window.removeEventListener(type, controlsActivityHandlers[type], true)
+    })
+    controlsActivityHandlers = null
+  }
+
+  function handlePlayerControlsEvent(payload) {
+    var record = controlsHandles.get(payload && payload.controlsId)
+    if (!record) return
+    var action = payload.action
+    if (!action || typeof action !== 'object') return
+    record.listeners.action.forEach(function (listener) {
+      try {
+        listener(action)
+      } catch (error) {
+        report('error', ['player controls listener error: ' + error])
+      }
+    })
+  }
+
+  var playerControls = {
+    mount: function (options) {
+      if (!supports('player.controls')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.controls'))
+      }
+      return rpc('player.controls.mount', {
+        options: copyControlsOptions(options || {}, false),
+      }).then(function (result) {
+        var controlsId = result && result.controlsId
+        if (!controlsId) throw rpcError('E_INTERNAL', '宿主未返回控制条 id')
+        var record = { listeners: { action: new Set() } }
+        controlsHandles.set(controlsId, record)
+        bindControlsActivity()
+        return {
+          id: controlsId,
+          update: function (patch) {
+            return rpc('player.controls.update', {
+              controlsId: controlsId,
+              patch: copyControlsOptions(patch || {}, true),
+            }).then(function () {})
+          },
+          setHidden: function (hidden) {
+            return rpc('player.controls.update', {
+              controlsId: controlsId,
+              patch: { hidden: Boolean(hidden) },
+            }).then(function () {})
+          },
+          on: function (event, listener) {
+            if (event !== 'action') throw rpcError('E_INVALID_ARGUMENT', '未知事件: ' + event)
+            if (typeof listener !== 'function') throw rpcError('E_INVALID_ARGUMENT', 'listener 必须是函数')
+            record.listeners.action.add(listener)
+            return function () {
+              record.listeners.action.delete(listener)
+            }
+          },
+          destroy: function () {
+            if (!controlsHandles.has(controlsId)) return Promise.resolve()
+            controlsHandles.delete(controlsId)
+            if (!controlsHandles.size) unbindControlsActivity()
+            record.listeners.action.clear()
+            return rpc('player.controls.destroy', { controlsId: controlsId }).then(function () {})
+          },
+        }
+      })
+    },
+  }
+
   var player = {
     play: function (source, options) {
       var value = source || {}
@@ -626,6 +780,7 @@
       }
       return rpc('player.mount', { source: source, options: options || {} })
     },
+    controls: playerControls,
   }
 
   var download = {
