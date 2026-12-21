@@ -7,7 +7,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
 import CoverWall from '../components/immersive/CoverWall.vue'
-import EpisodeSheet from '../components/EpisodeSheet.vue'
 import FeedMetaPanel from '../components/immersive/FeedMetaPanel.vue'
 import FeedTopBar from '../components/immersive/FeedTopBar.vue'
 import ImmersiveActionRail from '../components/immersive/ImmersiveActionRail.vue'
@@ -34,6 +33,7 @@ import {
   type FeedRequestState,
 } from '../services/recommend'
 import {
+  getLatestWatchRecord,
   persistWatchRecord,
   pickResumeEpisode,
   resolveResumePoint,
@@ -398,6 +398,159 @@ function mergeUnique(base: FeedCard[], incoming: FeedCard[]): FeedCard[] {
   return out
 }
 
+function normalizeStoredCard(raw: unknown): FeedCard | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const id = typeof row.id === 'string' ? row.id.trim() : ''
+  if (!/^[1-9][0-9]{0,29}$/.test(id)) return null
+  const str = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '')
+  const num = (value: unknown, fallback: number) => {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : fallback
+  }
+  const tags = Array.isArray(row.tags)
+    ? row.tags
+        .filter((tag): tag is string => typeof tag === 'string')
+        .slice(0, 8)
+        .map((tag) => tag.slice(0, 40))
+    : []
+  return {
+    id,
+    title: str(row.title, 200),
+    cover: str(row.cover, 2048),
+    description: str(row.description, 4000),
+    episodeCount: Math.max(0, Math.floor(num(row.episodeCount, 0))),
+    badge: str(row.badge, 80),
+    tags,
+    firstEpisodeVid: str(row.firstEpisodeVid, 40),
+    recommendInfo: str(row.recommendInfo, 4000),
+    contentType: num(row.contentType, 1004),
+    showType: num(row.showType, 0),
+    groupId: str(row.groupId, 100),
+    filterInfo: str(row.filterInfo, 500),
+  }
+}
+
+function normalizeStoredFeedRequest(raw: unknown): FeedRequestState | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const flowRaw = row.flow
+  const flow =
+    flowRaw && typeof flowRaw === 'object'
+      ? (() => {
+          const item = flowRaw as Record<string, unknown>
+          const flowValue = {
+            cellId: typeof item.cellId === 'string' ? item.cellId.slice(0, 200) : '',
+            planId: typeof item.planId === 'string' ? item.planId.slice(0, 200) : '',
+            versionTag: typeof item.versionTag === 'string' ? item.versionTag.slice(0, 200) : '',
+          }
+          return flowValue.cellId && flowValue.planId && flowValue.versionTag ? flowValue : null
+        })()
+      : null
+  const filterIds = Array.isArray(row.filterIds)
+    ? row.filterIds
+        .filter((id): id is string => typeof id === 'string' && /^[1-9][0-9]{0,29}$/.test(id))
+        .slice(0, 240)
+    : []
+  return {
+    host: typeof row.host === 'string' ? row.host : '',
+    unsigned: Boolean(row.unsigned),
+    flow,
+    filterIds,
+    offset: Math.max(0, Math.floor(Number(row.offset) || 0)),
+    sessionId: typeof row.sessionId === 'string' ? row.sessionId.slice(0, 200) : '',
+    sessionUuid: typeof row.sessionUuid === 'string' ? row.sessionUuid.slice(0, 200) : '',
+    pageCount: Math.max(0, Math.floor(Number(row.pageCount) || 0)),
+  }
+}
+
+async function restoreFeedState(): Promise<boolean> {
+  const storage = vbox?.storage
+  if (!storage || typeof storage.get !== 'function') return false
+  try {
+    const raw = await storage.get<Record<string, unknown>>(FEED_STORAGE_KEY)
+    if (!raw || typeof raw !== 'object' || raw.version !== 1) return false
+    const items = Array.isArray(raw.items)
+      ? raw.items.map(normalizeStoredCard).filter((item): item is FeedCard => !!item)
+      : []
+    if (!items.length) return false
+    const state = tabStates['16']
+    if (state.loaded || state.loading || state.items.length) return false
+    state.items = items
+    state.request = normalizeStoredFeedRequest(raw.request)
+    state.hasMore = raw.hasMore !== false
+    state.pages = Math.max(1, Math.min(MAX_FEED_PAGES, Math.floor(Number(raw.pages) || 1)))
+    state.loaded = true
+    recommendIndex.value = Math.max(0, Math.min(items.length - 1, Math.floor(Number(raw.index) || 0)))
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function restoreLatestWatchedCard(): Promise<boolean> {
+  const latest = await getLatestWatchRecord().catch(() => null)
+  if (!latest) return false
+  const state = tabStates['16']
+  if (state.loaded || state.loading || state.items.length) return false
+  const card: FeedCard = {
+    ...placeholderCard(latest.seriesId),
+    title: latest.seriesTitle,
+    cover: latest.cover,
+    episodeCount: latest.episodeCount,
+  }
+  state.items = [card]
+  state.loaded = true
+  recommendIndex.value = 0
+  // 后台补齐推荐队列，保证之后仍可继续上下滑切换
+  const client = http
+  if (client && caps.crypto) {
+    void loadFeedEntry(client, '16', undefined, Date.now())
+      .then((result) => {
+        if (disposed) return
+        const extra = shuffle(result.page.items).filter((item) => item.id !== card.id)
+        state.items = mergeUnique(state.items, extra)
+        state.request = result.state
+        state.hasMore = result.page.hasMore
+        state.pages = 1
+        schedulePersistFeedState()
+      })
+      .catch(() => {})
+  }
+  return true
+}
+
+function persistFeedState(): void {
+  const storage = vbox?.storage
+  if (!storage || typeof storage.set !== 'function') return
+  const state = tabStates['16']
+  try {
+    // 通过 postMessage 传给宿主，必须先转成普通对象，不能直接传 Vue 响应式代理
+    const payload = JSON.parse(
+      JSON.stringify({
+        version: 1,
+        items: state.items,
+        request: state.request,
+        index: recommendIndex.value,
+        hasMore: state.hasMore,
+        pages: state.pages,
+        savedAt: Date.now(),
+      }),
+    ) as Record<string, unknown>
+    void storage.set(FEED_STORAGE_KEY, payload).catch(() => {})
+  } catch {
+    // 忽略存储失败，不阻塞推荐加载。
+  }
+}
+
+function schedulePersistFeedState(): void {
+  if (feedPersistTimer) clearTimeout(feedPersistTimer)
+  feedPersistTimer = setTimeout(() => {
+    feedPersistTimer = null
+    if (!disposed) persistFeedState()
+  }, 160)
+}
+
 async function fetchFirst(tab: FeedTab): Promise<void> {
   const client = http
   if (!client || !caps.crypto) return
@@ -430,6 +583,7 @@ async function fetchFirst(tab: FeedTab): Promise<void> {
     state.hasMore = result.page.hasMore
     state.pages = 1
     state.loaded = true
+    if (tab === '16') schedulePersistFeedState()
   } catch (error) {
     if (disposed || token !== state.token) return
     state.error = friendlyFeedError(error)
@@ -472,6 +626,7 @@ async function loadMore(tab: FeedTab, retry = false): Promise<void> {
     state.pages += 1
     state.hasMore = result.page.hasMore && result.page.items.length > 0 && state.pages < MAX_FEED_PAGES
     if (result.page.items.length === 0) state.hasMore = false
+    if (tab === '16') schedulePersistFeedState()
   } catch (error) {
     if (!disposed && token === state.token) state.moreError = friendlyFeedError(error)
   } finally {
@@ -503,9 +658,34 @@ function goMine(): void {
   if (typeof location !== 'undefined') location.hash = '#/mine'
 }
 
+async function refreshRecommendFeed(): Promise<void> {
+  const state = tabStates['16']
+  const hadPlayback = !!(currentCard.value || rawHandle || currentDetail.value)
+  state.token += 1
+  state.loading = false
+  state.loadingMore = false
+  state.loaded = false
+  state.error = ''
+  state.moreError = ''
+  state.hasMore = true
+  state.pages = 0
+  state.request = null
+  state.items = []
+  recommendIndex.value = 0
+  prefetchAttempts.clear()
+  playToken += 1
+  if (hadPlayback) {
+    await stopPlayback(true)
+  }
+  if (disposed) return
+  await fetchFirst('16')
+}
+
 function selectTab(tab: FeedTab): void {
   if (tab === activeTab.value) {
-    if (tab !== '16' && categoryPlaying.value) {
+    if (tab === '16') {
+      void refreshRecommendFeed()
+    } else if (categoryPlaying.value) {
       categoryPlaying.value = false
     }
     return
@@ -565,9 +745,36 @@ const muted = ref(false)
 const volume = ref(100)
 const preferredQuality = ref('')
 const autoNext = ref(true)
+/** 剩余不足 60 秒时提前预解析下一集播放地址 */
+const NEXT_PREFETCH_REMAINING_SEC = 60
+const NEXT_PREFETCH_RETRY_MS = 12_000
+const prefetchAttempts = new Map<string, number>()
 /** 宿主控制条声明的状态（播放/进度/音量等原生命令由宿主直接执行） */
 const loopEpisode = ref(false)
 const danmakuEnabled = ref(true)
+const danmakuOpacity = ref(0.9)
+const danmakuSpeed = ref(150)
+const danmakuFontSize = ref(16)
+const danmakuArea = ref<'half' | 'most' | 'full'>('most')
+const miniProgressEnabled = ref(true)
+
+const PREFS_STORAGE_KEY = 'hongguo.prefs.v1'
+const FEED_STORAGE_KEY = 'hongguo.feed.v1'
+let prefsSaveTimer: ReturnType<typeof setTimeout> | null = null
+let feedPersistTimer: ReturnType<typeof setTimeout> | null = null
+
+/** 宿主控制栏显隐由宿主实时事件同步，避免插件自己的计时器与宿主不同步 */
+const controlsVisible = ref(false)
+
+function onHostControlsVisible(event: Event): void {
+  const detail = (event as CustomEvent<{ visible?: boolean }>).detail
+  controlsVisible.value = Boolean(detail?.visible)
+}
+
+const videoOpening = computed(
+  () => detailLoading.value || episodeLoading.value || playState.value === 'opening',
+)
+
 const introSec = ref<number | null>(null)
 const outroSec = ref<number | null>(null)
 let outroFired = false
@@ -591,30 +798,12 @@ const currentTags = computed(() => {
   const tags = currentDetail.value?.series.tags || currentCard.value?.tags || []
   return tags.slice(0, 4)
 })
-const currentBadge = computed(() => currentDetail.value?.series.badge || currentCard.value?.badge || '')
-const episodeCount = computed(
-  () => episodes.value.length || currentDetail.value?.series.episodeCount || currentCard.value?.episodeCount || 0,
-)
-const episodeSubLabel = computed(() =>
-  episodeCount.value > 0 ? `第${Math.max(1, currentEpisodeValueNumber())}集 / 共${episodeCount.value}集` : '选集',
-)
-
 function currentEpisodeValueNumber(): number {
   const ep = currentEpisode.value
   if (!ep) return 1
   return ep.index > 0 ? ep.index : Math.max(1, currentEpisodeIndex.value + 1)
 }
 
-const playStateLabel = computed(() => {
-  if (detailLoading.value) return '加载中'
-  if (episodeLoading.value) return '解析中'
-  if (playState.value === 'playing') return '播放中'
-  if (playState.value === 'paused') return '已暂停'
-  if (playState.value === 'opening') return '正在打开'
-  if (playState.value === 'ended') return '已播完'
-  if (playState.value === 'error') return '播放出错'
-  return '待播放'
-})
 const videoVisible = computed(
   () =>
     !!currentOption.value &&
@@ -729,10 +918,9 @@ function onDanmakuSent(payload: { text: string; offsetMs: number }): void {
   danmakuItems.value = [...danmakuItems.value, item]
 }
 
-/* ---------------- comments / episode sheet / host controls ---------------- */
+/* ---------------- comments / host controls ---------------- */
 
 const commentsOpen = ref(false)
-const episodeSheetOpen = ref(false)
 
 const CONTROL_BUTTONS: VBoxPlayerControlButton[] = [
   'prev',
@@ -741,9 +929,8 @@ const CONTROL_BUTTONS: VBoxPlayerControlButton[] = [
   'replay',
   'loop',
   'episodes',
-  'intro',
-  'outro',
   'danmaku',
+  'mini-progress',
   'enhance',
   'quality',
   'rate',
@@ -753,10 +940,6 @@ const CONTROL_BUTTONS: VBoxPlayerControlButton[] = [
 
 function openComments(): void {
   commentsOpen.value = true
-}
-
-function openEpisodeSheet(): void {
-  episodeSheetOpen.value = true
 }
 
 function needLoginFromDrawer(): void {
@@ -791,9 +974,15 @@ function buildControlsPatch(): VBoxPlayerControlsOptions {
     activeQuality: currentOption.value?.URL || '',
     loop: loopEpisode.value,
     danmaku: danmakuEnabled.value,
+    danmakuSettings: true,
+    danmakuOpacity: danmakuOpacity.value,
+    danmakuSpeed: danmakuSpeed.value,
+    danmakuFontSize: danmakuFontSize.value,
+    danmakuArea: danmakuArea.value,
+    miniProgress: miniProgressEnabled.value,
     introSec: introSec.value,
     outroSec: outroSec.value,
-    hidden: !feedVisible.value || commentsOpen.value || episodeSheetOpen.value,
+    hidden: !feedVisible.value || commentsOpen.value,
   }
 }
 
@@ -809,6 +998,10 @@ function toggleLoopEpisode(): void {
 
 function toggleDanmaku(): void {
   danmakuEnabled.value = !danmakuEnabled.value
+}
+
+function toggleMiniProgress(): void {
+  miniProgressEnabled.value = !miniProgressEnabled.value
 }
 
 function setIntroMarker(): void {
@@ -865,6 +1058,29 @@ function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
       break
     case 'toggle-danmaku':
       toggleDanmaku()
+      break
+    case 'set-danmaku-opacity':
+      if (typeof action.value === 'number') {
+        danmakuOpacity.value = clampNumber(action.value, 0.1, 1)
+      }
+      break
+    case 'set-danmaku-speed':
+      if (typeof action.value === 'number') {
+        danmakuSpeed.value = clampNumber(Math.round(action.value), 60, 320)
+      }
+      break
+    case 'set-danmaku-font-size':
+      if (typeof action.value === 'number') {
+        danmakuFontSize.value = clampNumber(Math.round(action.value), 12, 30)
+      }
+      break
+    case 'set-danmaku-area':
+      if (action.area === 'half' || action.area === 'most' || action.area === 'full') {
+        danmakuArea.value = action.area
+      }
+      break
+    case 'toggle-mini-progress':
+      toggleMiniProgress()
       break
     case 'select-quality': {
       const option = currentOptions.value.find((item) => item.URL === action.qualityId)
@@ -947,12 +1163,81 @@ function toSdkDanmakuItem(item: DanmakuItem): VBoxDanmakuItem {
 }
 
 function danmakuVisible(): boolean {
-  return danmakuEnabled.value && !commentsOpen.value && !episodeSheetOpen.value
+  return danmakuEnabled.value && !commentsOpen.value
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+function syncDanmakuSettings(): void {
+  if (!danmakuHandle) return
+  void danmakuHandle
+    .update({
+      enabled: danmakuVisible(),
+      opacity: clampNumber(danmakuOpacity.value, 0.1, 1),
+      speed: clampNumber(danmakuSpeed.value, 60, 320),
+      fontSize: clampNumber(danmakuFontSize.value, 12, 30),
+      area: danmakuArea.value,
+    })
+    .catch(() => {})
 }
 
 function syncDanmakuVisibility(): void {
-  if (!danmakuHandle) return
-  void danmakuHandle.setEnabled(danmakuVisible()).catch(() => {})
+  syncDanmakuSettings()
+}
+
+async function loadPreferences(): Promise<void> {
+  const storage = vbox?.storage
+  if (!storage || typeof storage.get !== 'function') return
+  try {
+    const raw = await storage.get<Record<string, unknown>>(PREFS_STORAGE_KEY)
+    if (!raw || typeof raw !== 'object') return
+    if (typeof raw.danmakuEnabled === 'boolean') danmakuEnabled.value = raw.danmakuEnabled
+    if (typeof raw.danmakuOpacity === 'number' && Number.isFinite(raw.danmakuOpacity)) {
+      danmakuOpacity.value = clampNumber(raw.danmakuOpacity, 0.1, 1)
+    }
+    if (typeof raw.danmakuSpeed === 'number' && Number.isFinite(raw.danmakuSpeed)) {
+      danmakuSpeed.value = clampNumber(Math.round(raw.danmakuSpeed), 60, 320)
+    }
+    if (typeof raw.danmakuFontSize === 'number' && Number.isFinite(raw.danmakuFontSize)) {
+      danmakuFontSize.value = clampNumber(Math.round(raw.danmakuFontSize), 12, 30)
+    }
+    if (raw.danmakuArea === 'half' || raw.danmakuArea === 'most' || raw.danmakuArea === 'full') {
+      danmakuArea.value = raw.danmakuArea
+    }
+    if (typeof raw.miniProgressEnabled === 'boolean') {
+      miniProgressEnabled.value = raw.miniProgressEnabled
+    }
+  } catch {
+    // 读取偏好失败时保持默认值。
+  }
+}
+
+function scheduleSavePreferences(): void {
+  if (prefsSaveTimer) clearTimeout(prefsSaveTimer)
+  prefsSaveTimer = setTimeout(() => {
+    prefsSaveTimer = null
+    void savePreferences()
+  }, 180)
+}
+
+async function savePreferences(): Promise<void> {
+  const storage = vbox?.storage
+  if (!storage || typeof storage.set !== 'function') return
+  try {
+    await storage.set(PREFS_STORAGE_KEY, {
+      version: 1,
+      danmakuEnabled: danmakuEnabled.value,
+      danmakuOpacity: danmakuOpacity.value,
+      danmakuSpeed: danmakuSpeed.value,
+      danmakuFontSize: danmakuFontSize.value,
+      danmakuArea: danmakuArea.value,
+      miniProgressEnabled: miniProgressEnabled.value,
+    })
+  } catch {
+    // 偏好保存失败不影响播放。
+  }
 }
 
 function syncDanmakuItems(items: DanmakuItem[]): void {
@@ -984,8 +1269,10 @@ function mountDanmakuOverlay(): void {
     .mount({
       items: danmakuItems.value.map(toSdkDanmakuItem),
       enabled: danmakuVisible(),
-      speed: 150,
-      fontSize: 16,
+      speed: clampNumber(danmakuSpeed.value, 60, 320),
+      fontSize: clampNumber(danmakuFontSize.value, 12, 30),
+      opacity: clampNumber(danmakuOpacity.value, 0.1, 1),
+      area: danmakuArea.value,
     })
     .then((handle) => {
       if (disposed || token !== danmakuMountToken) {
@@ -1018,9 +1305,18 @@ watch(
   { deep: false },
 )
 
-watch([danmakuEnabled, commentsOpen, episodeSheetOpen], () => {
-  syncDanmakuVisibility()
+watch([danmakuEnabled, commentsOpen], () => {
+  syncDanmakuSettings()
 })
+
+watch(
+  [danmakuEnabled, danmakuOpacity, danmakuSpeed, danmakuFontSize, danmakuArea, miniProgressEnabled],
+  () => {
+    syncDanmakuSettings()
+    syncPlayerControls()
+    scheduleSavePreferences()
+  },
+)
 
 watch(
   () => [
@@ -1031,10 +1327,10 @@ watch(
     currentOption.value,
     loopEpisode.value,
     danmakuEnabled.value,
+    miniProgressEnabled.value,
     introSec.value,
     outroSec.value,
     commentsOpen.value,
-    episodeSheetOpen.value,
   ] as const,
   () => syncPlayerControls(),
 )
@@ -1115,7 +1411,9 @@ async function startEpisode(epIndex: number, startSec: number, token: number): P
   const effectiveStart = intro !== null && startSec < intro ? intro : startSec
   currentEpisodeIndex.value = epIndex
   detailLoading.value = false
-  episodeLoading.value = true
+  const cachedOptions = optionCache.get(ep.vid)
+  // 已预解析的剧集直接进入打开播放阶段，不再显示“正在解析播放地址”
+  episodeLoading.value = !(cachedOptions && cachedOptions.length)
   playError.value = ''
   outroFired = false
   playState.value = 'opening'
@@ -1123,10 +1421,12 @@ async function startEpisode(epIndex: number, startSec: number, token: number): P
   duration.value = ep.duration || 0
   progressPercent.value = 0
   try {
-    const options = await getOptions(ep.vid)
+    const options =
+      cachedOptions && cachedOptions.length ? cachedOptions : await getOptions(ep.vid)
     if (token !== playToken) return
     currentOptions.value = options
     const option = chooseOption(options, preferredQuality.value)
+    suppressOpeningOverlay.value = prefetchReady.has(option.URL)
     await startPlayback(option, ep, epIndex, effectiveStart, token)
   } catch (error) {
     if (token !== playToken) return
@@ -1134,6 +1434,87 @@ async function startEpisode(epIndex: number, startSec: number, token: number): P
     playError.value = errorMessage(error, '播放解析失败，请稍后重试')
   } finally {
     if (token === playToken) episodeLoading.value = false
+  }
+}
+
+const prefetchedMedia = new Set<string>()
+/** 已真实下载并解密完成、可直接命中缓存的媒体 URL */
+const prefetchReady = new Set<string>()
+const initialOpening = ref(false)
+let firstActivationDone = false
+const suppressOpeningOverlay = ref(false)
+
+const showBufferingOverlay = computed(
+  () =>
+    detailLoading.value ||
+    episodeLoading.value ||
+    (playState.value === 'opening' && !suppressOpeningOverlay.value),
+)
+
+watch(playState, (state) => {
+  if (state !== 'opening' && state !== 'idle') {
+    initialOpening.value = false
+    suppressOpeningOverlay.value = false
+  }
+})
+
+function prefetchEpisodeMedia(option: PlaybackOption, title: string): void {
+  const host = vbox?.player
+  if (!host || typeof host.prefetch !== 'function' || !option.URL) return
+  if (prefetchedMedia.has(option.URL)) return
+  if (prefetchedMedia.size > 512) prefetchedMedia.clear()
+  prefetchedMedia.add(option.URL)
+  const source: VBoxPlaySource = { url: option.URL, title }
+  if (option.Key) source.decryptKey = option.Key
+  void host
+    .prefetch(source)
+    .then((started) => {
+      if (started) prefetchReady.add(option.URL)
+    })
+    .catch(() => {
+      // 下载失败不标记就绪，切集时仍会正常走打开流程
+    })
+}
+
+function prefetchNextEpisode(): void {
+  const detail = currentDetail.value
+  if (!detail || !autoNext.value || loopEpisode.value) return
+  const index = currentEpisodeIndex.value
+  if (index < 0 || index >= detail.episodes.length - 1) return
+  const next = detail.episodes[index + 1]
+  if (!next?.vid) return
+  const nextTitle = `${detail.series.title || '红果短剧'} · 第${
+    next.index > 0 ? next.index : index + 2
+  }集`
+  const applyOptions = (options: PlaybackOption[]) => {
+    if (disposed || !options.length) return
+    prefetchEpisodeMedia(chooseOption(options, preferredQuality.value), nextTitle)
+  }
+  const cached = optionCache.get(next.vid)
+  if (cached && cached.length) {
+    applyOptions(cached)
+    return
+  }
+  const pending = optionPending.get(next.vid)
+  if (pending) {
+    void pending.then(applyOptions).catch(() => {})
+    return
+  }
+  const now = Date.now()
+  const lastAttempt = prefetchAttempts.get(next.vid) || 0
+  if (now - lastAttempt < NEXT_PREFETCH_RETRY_MS) return
+  if (prefetchAttempts.size > 256) prefetchAttempts.clear()
+  prefetchAttempts.set(next.vid, now)
+  // 预解析地址后真正下载/解密该集媒体到宿主缓存
+  void getOptions(next.vid).then(applyOptions).catch(() => {})
+}
+
+function maybePrefetchNextEpisode(): void {
+  const total = duration.value || currentOption.value?.Duration || 0
+  if (total <= 0) return
+  const remaining = total - currentTime.value
+  if (remaining <= NEXT_PREFETCH_REMAINING_SEC || progressPercent.value >= 90) {
+    prefetchNextEpisode()
   }
 }
 
@@ -1162,6 +1543,7 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
             ? Math.max(0, Math.min(100, (currentTime.value / total) * 100))
             : 0
       maybePersistProgress()
+      maybePrefetchNextEpisode()
       maybeLoadNextDanmaku()
       maybeTriggerOutro()
     }),
@@ -1253,6 +1635,52 @@ async function startPlayback(
   lastSaveAt = Date.now()
   attachHandleEvents(handle, option, token)
   startDanmakuFor(ep, option.Duration || ep.duration || 0)
+  scheduleNeighborPrefetch()
+}
+
+let neighborPrefetchTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleNeighborPrefetch(): void {
+  if (neighborPrefetchTimer) clearTimeout(neighborPrefetchTimer)
+  neighborPrefetchTimer = setTimeout(() => {
+    neighborPrefetchTimer = null
+    if (disposed || !feedVisible.value) return
+    const queue = displayQueue.value
+    const candidates = [displayIndex.value + 1, displayIndex.value + 2, displayIndex.value + 3]
+      .map((index) => queue[index])
+      .filter((card): card is FeedCard => !!card)
+    void (async () => {
+      for (const card of candidates) {
+        if (disposed) return
+        if (detailCache.has(card.id)) {
+          await warmNeighborEpisode(card.id, detailCache.get(card.id)!)
+          continue
+        }
+        try {
+          const detail = await getDetail(card.id)
+          if (disposed) return
+          await warmNeighborEpisode(card.id, detail)
+        } catch {
+          // 邻页预热失败不影响当前播放
+        }
+      }
+    })()
+  }, 450)
+}
+
+async function warmNeighborEpisode(_cardId: string, detail: VideoDetail): Promise<void> {
+  const episode = detail.episodes[0]
+  if (!episode?.vid) return
+  try {
+    const options = await getOptions(episode.vid)
+    if (disposed || !options.length) return
+    prefetchEpisodeMedia(
+      chooseOption(options, preferredQuality.value),
+      `${detail.series.title || '红果短剧'} · 第${episode.index > 0 ? episode.index : 1}集`,
+    )
+  } catch {
+    // 预热失败时真正切到该短剧仍会重新解析
+  }
 }
 
 async function activateSlide(cardId: string): Promise<void> {
@@ -1265,6 +1693,9 @@ async function activateSlide(cardId: string): Promise<void> {
   episodeLoading.value = false
   playError.value = ''
   playState.value = 'opening'
+  initialOpening.value = !firstActivationDone
+  firstActivationDone = true
+  suppressOpeningOverlay.value = false
   currentDetail.value = null
   currentEpisodeIndex.value = -1
   currentOptions.value = []
@@ -1275,6 +1706,7 @@ async function activateSlide(cardId: string): Promise<void> {
   introSec.value = null
   outroSec.value = null
   outroFired = false
+  prefetchAttempts.clear()
   resetDanmaku()
   try {
     if (!http || !caps.crypto || !resolver) {
@@ -1316,6 +1748,7 @@ async function retryCurrent(): Promise<void> {
   if (!card || !feedVisible.value) return
   detailCache.delete(card.id)
   detailPending.delete(card.id)
+  prefetchAttempts.clear()
   for (const ep of currentDetail.value?.episodes || []) optionCache.delete(ep.vid)
   await activateSlide(card.id)
 }
@@ -1323,8 +1756,8 @@ async function retryCurrent(): Promise<void> {
 async function switchEpisode(index: number, startSec = 0): Promise<void> {
   const detail = currentDetail.value
   if (!detail || index < 0 || index >= detail.episodes.length) return
-  episodeSheetOpen.value = false
   if (index === currentEpisodeIndex.value && rawHandle && startSec === 0) return
+  initialOpening.value = false
   if (currentEpisode.value) persistCurrent()
   const token = ++playToken
   await stopHandleOnly()
@@ -1346,6 +1779,7 @@ function playNextEpisode(): void {
 async function togglePlayback(): Promise<void> {
   if (!rawHandle) {
     if (currentDetail.value?.episodes.length) {
+      initialOpening.value = false
       const token = ++playToken
       await startEpisode(Math.max(0, currentEpisodeIndex.value), 0, token)
     }
@@ -1364,6 +1798,7 @@ async function replayCurrent(): Promise<void> {
   const detail = currentDetail.value
   if (!detail?.episodes.length) return
   const index = Math.max(0, currentEpisodeIndex.value)
+  initialOpening.value = false
   persistCurrent()
   const token = ++playToken
   await stopHandleOnly()
@@ -1377,6 +1812,7 @@ async function changeQuality(option: PlaybackOption): Promise<void> {
   if (!ep) return
   if (currentOption.value?.URL === option.URL) return
   preferredQuality.value = option.Quality || ''
+  initialOpening.value = false
   const time = currentTime.value
   persistCurrent()
   const token = ++playToken
@@ -1386,10 +1822,6 @@ async function changeQuality(option: PlaybackOption): Promise<void> {
   await startPlayback(option, ep, currentEpisodeIndex.value, time, token)
 }
 
-function toggleMute(): void {
-  muted.value = !muted.value
-  void rawHandle?.setMuted(muted.value).catch(() => undefined)
-}
 
 function selectEpisode(index: number): void {
   void switchEpisode(index)
@@ -1551,8 +1983,14 @@ watch(
   activeTab,
   (tab) => {
     ensureTabLoaded(tab)
+    if (tab !== '16' && categoryPlaying.value) categoryPlaying.value = false
+    schedulePersistFeedState()
   },
 )
+
+watch(recommendIndex, () => {
+  if (activeTab.value === '16') schedulePersistFeedState()
+})
 
 watch(
   () => props.playId,
@@ -1575,12 +2013,15 @@ let disposed = false
 
 function onPageHide(): void {
   persistCurrent()
+  persistFeedState()
 }
 
 onMounted(() => {
   disposed = false
   mountPlayerControls()
   mountDanmakuOverlay()
+  void loadPreferences()
+  const directPlay = !!props.playId
   if (props.playId) {
     pendingDirect = {
       id: props.playId,
@@ -1592,12 +2033,20 @@ onMounted(() => {
     recommendIndex.value = 0
     activeTab.value = '16'
   }
-  ensureTabLoaded(activeTab.value)
-  if (activeTab.value === '16') ensureTabLoaded('16')
-  else if (http && caps.crypto) {
-    // Cover tab only; recommendation feed will load lazily when switching.
-  }
+  void (async () => {
+    if (!directPlay) {
+      const restored = await restoreFeedState()
+      if (disposed) return
+      if (!restored) {
+        await restoreLatestWatchedCard()
+        if (disposed) return
+      }
+    }
+    ensureTabLoaded(activeTab.value)
+    if (activeTab.value === '16') ensureTabLoaded('16')
+  })()
   void refreshAuth()
+  window.addEventListener('vbox:controls-visible', onHostControlsVisible)
   if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide)
 })
 
@@ -1607,7 +2056,13 @@ onBeforeUnmount(() => {
   unmountPlayerControls()
   unmountDanmakuOverlay()
   persistCurrent()
+  persistFeedState()
+  void savePreferences()
+  window.removeEventListener('vbox:controls-visible', onHostControlsVisible)
   if (scrollTimer) clearTimeout(scrollTimer)
+  if (prefsSaveTimer) clearTimeout(prefsSaveTimer)
+  if (feedPersistTimer) clearTimeout(feedPersistTimer)
+  if (neighborPrefetchTimer) clearTimeout(neighborPrefetchTimer)
   if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
   void stopHandleOnly()
   resetDanmaku()
@@ -1616,7 +2071,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="hg-home" :class="{ 'is-cover-view': !feedVisible }">
+  <section
+    class="hg-home"
+    :class="{
+      'is-cover-view': !feedVisible,
+      'is-ui-hidden': !controlsVisible && feedVisible,
+      'is-video-opening': videoOpening && initialOpening,
+    }"
+  >
     <div v-if="!available" class="hg-no-host">
       <span class="hg-no-host-mark"><AppIcon name="clapperboard" :size="30" /></span>
       <h1>未检测到 VBox 宿主</h1>
@@ -1706,31 +2168,25 @@ onBeforeUnmount(() => {
           <ImmersiveActionRail
             :liked="currentLiked"
             :favorited="currentFavorited"
-            :muted="muted"
+            :danmaku-enabled="danmakuEnabled"
             :like-busy="likeBusy"
             :favorite-busy="favoriteBusy"
             @like="toggleLike"
             @favorite="toggleFavorite"
             @comment="openComments"
-            @mute="toggleMute"
+            @danmaku="toggleDanmaku"
           />
 
           <FeedMetaPanel
             :title="currentDetail ? currentSeriesTitle : '正在加载短剧…'"
             :description="currentDetail ? currentDescription : '正在获取短剧信息与分集列表'"
             :tags="currentTags"
-            :badge="currentBadge"
-            :episode-count="episodeCount"
-            :episode-label="episodeSubLabel"
-            :play-state-label="playStateLabel"
-            :play-state="playState"
-            :has-detail="!!currentDetail"
-            :detail-loading="detailLoading"
-            @open-episodes="openEpisodeSheet"
+            :episode-number="currentEpisode ? currentEpisodeValueNumber() : 0"
           />
 
+
           <div
-            v-if="playState === 'opening' || episodeLoading || detailLoading"
+            v-if="showBufferingOverlay"
             class="hg-buffering"
             role="status"
           >
@@ -1755,9 +2211,16 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="hg-swipe-hint" aria-hidden="true">
-            <AppIcon name="arrowRight" :size="13" class="hg-hint-arrow" />
-            上下滑动切换短剧
+          <div
+            v-if="currentOption && miniProgressEnabled && !controlsVisible"
+            class="hg-mini-progress"
+            role="progressbar"
+            aria-label="播放进度"
+            :aria-valuemin="0"
+            :aria-valuemax="100"
+            :aria-valuenow="Math.round(progressPercent)"
+          >
+            <div class="hg-mini-progress-fill" :style="{ width: `${progressPercent}%` }"></div>
           </div>
         </template>
 
@@ -1767,15 +2230,6 @@ onBeforeUnmount(() => {
         </div>
       </template>
 
-      <EpisodeSheet
-        :open="episodeSheetOpen"
-        :episodes="episodes"
-        :active-index="currentEpisodeIndex"
-        :series-title="currentSeriesTitle"
-        :episode-count="episodeCount"
-        @close="episodeSheetOpen = false"
-        @select="selectEpisode"
-      />
       <CommentDrawer
         :open="commentsOpen"
         :http="http"

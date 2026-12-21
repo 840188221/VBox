@@ -2064,14 +2064,11 @@ fn load_dev_plugin(
             None => None,
         };
         let effective_server = normalized_override.clone().or(manifest_server);
-        let manifest = validate_and_normalize(
-            raw,
-            if effective_server.is_some() {
-                None
-            } else {
-                Some(canonical_root.as_path())
-            },
-        )?;
+        // 开发插件是「活的源码目录」，允许先登记再配置 dev server / 构建产物：
+        // 入口(entry)与图标(icon)的物理文件校验对正式安装包必须严格，但对开发目录
+        // 应跳过——否则像 hongguo-vbox 这种尚未 build 出 dist 的插件无法添加，
+        // 即使走 Vite dev server 也不需要 dist。因此 dev 模式统一传 None。
+        let manifest = validate_and_normalize(raw, None)?;
         Ok((manifest, effective_server))
     })();
     match loaded {

@@ -787,6 +787,25 @@ fn cenc_cache_dir(app: &AppHandle) -> std::path::PathBuf {
     std::env::temp_dir().join("vbox-cenc-cache")
 }
 
+/// 同一 CENC 地址的预加载与真实播放共用一把锁：预加载未完成时切集播放会等它下载完，
+/// 然后直接命中解密缓存，而不是并发重复下载两份。
+fn cenc_prepare_lock(key: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    static LOCKS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<std::sync::Mutex<()>>>>,
+    > = std::sync::OnceLock::new();
+    let map = LOCKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = guard.get(key).and_then(std::sync::Weak::upgrade) {
+        return existing;
+    }
+    if guard.len() > 512 {
+        guard.retain(|_, weak| weak.strong_count() > 0);
+    }
+    let lock = std::sync::Arc::new(std::sync::Mutex::new(()));
+    guard.insert(key.to_string(), std::sync::Arc::downgrade(&lock));
+    lock
+}
+
 /// 下载 CENC 加密的播放源并解密为本地明文 MP4（带缓存）。
 fn prepare_cenc_media(
     app: &AppHandle,
@@ -795,6 +814,9 @@ fn prepare_cenc_media(
     raw_key: &str,
 ) -> Result<std::path::PathBuf, String> {
     let cache_dir = cenc_cache_dir(app);
+    let key = format!("{}\n{}", url, raw_key);
+    let lock = cenc_prepare_lock(&key);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     crate::media_crypto::fetch_and_decrypt_to_cache(&cache_dir, url, headers, raw_key)
 }
 
@@ -2605,6 +2627,74 @@ pub async fn player_pick_subtitle() -> Option<String> {
     .ok()
     .flatten()
     .map(|path| path.to_string_lossy().to_string())
+}
+
+static PREFETCH_INFLIGHT: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashSet<String>>,
+> = std::sync::OnceLock::new();
+
+/// 预加载一集 CENC 加密媒体：后台下载并解密到共享缓存。
+/// 下次真实播放同一地址 + 解密密钥时直接命中缓存，不再重新下载。
+#[tauri::command]
+pub async fn player_prefetch_media(
+    app: AppHandle,
+    url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+    decrypt_key: Option<String>,
+) -> Result<bool, String> {
+    let url = url.trim().to_string();
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("需要有效的 http(s) 视频 URL".to_string());
+    }
+    let Some(raw_key) = decrypt_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(false);
+    };
+    if crate::hls_proxy::is_hls_url(&url) {
+        return Ok(false);
+    }
+    let key = format!("{}\n{}", url, raw_key);
+    let inflight = PREFETCH_INFLIGHT.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    {
+        let mut set = inflight.lock().unwrap_or_else(|e| e.into_inner());
+        if !set.insert(key.clone()) {
+            return Ok(false);
+        }
+    }
+    let headers_vec: Vec<(String, String)> = headers
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let app_task = app.clone();
+    let url_task = url.clone();
+    let key_task = raw_key.to_string();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        prepare_cenc_media(&app_task, &url_task, &headers_vec, &key_task)
+    })
+    .await;
+    if let Some(lock) = PREFETCH_INFLIGHT.get() {
+        if let Ok(mut set) = lock.lock() {
+            set.remove(&key);
+        }
+    }
+    match result {
+        Ok(Ok(path)) => {
+            crate::logs::push("info", format!("预加载媒体已就绪: {}", path.display()));
+            Ok(true)
+        }
+        Ok(Err(err)) => {
+            crate::logs::push("warn", format!("预加载媒体失败: {err}"));
+            Err(err)
+        }
+        Err(err) => {
+            let message = format!("预加载媒体任务失败: {err}");
+            crate::logs::push("warn", message.clone());
+            Err(message)
+        }
+    }
 }
 
 /// 上报播放器窗格位置（物理像素，相对窗口客户区）；同时把视频区域限制到该 rect。

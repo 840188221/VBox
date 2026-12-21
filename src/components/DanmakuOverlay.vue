@@ -1,54 +1,58 @@
-<!-- 弹幕叠加层：由 weizhenye/Danmaku (MIT) 驱动，宿主原生播放器与插件页共用。 -->
+<!-- 弹幕叠加层：轻量 DOM 轨道渲染，暂停时保留画面并冻结位移（不重新入场、不回退）。 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import Danmaku from 'danmaku'
 import type { DanmakuOverlayItem } from '@/types'
 
 const props = withDefaults(
   defineProps<{
     items: DanmakuOverlayItem[]
     currentTime: number
+    /** 是否在播放；暂停时只冻结位置，不隐藏也不清空当前弹幕 */
     playing: boolean
     enabled: boolean
     /** 切换剧集/清空时递增，重置游标与舞台 */
     epoch?: number
+    /** 滚动速度（px/s） */
     speed?: number
     fontSize?: number
     opacity?: number
+    /** 弹幕可用高度：上半屏 / 上 2/3 / 全屏 */
+    area?: 'half' | 'most' | 'full'
   }>(),
-  { epoch: 0, speed: 150, fontSize: 16, opacity: 1 },
+  { epoch: 0, speed: 150, fontSize: 16, opacity: 1, area: 'full' },
 )
+
+interface ActiveComment {
+  key: string
+  el: HTMLDivElement
+  mode: 'rtl' | 'ltr' | 'top' | 'bottom'
+  startClock: number
+  duration: number
+  width: number
+  y: number
+}
 
 const host = ref<HTMLElement | null>(null)
-let engine: Danmaku | null = null
-let rafId = 0
-let resizeObserver: ResizeObserver | null = null
-let clockBase = 0
-let clockAt = 0
-let cursor = 0
-const sent = new Set<string>()
-
 const sorted = computed(() =>
-  props.items.slice().sort((a, b) => a.timeMs - b.timeMs || (a.id || '').localeCompare(b.id || '')),
+  props.items
+    .slice()
+    .sort((a, b) => a.timeMs - b.timeMs || (a.id || '').localeCompare(b.id || '')),
 )
+
+const active: ActiveComment[] = []
+const sent = new Set<string>()
+let cursor = 0
+let clock = 0
+let lastTs = 0
+let rafId = 0
+let stageWidth = 0
+let stageHeight = 0
+let nextLane = 0
+let laneFree: number[] = []
+let resizeObserver: ResizeObserver | null = null
 
 function keyOf(item: DanmakuOverlayItem): string {
   return item.id || `${item.timeMs}:${item.text}`
-}
-
-function nowSec(): number {
-  return performance.now() / 1000
-}
-
-function clearStage(resetCursor = true): void {
-  engine?.clear()
-  sent.clear()
-  if (resetCursor) cursor = 0
-}
-
-function resetClock(): void {
-  clockBase = Math.max(0, props.currentTime || 0)
-  clockAt = nowSec()
 }
 
 function lowerBound(targetMs: number): number {
@@ -63,121 +67,212 @@ function lowerBound(targetMs: number): number {
   return low
 }
 
+function laneRowCount(lineHeight: number): number {
+  const ratio = props.area === 'half' ? 0.5 : props.area === 'most' ? 0.68 : 1
+  return Math.max(1, Math.floor(Math.max(1, stageHeight * ratio - 8) / lineHeight))
+}
+
+function measureStage(): void {
+  const el = host.value
+  if (!el) return
+  stageWidth = el.clientWidth || 0
+  stageHeight = el.clientHeight || 0
+  const rows = laneRowCount(Math.max(18, props.fontSize * 1.45))
+  if (laneFree.length !== rows) laneFree = new Array(rows).fill(0)
+}
+
+function removeActive(index: number): void {
+  const item = active[index]
+  if (!item) return
+  item.el.remove()
+  active.splice(index, 1)
+}
+
+function clearStage(): void {
+  while (active.length) removeActive(active.length - 1)
+  nextLane = 0
+  laneFree = []
+}
+
+function resetAt(timeSec: number): void {
+  clearStage()
+  sent.clear()
+  clock = Math.max(0, Number(timeSec) || 0)
+  lastTs = 0
+  cursor = lowerBound(Math.max(0, Math.floor(clock * 1000)))
+  measureStage()
+}
+
 function normalizeMode(mode: DanmakuOverlayItem['mode']): 'rtl' | 'ltr' | 'top' | 'bottom' {
   return mode === 'ltr' || mode === 'top' || mode === 'bottom' ? mode : 'rtl'
 }
 
-function emitItem(item: DanmakuOverlayItem): void {
-  if (!engine) return
+function spawn(item: DanmakuOverlayItem): void {
+  const el = host.value
+  if (!el || stageWidth < 2 || stageHeight < 2) return
+  const mode = normalizeMode(item.mode)
   const fontSize = Math.max(8, Math.min(64, Number(item.fontSize) || props.fontSize))
-  engine.emit({
-    text: item.text,
-    mode: normalizeMode(item.mode),
-    style: {
-      color: item.color || 'rgba(255, 255, 255, 0.88)',
-      fontSize: `${fontSize}px`,
-      fontWeight: '600',
-      lineHeight: '1.4',
-      fontFamily: 'inherit',
-      pointerEvents: 'none',
-      textShadow: '0 1px 4px rgba(0, 0, 0, 0.72)',
-    },
-  })
+  const node = document.createElement('div')
+  node.textContent = item.text
+  node.style.position = 'absolute'
+  node.style.left = '0'
+  node.style.top = '0'
+  node.style.whiteSpace = 'nowrap'
+  node.style.willChange = 'transform'
+  // 宿主全局 `* { transition: all .1s }` 会让弹幕从初始位置滑入轨道，必须显式关闭
+  node.style.transition = 'none'
+  node.style.pointerEvents = 'none'
+  node.style.fontWeight = '600'
+  node.style.lineHeight = '1.35'
+  node.style.fontFamily = 'inherit'
+  node.style.color = item.color || 'rgba(255, 255, 255, 0.88)'
+  node.style.fontSize = `${fontSize}px`
+  node.style.textShadow = '0 1px 4px rgba(0, 0, 0, 0.72)'
+  node.style.transform = 'translate3d(-9999px, -9999px, 0)'
+  el.appendChild(node)
+  const width = node.offsetWidth || Math.max(1, item.text.length * fontSize)
+  const lineHeight = Math.max(18, fontSize * 1.45)
+  const rows = laneRowCount(lineHeight)
+  if (laneFree.length !== rows) laneFree = new Array(rows).fill(0)
+  let lane = 0
+  if (mode === 'rtl' || mode === 'ltr') {
+    lane = -1
+    for (let offset = 0; offset < rows; offset += 1) {
+      const index = (nextLane + offset) % rows
+      if ((laneFree[index] || 0) <= clock) {
+        lane = index
+        break
+      }
+    }
+    if (lane < 0) lane = nextLane % rows
+  } else {
+    lane = nextLane % rows
+  }
+  nextLane = (lane + 1) % rows
+  const speed = Math.max(30, Number(props.speed) || 150)
+  laneFree[lane] = clock + Math.max(0.4, (width + 32) / speed)
+  const y =
+    mode === 'bottom'
+      ? Math.max(4, stageHeight - lineHeight - lane * lineHeight)
+      : 4 + lane * lineHeight
+  const entry: ActiveComment = {
+    key: keyOf(item),
+    el: node,
+    mode,
+    startClock: clock,
+    duration: Math.max(0.4, (stageWidth + width) / speed),
+    width,
+    y,
+  }
+  active.push(entry)
+  updatePosition(entry)
 }
 
-function tick(): void {
-  rafId = requestAnimationFrame(tick)
-  if (!engine || !props.playing || !props.enabled) return
-  const elapsed = Math.max(0, nowSec() - clockAt)
-  const current = clockBase + elapsed
+function updatePosition(item: ActiveComment): void {
+  const elapsed = clock - item.startClock
+  if (item.mode === 'rtl') {
+    const x = stageWidth - (elapsed / item.duration) * (stageWidth + item.width)
+    item.el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(item.y)}px, 0)`
+    return
+  }
+  if (item.mode === 'ltr') {
+    const x = -item.width + (elapsed / item.duration) * (stageWidth + item.width)
+    item.el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(item.y)}px, 0)`
+    return
+  }
+  const x = (stageWidth - item.width) / 2
+  item.el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(item.y)}px, 0)`
+}
+
+function emitDue(): void {
   const list = sorted.value
-  while (cursor < list.length && list[cursor].timeMs / 1000 <= current) {
+  while (cursor < list.length && list[cursor].timeMs / 1000 <= clock + 0.001) {
     const item = list[cursor]
     cursor += 1
+    if (clock - item.timeMs / 1000 > 8) continue
     const key = keyOf(item)
     if (sent.has(key)) continue
     sent.add(key)
-    if (current - item.timeMs / 1000 < 8) emitItem(item)
+    spawn(item)
   }
 }
 
-function onResize(): void {
-  engine?.resize()
+function updateActive(): void {
+  for (let i = active.length - 1; i >= 0; i -= 1) {
+    const item = active[i]
+    if (clock - item.startClock > item.duration) {
+      removeActive(i)
+      continue
+    }
+    updatePosition(item)
+  }
+}
+
+function tick(timestamp: number): void {
+  rafId = requestAnimationFrame(tick)
+  if (!lastTs) lastTs = timestamp
+  const dt = Math.min(0.1, Math.max(0, (timestamp - lastTs) / 1000))
+  lastTs = timestamp
+  if (!host.value || !props.playing || !props.enabled) return
+  clock += dt
+  emitDue()
+  updateActive()
 }
 
 watch(
   () => props.epoch,
-  () => {
-    clearStage(true)
-    resetClock()
-  },
+  () => resetAt(props.currentTime),
+)
+
+watch(
+  () => props.area,
+  () => resetAt(props.currentTime),
 )
 
 watch(
   () => props.currentTime,
   (time) => {
-    const predicted = props.playing ? clockBase + Math.max(0, nowSec() - clockAt) : clockBase
-    if (Math.abs(time - predicted) > 1.5 && Math.abs(time - clockBase) > 1.5) {
-      clearStage(false)
-      cursor = lowerBound(Math.max(0, time * 1000 - 8000))
+    const next = Math.max(0, Number(time) || 0)
+    const predicted = clock
+    if (!props.playing) {
+      // 暂停时只响应真正的 seek；进度事件不应当清空正在显示的弹幕
+      if (Math.abs(next - predicted) > 1.2) resetAt(next)
+      return
     }
-    clockBase = Math.max(0, time)
-    clockAt = nowSec()
+    if (Math.abs(next - predicted) > 1.2) {
+      resetAt(next)
+      return
+    }
+    // 事件进度只做轻微校准，避免 5Hz 进度推回导致弹幕倒退
+    if (Math.abs(next - predicted) > 0.35) clock = next
   },
 )
 
 watch(
   () => props.playing,
   (playing) => {
-    if (!playing) clearStage(false)
-    clockBase = Math.max(0, props.currentTime || 0)
-    clockAt = nowSec()
-  },
-)
-
-watch(
-  () => props.enabled,
-  (enabled) => {
-    if (!enabled) clearStage(false)
-    clockBase = Math.max(0, props.currentTime || 0)
-    clockAt = nowSec()
-  },
-)
-
-watch(sorted, (list) => {
-  if (!engine || !props.playing || !props.enabled) return
-  const current = props.currentTime || 0
-  for (const item of list) {
-    if (item.timeMs / 1000 > current + 0.2) break
-    const key = keyOf(item)
-    if (sent.has(key)) continue
-    sent.add(key)
-    if (current - item.timeMs / 1000 < 8) emitItem(item)
-  }
-})
-
-watch(
-  () => props.speed,
-  (speed) => {
-    if (!engine) return
-    try {
-      engine.speed = Math.max(30, Number(speed) || 150)
-    } catch {
-      // 更新速度失败不影响已有弹幕
+    lastTs = 0
+    if (playing && Math.abs(Math.max(0, props.currentTime) - clock) > 1.2) {
+      resetAt(props.currentTime)
     }
   },
 )
 
+const sortedWatchSource = () =>
+  `${sorted.value.length}:${sorted.value[sorted.value.length - 1]?.timeMs ?? 0}`
+watch(sortedWatchSource, () => {
+  cursor = lowerBound(Math.max(0, Math.floor((clock - 1) * 1000)))
+})
+
+function onResize(): void {
+  measureStage()
+}
+
 onMounted(() => {
-  if (!host.value) return
-  engine = new Danmaku({
-    container: host.value,
-    engine: 'dom',
-    speed: Math.max(30, Number(props.speed) || 150),
-  })
-  resetClock()
+  measureStage()
+  resetAt(props.currentTime)
   rafId = requestAnimationFrame(tick)
-  if (typeof ResizeObserver !== 'undefined') {
+  if (typeof ResizeObserver !== 'undefined' && host.value) {
     resizeObserver = new ResizeObserver(onResize)
     resizeObserver.observe(host.value)
   }
@@ -189,8 +284,8 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   resizeObserver = null
   window.removeEventListener('resize', onResize)
-  engine?.destroy()
-  engine = null
+  clearStage()
+  sent.clear()
 })
 </script>
 

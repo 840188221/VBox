@@ -21,6 +21,7 @@
   var downloadListeners = new Set()
   var playerHandles = new Map()
   var controlsHandles = new Map()
+  var danmakuHandles = new Set()
   var trackListeners = new Set()
   var pendingPlayerEvents = new Map()
   var controlsActivityBound = false
@@ -155,6 +156,30 @@
     }
     if (name === 'player-controls') {
       handlePlayerControlsEvent(payload || {})
+      return
+    }
+    if (name === 'fullscreen') {
+      try {
+        if (payload && payload.active) document.documentElement.setAttribute('data-player-fullscreen', '')
+        else document.documentElement.removeAttribute('data-player-fullscreen')
+      } catch (error) {
+        /* 忽略 */
+      }
+      return
+    }
+    if (name === 'controls-visible') {
+      try {
+        var controlsVisible = Boolean(payload && payload.visible)
+        document.documentElement.setAttribute(
+          'data-player-controls',
+          controlsVisible ? 'visible' : 'hidden',
+        )
+        window.dispatchEvent(
+          new CustomEvent('vbox:controls-visible', { detail: { visible: controlsVisible } }),
+        )
+      } catch (error) {
+        /* 忽略 */
+      }
       return
     }
     if (name === 'player-tracks') {
@@ -752,6 +777,14 @@
     if (hasOwnKey(src, 'activeQuality')) out.activeQuality = src.activeQuality
     if (hasOwnKey(src, 'loop')) out.loop = Boolean(src.loop)
     if (hasOwnKey(src, 'danmaku')) out.danmaku = Boolean(src.danmaku)
+    if (hasOwnKey(src, 'danmakuSettings')) out.danmakuSettings = Boolean(src.danmakuSettings)
+    if (hasOwnKey(src, 'danmakuOpacity')) out.danmakuOpacity = Number(src.danmakuOpacity)
+    if (hasOwnKey(src, 'danmakuSpeed')) out.danmakuSpeed = Number(src.danmakuSpeed)
+    if (hasOwnKey(src, 'danmakuFontSize')) out.danmakuFontSize = Number(src.danmakuFontSize)
+    if (hasOwnKey(src, 'danmakuArea') && typeof src.danmakuArea === 'string') {
+      out.danmakuArea = src.danmakuArea
+    }
+    if (hasOwnKey(src, 'miniProgress')) out.miniProgress = Boolean(src.miniProgress)
     if (hasOwnKey(src, 'introSec')) {
       out.introSec =
         typeof src.introSec === 'number' && isFinite(src.introSec) ? src.introSec : null
@@ -886,6 +919,7 @@
     if (hasOwnKey(src, 'speed')) out.speed = Number(src.speed)
     if (hasOwnKey(src, 'fontSize')) out.fontSize = Number(src.fontSize)
     if (hasOwnKey(src, 'opacity')) out.opacity = Number(src.opacity)
+    if (hasOwnKey(src, 'area') && typeof src.area === 'string') out.area = src.area
     return out
   }
 
@@ -897,6 +931,7 @@
       return rpc('danmaku.mount', { options: copyDanmakuOptions(options || {}) }).then(function (result) {
         var danmakuId = result && result.danmakuId
         if (!danmakuId) throw rpcError('E_INTERNAL', '宿主未返回弹幕叠加层 id')
+        danmakuHandles.add(danmakuId)
         return {
           id: danmakuId,
           setItems: function (items) {
@@ -930,6 +965,8 @@
             }).then(function () {})
           },
           destroy: function () {
+            if (!danmakuHandles.has(danmakuId)) return Promise.resolve()
+            danmakuHandles.delete(danmakuId)
             return rpc('danmaku.destroy', { danmakuId: danmakuId }).then(function () {})
           },
         }
@@ -1168,6 +1205,17 @@
       }).then(function (result) {
         var tracker = element ? createRectTracker(element, result.handleId, rect) : null
         return createPlayerHandle(result.handleId, result.state || 'opening', tracker)
+      })
+    },
+    prefetch: function (source) {
+      var normalized
+      try {
+        normalized = normalizePlaySource(source)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+      return rpc('player.prefetch', { source: normalized }).then(function (result) {
+        return Boolean(result && result.started)
       })
     },
     mount: function (element, source, options) {
@@ -1631,6 +1679,20 @@
     }, 80)
   }
   window.addEventListener('scroll', onDocumentScroll, true)
+
+  // Page unload / iframe reload: release host-side controls and overlay handles
+  // owned by this document. The new document may mount its own before load fires.
+  window.addEventListener('pagehide', function () {
+    controlsHandles.forEach(function (_record, controlsId) {
+      rpc('player.controls.destroy', { controlsId: controlsId }).catch(function () {})
+    })
+    controlsHandles.clear()
+    unbindControlsActivity()
+    danmakuHandles.forEach(function (danmakuId) {
+      rpc('danmaku.destroy', { danmakuId: danmakuId }).catch(function () {})
+    })
+    danmakuHandles.clear()
+  })
 
   // 滚动前兆时预抓一帧：拖拽 pointerdown / 滚轮 wheel / 触摸 / 翻页键盘。
   // 真正开始滚动时就能立刻用当前帧覆盖，不需要先闪黑底等截图。

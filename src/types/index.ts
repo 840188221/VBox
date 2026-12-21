@@ -1224,6 +1224,7 @@ export interface PluginDanmakuConfig {
   speed: number
   fontSize: number
   opacity: number
+  area: 'half' | 'most' | 'full'
   epoch: number
 }
 
@@ -1247,6 +1248,13 @@ export interface PluginPlayerControlsConfig {
   activeQuality?: string
   loop?: boolean
   danmaku?: boolean
+  /** 控制栏弹幕按钮打开宿主原版弹幕设置弹层 */
+  danmakuSettings?: boolean
+  danmakuOpacity?: number
+  danmakuSpeed?: number
+  danmakuFontSize?: number
+  danmakuArea?: 'half' | 'most' | 'full'
+  miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null
   hidden?: boolean
@@ -1258,6 +1266,7 @@ export interface PluginPlayerControlsAction {
   type: string
   index?: number
   qualityId?: string
+  area?: 'half' | 'most' | 'full'
   value?: number
   muted?: boolean
 }

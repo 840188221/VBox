@@ -109,6 +109,16 @@ export async function getLocalWatchRecord(seriesId: string): Promise<WatchRecord
   return map[seriesId] || null
 }
 
+/** 最近一次观看节点（用于推荐队列丢失时仍从上次短剧续播） */
+export async function getLatestWatchRecord(): Promise<WatchRecord | null> {
+  const map = await readMap()
+  let latest: WatchRecord | null = null
+  for (const record of Object.values(map)) {
+    if (!latest || record.updatedAt > latest.updatedAt) latest = record
+  }
+  return latest
+}
+
 export async function saveWatchRecord(record: WatchRecord): Promise<void> {
   const normalized = normalizeWatchRecord(record)
   if (!normalized) return

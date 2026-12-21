@@ -25,6 +25,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'action', action: PluginPlayerControlsAction): void
+  (e: 'controls-visible', visible: boolean): void
 }>()
 
 const playback = usePlaybackStore()
@@ -34,7 +35,7 @@ const status = computed(() => state.value.status)
 /* ---------------- 显隐：与 VBox PlayerChrome 一致的自动隐藏 ---------------- */
 
 const panelOpen = ref(false)
-const show = ref(true)
+const show = ref(false)
 let hideTimer: number | undefined
 let disposed = false
 
@@ -49,7 +50,9 @@ const hidden = computed(() => Boolean(props.config.hidden))
 
 function scheduleHide(): void {
   clearHideTimer()
-  if (disposed || hidden.value || panelOpen.value || status.value !== 'playing') return
+  if (disposed || hidden.value || panelOpen.value) return
+  const state = status.value
+  if (state !== 'playing' && state !== 'opening' && state !== 'buffering') return
   hideTimer = window.setTimeout(() => {
     hideTimer = undefined
     show.value = false
@@ -68,28 +71,51 @@ watch(
 )
 
 watch(
-  [status, panelOpen, hidden, () => props.active],
-  ([nextStatus, nextPanelOpen, nextHidden, nextActive]) => {
+  () => [props.active, hidden.value, panelOpen.value] as const,
+  ([active, isHidden, panel]) => {
     clearHideTimer()
-    if (disposed || !nextActive || nextHidden) return
-    show.value = true
-    if (nextStatus === 'playing' && !nextPanelOpen) scheduleHide()
+    if (disposed) return
+    if (!active || isHidden) {
+      show.value = false
+      return
+    }
+    if (panel) {
+      show.value = true
+      return
+    }
+    if (show.value) scheduleHide()
   },
   { immediate: true },
 )
+
+watch(status, (nextStatus) => {
+  if (disposed || !props.active || hidden.value || panelOpen.value) return
+  if (nextStatus === 'idle' || nextStatus === 'error') {
+    clearHideTimer()
+    return
+  }
+  // 切集时 opening → playing 不自动弹出控制条，只由鼠标活动显示
+  if (show.value) scheduleHide()
+})
 
 const visible = computed(() => {
   if (!props.active || hidden.value) return false
   if (panelOpen.value) return true
   if (status.value === 'idle' || status.value === 'error') return false
-  if (status.value === 'playing') return show.value
-  return true
+  return show.value
 })
+
+watch(
+  visible,
+  (value) => emit('controls-visible', value),
+  { immediate: true },
+)
 
 /* ---------------- 会话滤镜（复用 VBox PlayerControls 原生插件列表） ---------------- */
 
 const rawPlugins = ref<PluginInfo[]>([])
 const filterIds = ref<string[]>([])
+const sessionPresets = ref<Record<string, string>>({})
 let pluginsLoaded = false
 let pluginsLoading = false
 
@@ -116,6 +142,17 @@ async function loadPlugins(): Promise<void> {
           )
           .slice()
           .sort((a, b) => a.order - b.order)
+      if (!overview.disabled) {
+        const enabledIds: string[] = []
+        const presets: Record<string, string> = {}
+        for (const plugin of rawPlugins.value) {
+          if (!plugin.enabled) continue
+          enabledIds.push(plugin.id)
+          if (plugin.preset) presets[plugin.id] = plugin.preset
+        }
+        filterIds.value = enabledIds
+        sessionPresets.value = presets
+      }
   } catch {
     // 滤镜列表失败不影响控制条其余功能；下次挂载可重试
   } finally {
@@ -133,32 +170,89 @@ watch(
 
 const pluginItems = computed<PluginInfo[]>(() =>
   rawPlugins.value.map((plugin) => {
-    const selected =
-      plugin.shaders.find((shader) => shader.id === plugin.preset) ?? plugin.shaders[0]
+    const preset =
+      sessionPresets.value[plugin.id] || plugin.preset || plugin.shaders[0]?.id || ''
     return {
       ...plugin,
       enabled: filterIds.value.includes(plugin.id),
-      preset: selected?.id ?? '',
-      // 会话滤镜只按包 id 附加，不展示 VBox 全局预设切换，避免修改全局设置。
-      shaders: selected ? [selected] : [],
+      preset,
     }
   }),
 )
 
+function pluginPurposeById(id: string): string {
+  const plugin = rawPlugins.value.find((item) => item.id === id)
+  if (!plugin) return ''
+  const entries = [...plugin.shaders, ...plugin.videoFilters, ...plugin.audioFilters]
+  return entries.find((entry) => entry.category)?.category || ''
+}
+
+function mergeExclusive(previous: string[], id: string): string[] {
+  const category = pluginPurposeById(id)
+  const exclusive = category === 'upscale' || category === 'hdr'
+  const kept = previous.filter((item) => {
+    if (item === id) return false
+    if (!exclusive) return true
+    return pluginPurposeById(item) !== category
+  })
+  return [...kept, id]
+}
+
+async function applySessionFilters(next: string[], presets: Record<string, string>): Promise<void> {
+  // 空列表也要调用 set（建立空的会话覆盖），避免回落到全局启用滤镜。
+  await api.pluginSetSessionFilters(next, presets)
+}
+
 async function onTogglePlugin(id: string, enabled: boolean): Promise<void> {
   const previous = filterIds.value
-  const next = enabled
-    ? previous.includes(id)
-      ? previous
-      : [...previous, id]
-    : previous.filter((item) => item !== id)
-  if (next === previous) return
+  const previousPresets = sessionPresets.value
+  const next = enabled ? mergeExclusive(previous, id) : previous.filter((item) => item !== id)
+  if (next.length === previous.length && next.every((item, index) => item === previous[index])) return
+  const nextPresets = { ...previousPresets }
+  if (enabled) {
+    const plugin = rawPlugins.value.find((item) => item.id === id)
+    if (plugin?.shaders.length) {
+      nextPresets[id] = nextPresets[id] || plugin.preset || plugin.shaders[0].id
+    }
+  } else {
+    delete nextPresets[id]
+  }
+  for (const key of Object.keys(nextPresets)) {
+    if (!next.includes(key)) delete nextPresets[key]
+  }
   filterIds.value = next
+  sessionPresets.value = nextPresets
   try {
-    if (next.length) await api.pluginSetSessionFilters(next)
-    else await api.pluginClearSessionFilters()
+    await applySessionFilters(next, nextPresets)
   } catch (error) {
     filterIds.value = previous
+    sessionPresets.value = previousPresets
+    ElMessage.error(api.formatError(error))
+  }
+}
+
+async function onSelectPluginPreset(id: string, preset: string): Promise<void> {
+  const previous = filterIds.value
+  const previousPresets = sessionPresets.value
+  const nextPresets = { ...previousPresets }
+  let next: string[]
+  if (!preset) {
+    next = previous.filter((item) => item !== id)
+    delete nextPresets[id]
+  } else {
+    next = mergeExclusive(previous, id)
+    nextPresets[id] = preset
+    for (const key of Object.keys(nextPresets)) {
+      if (!next.includes(key)) delete nextPresets[key]
+    }
+  }
+  filterIds.value = next
+  sessionPresets.value = nextPresets
+  try {
+    await applySessionFilters(next, nextPresets)
+  } catch (error) {
+    filterIds.value = previous
+    sessionPresets.value = previousPresets
     ElMessage.error(api.formatError(error))
   }
 }
@@ -201,6 +295,12 @@ onBeforeUnmount(() => {
       :active-episode="config.activeEpisode ?? -1"
       :loop="Boolean(config.loop)"
       :danmaku="Boolean(config.danmaku)"
+      :danmaku-settings="Boolean(config.danmakuSettings)"
+      :danmaku-opacity="config.danmakuOpacity ?? 0.9"
+      :danmaku-speed="config.danmakuSpeed ?? 150"
+      :danmaku-font-size="config.danmakuFontSize ?? 16"
+      :danmaku-area="config.danmakuArea ?? 'most'"
+      :mini-progress="Boolean(config.miniProgress)"
       :enhance="'off'"
       :plugin-items="pluginItems"
       :intro-sec="config.introSec ?? null"
@@ -221,6 +321,11 @@ onBeforeUnmount(() => {
       @select-episode="(index: number) => emitAction('select-episode', { index })"
       @toggle-loop="emitAction('toggle-loop')"
       @toggle-danmaku="emitAction('toggle-danmaku')"
+      @set-danmaku-opacity="(value: number) => emitAction('set-danmaku-opacity', { value })"
+      @set-danmaku-speed="(value: number) => emitAction('set-danmaku-speed', { value })"
+      @set-danmaku-font-size="(value: number) => emitAction('set-danmaku-font-size', { value })"
+      @set-danmaku-area="(value: 'half' | 'most' | 'full') => emitAction('set-danmaku-area', { area: value })"
+      @toggle-mini-progress="emitAction('toggle-mini-progress')"
       @select-quality="(qualityId: string) => emitAction('select-quality', { qualityId })"
       @set-intro="emitAction('set-intro')"
       @clear-intro="emitAction('clear-intro')"
@@ -228,6 +333,7 @@ onBeforeUnmount(() => {
       @clear-outro="emitAction('clear-outro')"
       @fullscreen="emitAction('fullscreen')"
       @toggle-plugin="onTogglePlugin"
+      @select-plugin-preset="onSelectPluginPreset"
       @panel-toggle="panelOpen = $event"
     />
   </div>
@@ -235,7 +341,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .plugin-player-controls {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 4;
   pointer-events: none;

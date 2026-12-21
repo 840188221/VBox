@@ -7,11 +7,16 @@ html[data-player-fullscreen] .sidebar {
 }
 
 html[data-player-fullscreen] .app-shell {
-  background: #000;
+  /* 根壳必须保持透明，否则会遮住下层 libmpv 原生视频窗口（全屏黑屏） */
+  background: transparent;
 }
 
 /* 全屏视口不需要内容区圆角与滚动条 */
 html[data-player-fullscreen] .app-content {
+  border-radius: 0 !important;
+}
+
+html.plugin-page-active .app-content {
   border-radius: 0 !important;
 }
 

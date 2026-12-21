@@ -504,6 +504,7 @@ type VBoxPlayerControlButton =
   | 'intro'
   | 'outro'
   | 'danmaku'
+  | 'mini-progress'
   | 'enhance'
   | 'quality'
   | 'rate'
@@ -530,6 +531,13 @@ interface VBoxPlayerControlsOptions {
   activeQuality?: string
   loop?: boolean
   danmaku?: boolean
+  /** 打开宿主原版弹幕设置弹层（复用 PlayerControls 弹层样式） */
+  danmakuSettings?: boolean
+  danmakuOpacity?: number
+  danmakuSpeed?: number
+  danmakuFontSize?: number
+  danmakuArea?: 'half' | 'most' | 'full'
+  miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null
   /** 临时隐藏控制条（例如插件打开自己的抽屉/弹层） */
@@ -544,6 +552,11 @@ interface VBoxPlayerControlsAction {
     | 'select-episode'
     | 'toggle-loop'
     | 'toggle-danmaku'
+    | 'set-danmaku-opacity'
+    | 'set-danmaku-speed'
+    | 'set-danmaku-font-size'
+    | 'set-danmaku-area'
+    | 'toggle-mini-progress'
     | 'select-quality'
     | 'set-intro'
     | 'clear-intro'
@@ -553,6 +566,8 @@ interface VBoxPlayerControlsAction {
     | 'mute'
   index?: number
   qualityId?: string
+  /** set-danmaku-area 动作附带的显示区域 */
+  area?: 'half' | 'most' | 'full'
   /** volume 动作附带 0-100 的音量值 */
   value?: number
   /** mute/volume 同步宿主执行后的静音状态 */
@@ -580,6 +595,12 @@ interface VBoxPlayerControls {
 }
 
 interface VBoxPlayer {
+  /**
+   * 预加载原生播放源：对 CENC 加密 MP4 在后台下载并解密到共享缓存，
+   * 之后 play 同一地址 + decryptKey 直接命中缓存；不打断当前播放。
+   * 需要 player 权限；返回是否已开始后台预加载。
+   */
+  prefetch(source: VBoxPlaySource): Promise<boolean>
   /**
    * 使用 VBox 自带的播放覆盖层播放（复用 mpv / 滤镜 / 字幕 / 音量体系）。
    * 同一时刻整个 VBox 只有一路原生播放：调用它会接管当前播放。
@@ -688,6 +709,8 @@ interface VBoxDanmakuOptions {
   fontSize?: number
   /** 叠加层透明度 0-1，默认 1 */
   opacity?: number
+  /** 弹幕可用高度：上半屏 / 上 2/3 / 全屏（默认 most） */
+  area?: 'half' | 'most' | 'full'
 }
 
 interface VBoxDanmakuUpdate {
@@ -695,6 +718,7 @@ interface VBoxDanmakuUpdate {
   speed?: number
   fontSize?: number
   opacity?: number
+  area?: 'half' | 'most' | 'full'
 }
 
 interface VBoxDanmakuHandle {
