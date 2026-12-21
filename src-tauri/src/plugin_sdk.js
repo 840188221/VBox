@@ -9,7 +9,7 @@
     pluginId: '',
     name: '',
     version: '',
-    sdkVersion: '1.1.0',
+    sdkVersion: '1.1.1',
     hostVersion: '',
     isDev: false,
     permissions: [],
@@ -1417,7 +1417,7 @@
     id: boot.pluginId || '',
     name: boot.name || '',
     version: boot.version || '',
-    sdkVersion: boot.sdkVersion || '1.1.0',
+    sdkVersion: boot.sdkVersion || '1.1.1',
     hostVersion: boot.hostVersion || '',
     isDev: Boolean(boot.isDev),
   })

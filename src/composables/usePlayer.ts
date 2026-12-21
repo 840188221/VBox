@@ -13,7 +13,13 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import { listen } from '@tauri-apps/api/event'
 import * as api from '@/api'
 import { usePlaybackStore, type HostEventPayload } from '@/store/playback'
-import type { DownloadFileInfo, PlayerState, PlayerStatus, PlayerTrack } from '@/types'
+import type {
+  DownloadFileInfo,
+  PlayerBufferRange,
+  PlayerState,
+  PlayerStatus,
+  PlayerTrack,
+} from '@/types'
 
 /** 合法状态集合（后端新增状态时前端保守回退到 idle） */
 const PLAYER_STATUSES: readonly PlayerStatus[] = [
@@ -54,6 +60,26 @@ function normalizeTracks(value: unknown): PlayerTrack[] {
   return tracks
 }
 
+/** 缓冲区间容错：丢弃非法/空区间，按起点排序并限制段数（后端已裁剪/合并，这里防御旧事件或异常） */
+function normalizeBufferRanges(value: unknown): PlayerBufferRange[] {
+  if (!Array.isArray(value)) return []
+  const out: PlayerBufferRange[] = []
+  for (const item of value) {
+    if (out.length >= 64) break
+    if (!item || typeof item !== 'object') continue
+    const row = item as Partial<PlayerBufferRange>
+    const start = typeof row.startSec === 'number' ? row.startSec : Number(row.startSec)
+    const end = typeof row.endSec === 'number' ? row.endSec : Number(row.endSec)
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue
+    const from = Math.max(0, start)
+    const to = Math.max(0, end)
+    if (to - from <= 0.001) continue
+    out.push({ startSec: from, endSec: to })
+  }
+  out.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
+  return out
+}
+
 /** 事件载荷容错：字段缺失 / 类型不符时补缺省值（事件来自原生侧，不能假设完整） */
 function normalizeState(raw: unknown): PlayerState {
   const base = api.playerIdleState()
@@ -76,6 +102,7 @@ function normalizeState(raw: unknown): PlayerState {
     width: num(payload.width),
     height: num(payload.height),
     cacheSec: num(payload.cacheSec),
+    bufferedRanges: normalizeBufferRanges(payload.bufferedRanges),
     bufferSpeedBps: num(payload.bufferSpeedBps),
     videoReady: Boolean(payload.videoReady),
     containerFps: num(payload.containerFps),
@@ -329,6 +356,7 @@ export function usePlayer() {
       paused: false,
       buffering: true,
       cacheSec: 0,
+      bufferedRanges: [],
       bufferSpeedBps: 0,
       videoReady: false,
       audioTracks: [],

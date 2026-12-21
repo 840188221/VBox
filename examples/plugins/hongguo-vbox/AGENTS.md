@@ -24,7 +24,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - 宿主 SDK 已提供的 `media.image` / `media.stream`、`auth.openLogin/status/logout` 与清单 `auth.cookieBridge`、以及播放/下载的 CENC `decryptKey` 可直接使用；需要新能力时先在 VBox 宿主 SDK 补全并测试，不在插件中绕过。
 - 不依赖 VBox 内部 CSS / 组件；UI 组件优先使用随包打包的 Element Plus（`src/main.ts` 引入 `element-plus/dist/index.css`，插件在 `:root` 用 VBox token 映射 `--el-*`），图标用自建内联 SVG（`src/components/AppIcon.vue`）；所有样式只用 VBox 主题 token（`--surface-*`、`--text-*`、`--accent*`、`--fs-*`、`--radius-*` 等），页面根节点保持透明，不使用远程字体 / CDN。
 - 清单权限最小化：`net`、`media`、`player`、`download`、`filters`、`storage`、`auth`；`net` 逐主机列出，禁止裸 `*` 宽泛通配，CDN 仅用必要的子域通配并写明理由。
-- 宿主 SDK 1.1.0 的 `player.surface` / `player.tracks` / `media.prefetch` / `files.pick` 已实现，但仍须先用 `vbox.supports()` 检测并准备降级；`player.embed` 不支持时降级为 `vbox.player.play(source)` 覆盖层播放。滤镜使用宿主 `vbox.filters`（`list/apply/clear`），需先检测能力与已安装滤镜包，缺失时显示空态，不伪造滤镜。`decryptKey` 随播放源或下载请求传给宿主，用于 CENC（AES-128-CTR）加密 MP4 的本地解密；不要宣称支持 HLS/DRM 加密流。
+- 宿主 SDK 1.1.1 的 `player.surface` / `player.tracks` / `media.prefetch` / `files.pick` 已实现，但仍须先用 `vbox.supports()` 检测并准备降级；`player.embed` 不支持时降级为 `vbox.player.play(source)` 覆盖层播放。滤镜使用宿主 `vbox.filters`（`list/apply/clear`），需先检测能力与已安装滤镜包，缺失时显示空态，不伪造滤镜。`decryptKey` 随播放源或下载请求传给宿主，用于 CENC（AES-128-CTR）加密 MP4 的本地解密；不要宣称支持 HLS/DRM 加密流。
 - 使用 hash 路由与 `base: './'`；Vue 只用预编译 SFC（`<script setup lang="ts">`），不使用运行时模板编译。
 - 所有监听 / 定时器 / 观察者 / 播放句柄 / 下载订阅 / 滤镜会话在页面卸载时清理（`HomePage.vue` 与各页面 `onBeforeUnmount`）。
 - 交付前运行 `npm test`、`npm run build`、`node tests/audit-dist.mjs`，并按 `ai-development.md` 第 5 节自查；`.vboxpkg` 只包含根目录 `plugin.json` 与 `dist/`，不包含测试、fixture、mock、源码或 source map。

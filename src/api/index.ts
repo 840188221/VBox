@@ -591,6 +591,7 @@ export const PLAYER_IDLE_STATE: Readonly<PlayerState> = Object.freeze({
   width: 0,
   height: 0,
   cacheSec: 0,
+  bufferedRanges: [],
   bufferSpeedBps: 0,
   videoReady: false,
   containerFps: 0,
@@ -950,7 +951,7 @@ function demoAppPluginOverview(): AppPluginOverview {
   return {
     root: '',
     dataRoot: '',
-    sdkVersion: '1.1.0',
+    sdkVersion: '1.1.1',
     disabled: false,
     lastError: '',
     plugins,

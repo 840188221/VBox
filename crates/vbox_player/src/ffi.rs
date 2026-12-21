@@ -9,6 +9,7 @@
 //!   （loadfile / pause / seek ...）按 libmpv 文档可从任意线程调用；
 //! - 字符串统一 UTF-8 传入（mpv 内部按 UTF-8 处理），Windows 路径由 `Player` 决定。
 
+use std::collections::HashMap;
 use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
 use std::path::PathBuf;
 
@@ -21,6 +22,9 @@ pub const MPV_FORMAT_STRING: c_int = 1;
 pub const MPV_FORMAT_FLAG: c_int = 3;
 pub const MPV_FORMAT_INT64: c_int = 4;
 pub const MPV_FORMAT_DOUBLE: c_int = 5;
+pub const MPV_FORMAT_NODE: c_int = 6;
+pub const MPV_FORMAT_NODE_ARRAY: c_int = 7;
+pub const MPV_FORMAT_NODE_MAP: c_int = 8;
 
 pub const MPV_EVENT_NONE: c_int = 0;
 pub const MPV_EVENT_SHUTDOWN: c_int = 1;
@@ -43,6 +47,135 @@ pub struct MpvEvent {
     pub error: c_int,
     pub reply_userdata: u64,
     pub data: *mut c_void,
+}
+
+/// `mpv_node_list`（MPV_FORMAT_NODE_MAP / NODE_ARRAY 的链表载荷）
+#[repr(C)]
+pub struct MpvNodeList {
+    pub num: c_int,
+    pub values: *mut MpvNode,
+    pub keys: *mut *mut c_char,
+}
+
+#[repr(C)]
+pub union MpvNodeUnion {
+    pub string: *mut c_char,
+    pub flag: c_int,
+    pub int64: i64,
+    pub double_value: c_double,
+    pub list: *mut MpvNodeList,
+    pub byte_array: *mut c_void,
+}
+
+/// `mpv_node`（与 mpv/client.h 的 C ABI 对齐；只读取，不跨调用保存）
+#[repr(C)]
+pub struct MpvNode {
+    pub u: MpvNodeUnion,
+    pub format: c_int,
+}
+
+/// 将 `MPV_FORMAT_NODE` 转成自持有 Rust 值，便于 UI 侧读取
+/// `demuxer-cache-state` 等嵌套属性，同时把 `mpv_free_node_contents` 封装在 FFI 内。
+#[derive(Debug, Clone, PartialEq)]
+pub enum MpvNodeValue {
+    None,
+    String(String),
+    Flag(bool),
+    Int64(i64),
+    Double(f64),
+    Array(Vec<MpvNodeValue>),
+    Map(HashMap<String, MpvNodeValue>),
+}
+
+impl MpvNodeValue {
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Double(value) if value.is_finite() => Some(*value),
+            Self::Int64(value) => Some(*value as f64),
+            _ => None,
+        }
+    }
+
+    pub fn as_map(&self) -> Option<&HashMap<String, MpvNodeValue>> {
+        match self {
+            Self::Map(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&[MpvNodeValue]> {
+        match self {
+            Self::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+}
+
+fn convert_node(node: &MpvNode, depth: usize) -> MpvNodeValue {
+    if depth > 16 {
+        return MpvNodeValue::None;
+    }
+    match node.format {
+        MPV_FORMAT_STRING => {
+            let ptr = unsafe { node.u.string };
+            if ptr.is_null() {
+                MpvNodeValue::String(String::new())
+            } else {
+                MpvNodeValue::String(
+                    unsafe { CStr::from_ptr(ptr) }
+                        .to_string_lossy()
+                        .into_owned(),
+                )
+            }
+        }
+        MPV_FORMAT_FLAG => MpvNodeValue::Flag(unsafe { node.u.flag } != 0),
+        MPV_FORMAT_INT64 => MpvNodeValue::Int64(unsafe { node.u.int64 }),
+        MPV_FORMAT_DOUBLE => MpvNodeValue::Double(unsafe { node.u.double_value }),
+        MPV_FORMAT_NODE_ARRAY => {
+            let list = unsafe { node.u.list };
+            if list.is_null() {
+                return MpvNodeValue::Array(Vec::new());
+            }
+            let (num, values) = unsafe { ((*list).num, (*list).values) };
+            if num <= 0 || values.is_null() {
+                return MpvNodeValue::Array(Vec::new());
+            }
+            let count = (num as usize).min(4096);
+            let slice = unsafe { std::slice::from_raw_parts(values, count) };
+            MpvNodeValue::Array(
+                slice
+                    .iter()
+                    .map(|item| convert_node(item, depth + 1))
+                    .collect(),
+            )
+        }
+        MPV_FORMAT_NODE_MAP => {
+            let list = unsafe { node.u.list };
+            let mut map = HashMap::new();
+            if list.is_null() {
+                return MpvNodeValue::Map(map);
+            }
+            let (num, values, keys) = unsafe { ((*list).num, (*list).values, (*list).keys) };
+            if num <= 0 || values.is_null() || keys.is_null() {
+                return MpvNodeValue::Map(map);
+            }
+            let count = (num as usize).min(4096);
+            let values = unsafe { std::slice::from_raw_parts(values, count) };
+            let keys = unsafe { std::slice::from_raw_parts(keys, count) };
+            for index in 0..count {
+                let key_ptr = keys[index];
+                if key_ptr.is_null() {
+                    continue;
+                }
+                let key = unsafe { CStr::from_ptr(key_ptr) }
+                    .to_string_lossy()
+                    .into_owned();
+                map.insert(key, convert_node(&values[index], depth + 1));
+            }
+            MpvNodeValue::Map(map)
+        }
+        _ => MpvNodeValue::None,
+    }
 }
 
 /// `mpv_event_end_file`（END_FILE 事件的 data）
@@ -70,6 +203,7 @@ type CommandFn = unsafe extern "C" fn(*mut c_void, *const *const c_char) -> c_in
 type WaitEventFn = unsafe extern "C" fn(*mut c_void, c_double) -> *mut MpvEvent;
 type ErrorStringFn = unsafe extern "C" fn(c_int) -> *const c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_void);
+type FreeNodeContentsFn = unsafe extern "C" fn(*mut MpvNode);
 
 /// 动态加载后的 libmpv API 表。
 pub struct MpvApi {
@@ -85,6 +219,7 @@ pub struct MpvApi {
     pub wait_event: WaitEventFn,
     pub error_string: ErrorStringFn,
     pub free: FreeFn,
+    free_node_contents: FreeNodeContentsFn,
 }
 
 unsafe impl Send for MpvApi {}
@@ -159,6 +294,7 @@ impl MpvApi {
             wait_event: sym!("mpv_wait_event", WaitEventFn),
             error_string: sym!("mpv_error_string", ErrorStringFn),
             free: sym!("mpv_free", FreeFn),
+            free_node_contents: sym!("mpv_free_node_contents", FreeNodeContentsFn),
         })
     }
 
@@ -229,6 +365,30 @@ impl MpvApi {
             )
         };
         (rc >= 0).then_some(value)
+    }
+
+    /// 读取 `MPV_FORMAT_NODE` 属性（如 `demuxer-cache-state`）并转换为自持有 Rust 值。
+    /// 任何 libmpv 错误/不支持的格式都返回 None，不向外抛错。
+    pub fn get_node(&self, handle: *mut c_void, name: &str) -> Option<MpvNodeValue> {
+        let name = CString::new(name).ok()?;
+        let mut node = MpvNode {
+            u: MpvNodeUnion { int64: 0 },
+            format: MPV_FORMAT_NONE,
+        };
+        let rc = unsafe {
+            (self.get_property)(
+                handle,
+                name.as_ptr(),
+                MPV_FORMAT_NODE,
+                &mut node as *mut _ as *mut c_void,
+            )
+        };
+        if rc < 0 {
+            return None;
+        }
+        let value = convert_node(&node, 0);
+        unsafe { (self.free_node_contents)(&mut node) };
+        Some(value)
     }
 
     pub fn get_string(&self, handle: *mut c_void, name: &str) -> Option<String> {
