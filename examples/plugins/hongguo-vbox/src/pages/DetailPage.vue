@@ -35,15 +35,17 @@ import {
 } from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
 import { loadVideoDetail } from '../services/detail'
+import { uploadProgress } from '../services/history-sync'
 import { createVboxHttp, getVbox } from '../vbox-client'
 
 const props = withDefaults(
   defineProps<{
     seriesId: string
     initialVid?: string
+    start?: string
     requestKey?: string
   }>(),
-  { initialVid: '', requestKey: '' },
+  { initialVid: '', start: '', requestKey: '' },
 )
 
 interface DetailPlaySession {
@@ -303,6 +305,38 @@ const autoNext = ref(true)
 let activeHandle: VBoxPlaybackHandle | null = null
 let handleOffs: Array<() => void> = []
 let playToken = 0
+let lastProgress: { time: number; duration: number | null } | null = null
+let lastProgressVid = ''
+let resumeConsumed = ''
+
+const resumeStartSec = computed(() => {
+  const value = Math.floor(Number(props.start) || 0)
+  return Number.isFinite(value) && value > 0 ? value : 0
+})
+
+function syncProgress(session: DetailPlaySession): void {
+  const client = http
+  const data = detail.value
+  const progress = lastProgress
+  if (!loggedIn.value || !client || !caps.crypto || !data || !progress) return
+  if (lastProgressVid !== session.vid) return
+  if (!Number.isFinite(progress.time) || progress.time <= 0) return
+  const duration =
+    progress.duration && progress.duration > 0 ? progress.duration : session.option.Duration
+  if (!duration || duration <= 0) return
+  const episode = data.episodes[session.episodeIndex]
+  const episodeIndex = episode && episode.index > 0 ? episode.index - 1 : session.episodeIndex
+  const entry = {
+    seriesId: data.series.id,
+    episodeId: session.vid,
+    episodeIndex,
+    episodeCount: data.series.episodeCount || data.episodes.length,
+    positionMs: Math.max(0, Math.floor(progress.time * 1000)),
+    durationMs: Math.max(0, Math.floor(duration * 1000)),
+    updatedAtMs: Date.now(),
+  }
+  void uploadProgress(client, entry, entry.updatedAtMs).catch(() => undefined)
+}
 
 const optionModel = computed({
   get: () => (playSession.value ? optionKey(playSession.value.option) : ''),
@@ -345,6 +379,8 @@ function clearHandleListeners(): void {
 
 function disposePlaybackSync(): void {
   const handle = activeHandle
+  const session = playSession.value
+  if (session) syncProgress(session)
   activeHandle = null
   clearHandleListeners()
   playToken += 1
@@ -360,6 +396,8 @@ function disposePlaybackSync(): void {
 
 async function stopPlayback(): Promise<void> {
   const handle = activeHandle
+  const session = playSession.value
+  if (session) syncProgress(session)
   activeHandle = null
   clearHandleListeners()
   playToken += 1
@@ -428,6 +466,8 @@ async function beginPlayback(
   await stopPlayback()
   const token = ++playToken
   playError.value = ''
+  lastProgress = null
+  lastProgressVid = ep.vid
   const embed = caps.embed
   playSession.value = {
     vid: ep.vid,
@@ -442,6 +482,10 @@ async function beginPlayback(
   if (disposed || token !== playToken) return
   const source: VBoxPlaySource = { url: option.URL, title: buildTitle(ep.vid, option) }
   if (option.Key) source.decryptKey = option.Key
+  if (ep.vid === props.initialVid.trim() && resumeStartSec.value > 0 && resumeConsumed !== ep.vid) {
+    source.startSec = resumeStartSec.value
+    resumeConsumed = ep.vid
+  }
   const screen = embed ? playerScreen.value : null
   const useEmbed = !!(embed && screen)
   if (embed && !screen && playSession.value) {
@@ -478,10 +522,17 @@ async function beginPlayback(
       handle.on('state', (nextState: VBoxPlaybackState) => {
         if (token !== playToken || !playSession.value) return
         playSession.value = { ...playSession.value, state: nextState }
+        if (nextState === 'paused' && playSession.value) syncProgress(playSession.value)
+      }),
+      handle.on('progress', (progress: VBoxPlaybackProgress) => {
+        if (token !== playToken) return
+        lastProgress = { time: progress.time, duration: progress.duration }
+        lastProgressVid = ep.vid
       }),
       handle.on('ended', () => {
         if (token !== playToken || !playSession.value) return
         const endedSession: DetailPlaySession = { ...playSession.value, state: 'ended' }
+        syncProgress(endedSession)
         playSession.value = endedSession
         maybeAutoNext(endedSession)
       }),

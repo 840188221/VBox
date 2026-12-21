@@ -4,6 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './components/AppIcon.vue'
 import DetailPage from './pages/DetailPage.vue'
+import HistoryPage from './pages/HistoryPage.vue'
 import HomePage from './pages/HomePage.vue'
 import ParsePage from './pages/ParsePage.vue'
 import SearchPage from './pages/SearchPage.vue'
@@ -18,6 +19,7 @@ interface LocationState {
   auto: boolean
   id: string
   q: string
+  start: string
   key: string
 }
 
@@ -31,7 +33,7 @@ const NAV: Array<{ route: Route; label: string; icon: string }> = [
 
 function parseLocation(): LocationState {
   if (typeof location === 'undefined') {
-    return { route: 'home', vid: '', auto: false, id: '', q: '', key: '' }
+    return { route: 'home', vid: '', auto: false, id: '', q: '', start: '', key: '' }
   }
   const raw = location.hash.replace(/^#\/?/, '')
   const at = raw.indexOf('?')
@@ -50,6 +52,7 @@ function parseLocation(): LocationState {
     auto: params.get('auto') === '1',
     id: params.get('id') || '',
     q: params.get('q') || '',
+    start: params.get('start') || '',
     key: location.hash,
   }
 }
@@ -128,11 +131,12 @@ onBeforeUnmount(() => {
           v-else-if="current.route === 'detail'"
           :series-id="current.id"
           :initial-vid="current.vid"
+          :start="current.start"
           :request-key="current.key"
         />
+        <HistoryPage v-else-if="current.route === 'history'" />
         <ParsePage
-          v-else-if="current.route === 'parse' || current.route === 'history'"
-          :mode="current.route === 'history' ? 'history' : 'parse'"
+          v-else-if="current.route === 'parse'"
           :initial-vid="current.vid"
           :auto-resolve="current.auto"
           :request-key="current.key"
