@@ -47,16 +47,96 @@ interface FeedError extends Error {
 }
 
 let identityPromise: Promise<official.OfficialIdentity> | null = null
+let memoryIdentity: official.OfficialIdentity | null = null
+
+const IDENTITY_STORAGE_KEY = 'hongguo.identity.v1'
+
+function getIdentityStorage(): VBoxStorage | null {
+  try {
+    if (typeof window === 'undefined') return null
+    const storage = window.vbox?.storage
+    if (!storage || typeof storage.get !== 'function' || typeof storage.set !== 'function') return null
+    return storage
+  } catch {
+    return null
+  }
+}
+
+function parseStoredIdentity(raw: unknown): official.OfficialIdentity | null {
+  if (!raw || typeof raw !== 'object') return null
+  const value = raw as Record<string, unknown>
+  if (value.version !== 1) return null
+  const deviceID = typeof value.deviceID === 'string' ? value.deviceID : ''
+  const installID = typeof value.installID === 'string' ? value.installID : ''
+  const cdid = typeof value.cdid === 'string' ? value.cdid : ''
+  const egdi = typeof value.egdi === 'string' ? value.egdi : ''
+  if (!/^[0-9]{1,32}$/.test(deviceID) || !/[1-9]/.test(deviceID)) return null
+  if (!/^[0-9]{1,32}$/.test(installID) || !/[1-9]/.test(installID)) return null
+  if (!cdid || cdid.length > 128) return null
+  if (egdi.length > 8192) return null
+  return { deviceID, installID, cdid, egdi }
+}
+
+async function readStoredIdentity(): Promise<official.OfficialIdentity | null> {
+  const storage = getIdentityStorage()
+  if (!storage) return null
+  try {
+    return parseStoredIdentity(await storage.get<unknown>(IDENTITY_STORAGE_KEY))
+  } catch {
+    return null
+  }
+}
+
+async function saveStoredIdentity(identity: official.OfficialIdentity): Promise<void> {
+  const storage = getIdentityStorage()
+  if (!storage) return
+  try {
+    await storage.set(IDENTITY_STORAGE_KEY, {
+      version: 1,
+      deviceID: identity.deviceID,
+      installID: identity.installID,
+      cdid: identity.cdid,
+      egdi: identity.egdi,
+    })
+  } catch {
+    // Persistence is best effort; the identity still works for this page session.
+  }
+}
 
 /** Reset cached anonymous recommendation identity (used after fatal signed refusals / tests). */
 export function resetRecommendIdentity(): void {
   identityPromise = null
+  memoryIdentity = null
+}
+
+/** Clear the cached and persisted anonymous identity (used on account logout). */
+export async function clearRecommendIdentity(): Promise<void> {
+  resetRecommendIdentity()
+  const storage = getIdentityStorage()
+  if (!storage || typeof storage.remove !== 'function') return
+  try {
+    await storage.remove(IDENTITY_STORAGE_KEY)
+  } catch {
+    // Ignore storage removal failures; a fresh identity will be attempted next time.
+  }
 }
 
 export function getRecommendIdentity(http: HttpFn): Promise<official.OfficialIdentity> {
+  if (memoryIdentity) return Promise.resolve(memoryIdentity)
   if (!identityPromise) {
-    identityPromise = official.register(http).catch((error) => {
+    identityPromise = (async () => {
+      const stored = await readStoredIdentity()
+      if (stored) {
+        memoryIdentity = stored
+        return stored
+      }
+      const identity = await official.register(http)
+      memoryIdentity = identity
+      await saveStoredIdentity(identity)
+      return identity
+    })().catch((error) => {
       identityPromise = null
+      memoryIdentity = null
       throw error
     })
   }

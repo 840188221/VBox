@@ -43,11 +43,6 @@
           "odin_tt",
           "passport_csrf_token"
         ]
-      },
-      {
-        "from": "log.snssdk.com",
-        "to": ["api5-normal-sinfonlinea.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com"],
-        "names": ["install_id", "ttreq", "store-region", "store-region-src"]
       }
     ]
   },

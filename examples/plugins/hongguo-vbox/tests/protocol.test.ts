@@ -19,6 +19,7 @@ import {
 import { sm3, signPlayback, signSingleRegistered, helios as passportHelios, playbackArgus, playbackLadon } from '../src/protocol/passport-sign'
 import * as v5 from '../src/protocol/playback-v5-sign'
 import * as official from '../src/protocol/official-playback'
+import { signPlayer } from '../src/protocol/player-sign'
 import * as model from '../src/protocol/model-pure'
 import * as device from '../src/protocol/device-pure'
 import * as mobileV5 from '../src/protocol/mobile-playback-v5'
@@ -207,6 +208,77 @@ async function main() {
   await test('official 4-vector selfTest passes', () => {
     assert.equal(officialVectors.length, 4)
     assert.equal(official.selfTest(), true)
+  })
+
+  await test('player 551 signature matches reference vectors', () => {
+    const query =
+      'aid=8662&device_id=1234567890123456&iid=2234567890123456&version_name=7.4.3.32&ts=1700000000&_rticket=1700000000000'
+    const noBody = signPlayer({
+      query,
+      body: null,
+      ts: 1700000000,
+      randField: 123456789,
+      ladonRandom: Buffer.from('01020304', 'hex'),
+    })
+    assert.deepEqual(noBody, {
+      'x-ss-req-ticket': '1700000000000',
+      'x-khronos': '1700000000',
+      'x-ladon': 'AQIDBHgyNZz5g2RmlVaZawPQI2nF8APHUjBLe2ja98bNrRn+',
+      'x-argus':
+        '8oGwZRLe2V38m+1gfqIeLa2MoV9ZBWosW5Y0NXKHAB2aEX8Sy3XkKahnaeRieievkKI6oGhGS7kQIYG2iFzLdo/ynkKI6ZBEBNV8KXE6QUERUX+ab572mI99FjUPsQ3zFz0ivQ/YppX+YDOhdWtepA1Tba0E0PZj1suDHNhFcVc5zHj3TbtsumX9mk8VwbWmmP0baUGp1EaHgGmrH8yPaMlg3WEuizchiva6LgFQPJ7uZNjKF9IB9iUQBCUDOiu1LTOBiEJhw6nOY1QSSgPoCJaM',
+    })
+    const withBody = signPlayer({
+      query,
+      body: Buffer.from('{"video_id":"7698308076092279832"}'),
+      ts: 1700000000,
+      randField: 123456789,
+      ladonRandom: Buffer.from('01020304', 'hex'),
+    })
+    assert.equal(withBody['x-ss-stub'], '6cdbd6a4251b8e8631897bb9f6a55ebc')
+    assert.equal(
+      withBody['x-argus'],
+      '8oGwZRLe2V38m+1gfqIeLa2MoV9ZBWosW5Y0NXKHAB2aEX8Sy3XkKahnaeRieievkKI6oGhGS7kQIYG2iFzLdo/yWrZIk7aGeFw+y+F5QX+K2l4QWfKFejgd/L/FMwX9WsYGIliuSsTiRBSQp/p9bb3A1ObgOV/8qe9AukDkt/lBxZ5MBe/OdIfyP2DzJNf9wrXBPb5q57DU8Dc9ddYANViuRIBubHULXaqNE/g0/qtElKEcFjoBIWx11B6/gYaNL9zVvM6FTGF8ffDrhnc2E9pA',
+    )
+  })
+
+  await test('official register retries once with fresh iid on stale-cookie zero response', async () => {
+    const urls: string[] = []
+    let attempt = 0
+    const http: HttpFn = async (method, url) => {
+      if (url.includes('app_alert_check')) return { status: 200, body: Buffer.from('{}'), headers: {}, cookies: {} }
+      assert.equal(method, 'POST')
+      urls.push(url)
+      attempt++
+      if (attempt === 1) {
+        return {
+          status: 200,
+          body: Buffer.from(
+            JSON.stringify({ device_id: 0, install_id: 0, device_id_str: '0', install_id_str: '0' }),
+          ),
+          headers: {},
+          cookies: {},
+        }
+      }
+      return {
+        status: 200,
+        body: Buffer.from(
+          JSON.stringify({
+            device_id_str: '9000000000000001',
+            install_id_str: '9000000000000002',
+            klink_egdi: 'egdi-retry',
+          }),
+        ),
+        headers: {},
+        cookies: {},
+      }
+    }
+    const id = await official.register(http)
+    assert.equal(id.deviceID, '9000000000000001')
+    assert.equal(id.installID, '9000000000000002')
+    assert.equal(id.egdi, 'egdi-retry')
+    assert.equal(urls.length, 2)
+    assert.equal(new URL(urls[0]).searchParams.get('iid'), null)
+    assert.match(new URL(urls[1]).searchParams.get('iid') || '', /^1[0-9]{15}$/)
   })
 
   await test('v5 golden rows match upstream bundle', () => {
@@ -469,26 +541,21 @@ async function main() {
     })
   })
 
-  await test('falls back from empty video_tab to mobileV5 envelope', async () => {
+  await test('falls back from empty video_tab to mobileV5 envelope with shared identity', async () => {
     const vendored = makeModel()
     const vid = '7698308076092279832'
     const { http, calls } = mockHttp((method, url, _headers, body) => {
       if (url.includes('log5-applog-lf.fqnovel.com/service/2/device_register/')) {
         return {
           body: JSON.stringify({
-            device_id: 1000000000000000001,
-            install_id: 2000000000000000002,
+            device_id: '1000000000000000001',
+            install_id: '2000000000000000002',
             klink_egdi: 'egdi-token',
           }),
         }
       }
       if (url.includes('log5-applog-lf.fqnovel.com/service/2/app_alert_check/')) {
         return { body: '{}' }
-      }
-      if (url.includes('log.snssdk.com/service/2/device_register/')) {
-        return {
-          body: JSON.stringify({ device_id: 3000000000000000003, install_id: 4000000000000000004 }),
-        }
       }
       if (url.includes('/reading/bookapi/video_tab/multi_video_model/v1/')) {
         return { body: '' }
@@ -497,6 +564,9 @@ async function main() {
         assert.equal(method, 'POST')
         const bodyJson = JSON.parse(gunzipSync(body).toString('utf8'))
         assert.deepEqual(bodyJson.mixed_video_id_map, { '1004': [vid] })
+        const q = new URL(url).searchParams
+        assert.equal(q.get('device_id'), '1000000000000000001')
+        assert.equal(q.get('iid'), '2000000000000000002')
         return {
           body: JSON.stringify({
             code: 0,
@@ -511,8 +581,10 @@ async function main() {
     assert.ok('options' in result)
     assert.equal(result.options.length, 3)
     assert.equal(result.options[0].Key, Buffer.from(vendored.keyHex, 'hex').toString('base64'))
-    assert.ok(calls.some((c) => c.url.startsWith('https://log5-applog-lf.fqnovel.com/')))
-    assert.ok(calls.some((c) => c.url.startsWith('https://log.snssdk.com/')))
+    const registerCalls = calls.filter((c) => c.url.includes('/service/2/device_register/'))
+    assert.equal(registerCalls.length, 1)
+    assert.ok(registerCalls[0].url.startsWith('https://log5-applog-lf.fqnovel.com/'))
+    assert.equal(calls.some((c) => c.url.startsWith('https://log.snssdk.com/')), false)
     assert.ok(calls.some((c) => c.url.startsWith('https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_model/player/v1')))
     // No forbidden header is ever set by the plugin.
     for (const call of calls) {
@@ -526,6 +598,45 @@ async function main() {
     }
   })
 
+  await test('shared identity option skips registration and uses player-signed video_tab', async () => {
+    const vid = '7698308076092279832'
+    const vendored = makeModel()
+    const calls: Array<{ url: string; headers: Record<string, string> }> = []
+    const http: HttpFn = async (_method, url, headers) => {
+      calls.push({ url, headers: { ...headers } })
+      if (url.includes('/reading/bookapi/video_tab/multi_video_model/v1/')) {
+        return {
+          status: 200,
+          headers: {},
+          cookies: {},
+          body: Buffer.from(
+            JSON.stringify({
+              code: 0,
+              data: { video_model_data: { [vid]: { video_model: JSON.stringify(vendored.model) } } },
+            }),
+          ),
+        }
+      }
+      throw new Error('unexpected URL ' + url)
+    }
+    const identity = {
+      deviceID: '1234567890123456',
+      installID: '2234567890123456',
+      cdid: '11111111-2222-4333-8444-555555555555',
+      egdi: 'egdi',
+    }
+    const resolver = createResolver(http, { identity: async () => identity })
+    const result = await resolver.resolve({ vid })
+    assert.ok('options' in result)
+    assert.equal(calls.length, 1)
+    assert.ok(calls[0].url.includes('/reading/bookapi/video_tab/multi_video_model/v1/'))
+    assert.equal(new URL(calls[0].url).searchParams.get('device_id'), identity.deviceID)
+    assert.equal(new URL(calls[0].url).searchParams.get('iid'), identity.installID)
+    assert.ok(calls[0].headers['x-argus'])
+    assert.ok(calls[0].headers['x-ladon'])
+    assert.ok(calls[0].headers['x-khronos'])
+  })
+
   await test('videoTab recovery path and business code mapping', async () => {
     const vid = '7698308076092279832'
     let v5Hits = 0
@@ -534,9 +645,6 @@ async function main() {
         return { body: JSON.stringify({ device_id: '1000000000000000001', install_id: '2000000000000000002' }) }
       }
       if (url.includes('log5-applog-lf.fqnovel.com/service/2/app_alert_check/')) return { body: '{}' }
-      if (url.includes('log.snssdk.com/service/2/device_register/')) {
-        return { body: JSON.stringify({ device_id: '3000000000000000003', install_id: '4000000000000000004' }) }
-      }
       if (url.includes('/reading/bookapi/video_tab/multi_video_model/v1/')) {
         // Stage 0 GET returns business error so stage 0 falls back; stage 1 recovery returns empty too.
         return { body: JSON.stringify({ code: 7, data: {} }) }

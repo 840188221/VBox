@@ -588,6 +588,22 @@ async function main(): Promise<void> {
     assert.equal(safeImageUrl('https://user:pass@example.com/a.jpg'), '')
     assert.equal(safeImageUrl('https://example.com/a b.jpg'), '')
     assert.equal(safeImageUrl('data:image/png;base64,aaaa'), '')
+    assert.equal(
+      safeImageUrl(
+        'https://p3-reading-sign.fqnovelpic.com/novel-pic/abc123~tplv-sdwea5s0k2-goodsp-aifit:400:0.heic?lk3s=abc&x-expires=1&x-signature=x',
+      ),
+      'https://p3-novel.byteimg.com/novel-pic/abc123~tplv-shrink:640:0.image',
+    )
+    assert.equal(
+      safeImageUrl('https://p6-reading-sign.fqnovelpic.com/novel-pic/xyz~tplv-x.jpeg?x=1'),
+      'https://p3-novel.byteimg.com/novel-pic/xyz~tplv-shrink:640:0.image',
+    )
+    assert.equal(
+      safeImageUrl('https://p3-reading-sign.fqnovelpic.com/tos-cn-i-0000/a~tplv-x.heic'),
+      '',
+    )
+    assert.equal(safeImageUrl('https://example.com/cover.heic'), '')
+    assert.equal(safeImageUrl('https://p3-novel.byteimg.com/novel-pic/a~tplv.image'), 'https://p3-novel.byteimg.com/novel-pic/a~tplv.image')
     assert.equal(LOGIN_URL, 'https://hongguoduanju.com/')
     assert.equal(LOGIN_READY_COOKIE, 'sessionid')
     assert.equal(APP_HOST_B, 'https://api5-normal-sinfonlineb.fqnovel.com')

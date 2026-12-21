@@ -20,7 +20,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 - 协议加密原语只用宿主注入的同步 `window.vbox.crypto`（经 `src/protocol/crypto.ts` 门面）：`Buffer`、哈希、AES-CBC、gzip、随机数、base64/hex、`parseExactJSON`。`src/` 中禁止再引入 `buffer` / `@noble/*` / `fflate`；它们仅可作为 `tests/node-host-crypto.ts` 的测试依赖。
 - 使用 `crypto` 能力前先用 `vbox.supports('crypto')` / `vbox.crypto` 判空；缺失时禁用解析并提示升级 VBox，不得静默退回 bundler 内加密库。
 - 不读取、写入或伪造 Cookie / 令牌 / 密码（仅由宿主 `vbox.auth` 管理隔离 Cookie 容器并按清单受控桥接），不绕过登录、验证码、风控、DRM 或付费墙；匿名设备注册仅用于普通匿名解析。
-- 下载只用 `vbox.download`；存储只用 `vbox.storage`（键 `hongguo.state.v1`，只保存视频 ID、模式、清晰度摘要等非敏感元数据，不保存播放地址或密钥）。
+- 下载只用 `vbox.download`；存储只用 `vbox.storage`（`hongguo.state.v1` 只保存视频 ID、模式、清晰度摘要等非敏感元数据，不保存播放地址或密钥；`hongguo.identity.v1` 只保存匿名设备注册返回的 `deviceID` / `installID` / `cdid` / `egdi` 以跨会话复用身份，不保存任何 Cookie、登录令牌、播放地址或密钥）。
 - 宿主 SDK 已提供的 `media.image` / `media.stream`、`auth.openLogin/status/logout` 与清单 `auth.cookieBridge`、以及播放/下载的 CENC `decryptKey` 可直接使用；需要新能力时先在 VBox 宿主 SDK 补全并测试，不在插件中绕过。
 - 不依赖 VBox 内部 CSS / 组件；UI 组件优先使用随包打包的 Element Plus（`src/main.ts` 引入 `element-plus/dist/index.css`，插件在 `:root` 用 VBox token 映射 `--el-*`），图标用自建内联 SVG（`src/components/AppIcon.vue`）；所有样式只用 VBox 主题 token（`--surface-*`、`--text-*`、`--accent*`、`--fs-*`、`--radius-*` 等），页面根节点保持透明，不使用远程字体 / CDN。
 - 清单权限最小化：`net`、`media`、`player`、`download`、`storage`、`auth`（`media`/`auth` 供后续页面与登录使用，不调用未使用的能力）；`net` 逐主机列出，禁止裸 `*` 宽泛通配，CDN 仅用必要的子域通配并写明理由。
@@ -34,7 +34,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 
 ```powershell
 npm install
-npm test                    # 离线单测（经 Node 侧 vbox.crypto 注入；协议 20 项 + 适配/历史 9 项 + API 契约 10 项 + 推荐 6 项 + 搜索/详情 7 项 + 账号 5 项 + 观看历史 4 项 + 评论/弹幕 5 项，共 66 项，不访问网络）
+npm test                    # 离线单测（经 Node 侧 vbox.crypto 注入；协议 23 项 + 适配/历史 9 项 + API 契约 10 项 + 推荐 6 项 + 搜索/详情 7 项 + 账号 5 项 + 观看历史 4 项 + 评论/弹幕 5 项，共 69 项，不访问网络）
 npm run build               # vue-tsc 类型检查 + Vite 构建到 dist/
 node tests/audit-dist.mjs   # 构建产物安全审计（禁用 API / 远程资源 / 绝对路径 / source map）
 npm run package             # 生成仅含 plugin.json + dist/ 的 hongguo-vbox-1.0.0.vboxpkg

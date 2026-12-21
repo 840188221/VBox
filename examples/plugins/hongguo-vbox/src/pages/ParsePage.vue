@@ -4,6 +4,7 @@ import { ElButton, ElInput, ElOption, ElSelect } from 'element-plus'
 import AppIcon from '../components/AppIcon.vue'
 import type { PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
+import { getRecommendIdentity } from '../services/recommend'
 import { createVboxHttp, getVbox } from '../vbox-client'
 import {
   DEFAULT_PREFS,
@@ -92,8 +93,11 @@ const caps = {
   storage: available && supports('storage'),
 }
 
+const parseHttp = vbox && caps.net ? createVboxHttp(vbox) : null
 const resolver: Resolver | null =
-  vbox && caps.net && caps.crypto ? createResolver(createVboxHttp(vbox)) : null
+  parseHttp && caps.crypto
+    ? createResolver(parseHttp, { identity: () => getRecommendIdentity(parseHttp) })
+    : null
 
 function toast(message: string, type: VBoxToastType = 'info'): void {
   const host = vbox

@@ -92,6 +92,20 @@ export function safeImageUrl(raw: unknown): string {
   try {
     const parsed = new URL(value)
     if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return ''
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+    const path = parsed.pathname || ''
+    const isKnownHost = /(^|\.)(fqnovelpic\.com|byteimg\.com)$/.test(host)
+    const isNovelPic =
+      isKnownHost && path.startsWith('/novel-pic/') && path.includes('~')
+    const isHeic = /\.heic$/i.test(path)
+    const isSignedReadingHost = /-reading-sign\.fqnovelpic\.com$/.test(host)
+    // Hongguo covers are often signed HEIC URLs that Chromium cannot decode.
+    // Rewrite /novel-pic/ objects to the public JPEG variant; other HEIC URLs
+    // are dropped rather than handed to the host image proxy.
+    if (isNovelPic && (isHeic || isSignedReadingHost)) {
+      return `https://p3-novel.byteimg.com${path.split('~', 1)[0]}~tplv-shrink:640:0.image`
+    }
+    if (isHeic) return ''
     return parsed.toString()
   } catch {
     return ''

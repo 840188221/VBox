@@ -42,6 +42,7 @@ import { likeComment, loadComments, publishComment } from '../services/comments'
 import { loadDanmakuWindow, sendDanmaku } from '../services/danmaku'
 import { loadVideoDetail } from '../services/detail'
 import { uploadProgress } from '../services/history-sync'
+import { getRecommendIdentity } from '../services/recommend'
 import { createVboxHttp, getVbox } from '../vbox-client'
 
 const props = withDefaults(
@@ -84,7 +85,10 @@ const caps = {
   auth: available && supports('auth.login') && !!vbox?.auth,
 }
 const http: HttpFn | null = vbox && caps.net ? createVboxHttp(vbox) : null
-const resolver: Resolver | null = http && caps.crypto ? createResolver(http) : null
+const resolver: Resolver | null =
+  http && caps.crypto
+    ? createResolver(http, { identity: () => getRecommendIdentity(http) })
+    : null
 
 const detail = ref<VideoDetail | null>(null)
 const loading = ref(false)
