@@ -34,7 +34,7 @@ VBox 宿主把插件作为静态 HTML 应用运行在沙箱 iframe（`sandbox="a
 
 ```powershell
 npm install
-npm test                    # 离线单测（经 Node 侧 vbox.crypto 注入；协议 20 项 + 适配/历史 9 项 + API 契约 10 项 + 推荐签名/服务 6 项 + 搜索/详情 7 项，共 52 项，不访问网络）
+npm test                    # 离线单测（经 Node 侧 vbox.crypto 注入；协议 20 项 + 适配/历史 9 项 + API 契约 10 项 + 推荐 6 项 + 搜索/详情 7 项 + 账号 5 项，共 57 项，不访问网络）
 npm run build               # vue-tsc 类型检查 + Vite 构建到 dist/
 node tests/audit-dist.mjs   # 构建产物安全审计（禁用 API / 远程资源 / 绝对路径 / source map）
 npm run package             # 生成仅含 plugin.json + dist/ 的 hongguo-vbox-1.0.0.vboxpkg
@@ -45,10 +45,10 @@ npx tsx tests/live-probe.ts # 可选：真实上游接口探活，会访问公�
 
 - `src/protocol/`：协议端口（签名、推荐 / 通用 App 签名 `recommend-sign.ts`、设备注册、模型解析、降级编排）；不直接操作 DOM，网络与加密原语分别经注入的 `HttpFn` 与 `host-crypto.ts` 读取宿主能力。
 - `src/api/`：业务接口契约层（首页推荐 / 续刷、搜索、详情、账号、历史、收藏 / 点赞、评论 / 弹幕与写操作）；只构造请求描述与归一化解析，不直接发请求。
-- `src/services/`：`recommend.ts`（首页推荐编排）、`search.ts` / `detail.ts`（M2 搜索与剧集详情：签名请求、未签名回退、分页游标）、`app-response.ts`（响应校验与友好错误）。
+- `src/services/`：`recommend.ts`（首页推荐编排）、`search.ts` / `detail.ts`（M2 搜索与剧集详情：签名请求、未签名回退、分页游标）、`account.ts`（M3 账号资料 / 统计、收藏、点赞与写操作）、`app-response.ts`（响应校验与友好错误）。
 - `src/vbox-client.ts`：`window.vbox.net.request` → 协议层 `HttpFn` 适配器与错误码映射；`Buffer` 来自 `src/protocol/crypto.ts` 的宿主 SDK 门面。
-- `src/App.vue`：应用壳（hash 路由、顶部品牌与导航、窄屏底部固定导航、页面切换与 `hashchange` 清理）；`src/pages/` 为首页推荐 / 搜索 / 剧集详情 / 解析 / 历史 / 我的占位页；`src/components/` 为 `AppIcon` 内联 SVG 与 `MediaCover` 图片代理组件。
+- `src/App.vue`：应用壳（hash 路由、顶部品牌与导航、窄屏底部固定导航、页面切换与 `hashchange` 清理）；`src/pages/` 为首页推荐 / 搜索 / 剧集详情 / 解析 / 历史 / 我的（宿主登录与收藏点赞）；`src/components/` 为 `AppIcon` 内联 SVG 与 `MediaCover` 图片代理组件。
 - `src/styles.css` / `src/history.ts` / `src/format.ts`：VBox 主题 token 样式（含 Element Plus 变量映射）、历史与展示辅助。
 - `src/vbox-api.d.ts`：VBox SDK 类型声明（不可在此文件臆造 API）。
-- `tests/`：离线协议 / API 契约 / 推荐 / 搜索与详情服务测试、`node-host-crypto.ts`（Node 侧 `vbox.crypto` 测试实现）、fixture（含 `fixtures/api/`）、可选真实探活、dist 审计脚本；不会进入 `.vboxpkg`。
+- `tests/`：离线协议 / API 契约 / 推荐 / 搜索与详情 / 账号服务测试、`node-host-crypto.ts`（Node 侧 `vbox.crypto` 测试实现）、fixture（含 `fixtures/api/`）、可选真实探活、dist 审计脚本；不会进入 `.vboxpkg`。
 - `plugin.json`：VBox 插件清单；`.vboxpkg` 根目录同时包含它和 `dist/`。

@@ -11,8 +11,9 @@ const props = withDefaults(
     src?: string
     alt: string
     ratio?: string
+    icon?: string
   }>(),
-  { src: '', ratio: '2 / 3' },
+  { src: '', ratio: '2 / 3', icon: 'film' },
 )
 
 const CACHE_LIMIT = 160
@@ -111,7 +112,7 @@ onBeforeUnmount(() => {
       @error="onError"
     />
     <div v-else class="media-cover-fallback" role="img" :aria-label="alt">
-      <AppIcon name="film" :size="30" />
+      <AppIcon :name="icon" :size="30" />
     </div>
     <span v-if="resolvedUrl && !loaded" class="media-cover-shimmer" aria-hidden="true"></span>
   </div>

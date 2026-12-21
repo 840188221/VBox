@@ -27,6 +27,12 @@ import {
 } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
 import { createResolver, type Resolver } from '../protocol/resolver'
+import {
+  loadFavoriteIds,
+  loadLikes,
+  setFavorite,
+  setSeriesLike,
+} from '../services/account'
 import { friendlyServiceError } from '../services/app-response'
 import { loadVideoDetail } from '../services/detail'
 import { createVboxHttp, getVbox } from '../vbox-client'
@@ -67,6 +73,7 @@ const caps = {
   crypto: available && !!vbox?.crypto && supports('crypto'),
   player: available && (supports('player.overlay') || supports('player.embed')),
   embed: available && supports('player.embed'),
+  auth: available && supports('auth.login') && !!vbox?.auth,
 }
 const http: HttpFn | null = vbox && caps.net ? createVboxHttp(vbox) : null
 const resolver: Resolver | null = http && caps.crypto ? createResolver(http) : null
@@ -86,6 +93,102 @@ const selectedEpisode = computed<Episode | null>(() => {
 let disposed = false
 let loadToken = 0
 
+/* ---------------- auth reactions (favorite / like) ---------------- */
+
+const authChecked = ref(false)
+const loggedIn = ref(false)
+const favorited = ref(false)
+const liked = ref(false)
+const favoriteBusy = ref(false)
+const likeBusy = ref(false)
+
+function resetReactionState(): void {
+  authChecked.value = false
+  loggedIn.value = false
+  favorited.value = false
+  liked.value = false
+}
+
+async function refreshReactionState(): Promise<void> {
+  const host = vbox
+  const client = http
+  if (!host || !caps.auth || !client || !caps.crypto) {
+    authChecked.value = true
+    return
+  }
+  try {
+    const status = await host.auth.status()
+    if (disposed) return
+    loggedIn.value = !!status?.loggedIn
+  } catch {
+    if (disposed) return
+    loggedIn.value = false
+  }
+  authChecked.value = true
+  const id = seriesId.value
+  if (!loggedIn.value || !validId.value) {
+    favorited.value = false
+    liked.value = false
+    return
+  }
+  const now = Date.now()
+  const [favResult, likeResult] = await Promise.allSettled([
+    loadFavoriteIds(client, now),
+    loadLikes(client, 0, 50, now),
+  ])
+  if (disposed || id !== seriesId.value) return
+  if (favResult.status === 'fulfilled') favorited.value = favResult.value.has(id)
+  if (likeResult.status === 'fulfilled') {
+    liked.value = likeResult.value.items.some((item) => item.id === id)
+  }
+}
+
+function goMine(): void {
+  disposePlaybackSync()
+  if (typeof location !== 'undefined') location.hash = '#/mine'
+}
+
+async function toggleFavorite(): Promise<void> {
+  const client = http
+  const id = seriesId.value
+  if (!client || !caps.crypto || !loggedIn.value || favoriteBusy.value) return
+  favoriteBusy.value = true
+  try {
+    const next = !favorited.value
+    await setFavorite(client, id, next, Date.now())
+    if (disposed) return
+    favorited.value = next
+    toast(next ? '已收藏该剧' : '已取消收藏', 'success')
+  } catch (failure) {
+    if (!disposed) {
+      toast(`收藏操作失败：${friendlyServiceError(failure, '请稍后重试')}`, 'error')
+    }
+  } finally {
+    if (!disposed) favoriteBusy.value = false
+  }
+}
+
+async function toggleLike(): Promise<void> {
+  const client = http
+  const id = seriesId.value
+  if (!client || !caps.crypto || !loggedIn.value || likeBusy.value) return
+  likeBusy.value = true
+  try {
+    const next = !liked.value
+    const videoId = selectedEpisode.value?.vid || ''
+    await setSeriesLike(client, { seriesId: id, videoId: videoId || undefined, liked: next }, Date.now())
+    if (disposed) return
+    liked.value = next
+    toast(next ? '已点赞该剧' : '已取消点赞', 'success')
+  } catch (failure) {
+    if (!disposed) {
+      toast(`点赞操作失败：${friendlyServiceError(failure, '请稍后重试')}`, 'error')
+    }
+  } finally {
+    if (!disposed) likeBusy.value = false
+  }
+}
+
 function resetDetail(): void {
   detail.value = null
   loaded.value = false
@@ -104,6 +207,7 @@ async function loadDetail(): Promise<void> {
   loaded.value = false
   error.value = ''
   selectedIndex.value = 0
+  resetReactionState()
   if (!validId.value) {
     error.value = '剧集编号无效，无法加载剧集详情。'
     loaded.value = true
@@ -123,6 +227,7 @@ async function loadDetail(): Promise<void> {
     const match = wanted ? result.detail.episodes.findIndex((ep) => ep.vid === wanted) : -1
     selectedIndex.value = match >= 0 ? match : 0
     loaded.value = true
+    void refreshReactionState()
   } catch (failure) {
     if (disposed || token !== loadToken) return
     resetDetail()
@@ -594,6 +699,34 @@ onBeforeUnmount(() => {
             <p v-if="detail.categories.length" class="meta">
               类型：{{ detail.categories.join(' · ') }}
             </p>
+            <div v-if="caps.auth && authChecked" class="detail-reactions">
+              <template v-if="loggedIn">
+                <ElButton
+                  size="small"
+                  :type="favorited ? 'primary' : 'default'"
+                  :plain="!favorited"
+                  :loading="favoriteBusy"
+                  @click="toggleFavorite"
+                >
+                  <AppIcon name="bookmark" :size="15" />
+                  <span>{{ favorited ? '已收藏' : '收藏' }}</span>
+                </ElButton>
+                <ElButton
+                  size="small"
+                  :type="liked ? 'primary' : 'default'"
+                  :plain="!liked"
+                  :loading="likeBusy"
+                  @click="toggleLike"
+                >
+                  <AppIcon name="heart" :size="15" />
+                  <span>{{ liked ? '已点赞' : '点赞' }}</span>
+                </ElButton>
+              </template>
+              <ElButton v-else size="small" @click="goMine">
+                <AppIcon name="user" :size="15" />
+                <span>登录后可收藏与点赞</span>
+              </ElButton>
+            </div>
             <p class="body-text detail-desc">{{ detail.series.description || '暂无剧情简介。' }}</p>
             <div v-if="detail.celebrities.length" class="detail-celebs" aria-label="演职人员">
               <div
