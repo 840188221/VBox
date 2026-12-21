@@ -22,6 +22,15 @@ export function formatTime(timestamp: number): string {
   )
 }
 
+export function formatCount(value: number): string {
+  const count = Number(value)
+  if (!Number.isFinite(count) || count <= 0) return '0'
+  const compact = (n: number): string => n.toFixed(1).replace(/\.0$/, '')
+  if (count >= 100_000_000) return `${compact(count / 100_000_000)}亿`
+  if (count >= 10_000) return `${compact(count / 10_000)}万`
+  return String(Math.floor(count))
+}
+
 export function codecLabel(codec: string): string {
   const value = (codec || '').trim()
   const lower = value.toLowerCase()

@@ -32,7 +32,35 @@ export function signRecommendation(
   stamp: number,
   random: RandomSource = randomBytes,
 ): SignedRecommendRequest {
-  const values: Record<string, string | number> = {}
+  return buildSignedRequest(base, identity, params, Buffer.alloc(0), stamp, random)
+}
+
+/**
+ * Generic signed App request (search / detail / other business endpoints).
+ * Uses the same registered identity profile and PureSign headers as the
+ * official App client; POST bodies additionally carry X-SS-STUB/Content-Type.
+ */
+export function signAppRequest(
+  base: string,
+  identity: OfficialIdentity,
+  params: Record<string, string | number | undefined | null>,
+  body: Uint8Array | string = '',
+  stamp = Date.now(),
+  random: RandomSource = randomBytes,
+): SignedRecommendRequest {
+  const bytes = typeof body === 'string' ? Buffer.from(body) : body
+  return buildSignedRequest(base, identity, params, bytes, stamp, random)
+}
+
+function buildSignedRequest(
+  base: string,
+  identity: OfficialIdentity,
+  params: Record<string, string | number | undefined | null>,
+  bodyBytes: Uint8Array,
+  stamp: number,
+  random: RandomSource,
+): SignedRecommendRequest {
+  const values: Record<string, string | number | undefined> = {}
   const baseQuery = identityBaseQuery(identity)
   for (const [key, value] of Object.entries(baseQuery)) values[key] = value
   values.cdid = identity.cdid
@@ -47,7 +75,7 @@ export function signRecommendation(
 
   const signed = sign(
     values,
-    Buffer.alloc(0),
+    bodyBytes,
     stamp,
     identity.deviceID,
     RECOMMEND_VERSION_NAME,
@@ -65,5 +93,6 @@ export function signRecommendation(
     'sdk-version': '2',
     'x-xs-from-web': '0',
   }
+  if (bodyBytes.length > 0) headers['Content-Type'] = 'application/json; charset=utf-8'
   return { url: `${base}?${signed.query}`, headers }
 }
