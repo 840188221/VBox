@@ -6,6 +6,7 @@ import { ArrowLeftIcon } from '@solar-icons/vue/linear/arrow-left'
 import { ArrowRightIcon } from '@solar-icons/vue/linear/arrow-right'
 import { BookmarkIcon } from '@solar-icons/vue/linear/bookmark'
 import { ChatRoundLineIcon } from '@solar-icons/vue/linear/chat-round-line'
+import { ChatDotsIcon } from '@solar-icons/vue/linear/chat-dots'
 import { CheckCircleIcon } from '@solar-icons/vue/linear/check-circle'
 import { ClapperboardIcon } from '@solar-icons/vue/linear/clapperboard'
 import { CloseIcon } from '@solar-icons/vue/linear/close'
@@ -66,6 +67,7 @@ const ICONS = {
   check: CheckCircleIcon,
   close: CloseIcon,
   message: ChatRoundLineIcon,
+  danmaku: ChatDotsIcon,
   more: MenuDotsIcon,
   volume: VolumeLoudIcon,
   mute: VolumeCrossIcon,

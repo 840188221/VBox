@@ -6,7 +6,7 @@ import AppIcon from '../AppIcon.vue'
 defineProps<{
   liked: boolean
   favorited: boolean
-  muted: boolean
+  danmakuEnabled: boolean
   likeBusy?: boolean
   favoriteBusy?: boolean
 }>()
@@ -15,7 +15,7 @@ const emit = defineEmits<{
   (e: 'like'): void
   (e: 'favorite'): void
   (e: 'comment'): void
-  (e: 'mute'): void
+  (e: 'danmaku'): void
 }>()
 </script>
 
@@ -53,14 +53,14 @@ const emit = defineEmits<{
     <button
       type="button"
       class="hg-rail-btn"
-      :class="{ 'is-muted': muted }"
-      :aria-label="muted ? '取消静音' : '静音'"
-      @click="emit('mute')"
+      :class="{ 'is-active': danmakuEnabled }"
+      :aria-pressed="danmakuEnabled"
+      :aria-label="danmakuEnabled ? '关闭弹幕' : '开启弹幕'"
+      @click="emit('danmaku')"
     >
-      <span class="hg-rail-icon">
-        <AppIcon :name="muted ? 'mute' : 'volume'" :size="19" />
-      </span>
-      <span class="hg-rail-label">{{ muted ? '已静音' : '声音' }}</span>
+      <span class="hg-rail-icon"><AppIcon name="danmaku" :size="19" /></span>
+      <span class="hg-rail-label">弹幕</span>
     </button>
+
   </aside>
 </template>

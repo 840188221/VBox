@@ -509,8 +509,47 @@ export function createResolver(http: HttpFn, config: ResolverOptions = {}): Reso
           throw e
         }
       }
-      const out = await next(0)
-      return { options: out }
+      const finalizeOptions = (list: PlaybackOption[]): PlaybackOption[] => {
+        const sorted = list.slice().sort((a, b) => {
+          const aH264 = /^(h264|avc1?)$/i.test(a.Codec) ? 1 : 0
+          const bH264 = /^(h264|avc1?)$/i.test(b.Codec) ? 1 : 0
+          if (aH264 !== bH264) return bH264 - aH264
+          return (b.Height || 0) - (a.Height || 0)
+        })
+        const seen = new Set<string>()
+        const out: PlaybackOption[] = []
+        for (const option of sorted) {
+          const key = option.Quality || `${option.Width}x${option.Height}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          out.push(option)
+        }
+        return out
+      }
+      const out = finalizeOptions(await next(0))
+      if (out.length >= 2) return { options: out }
+      // video_tab 偶尔只返回默认清晰度；再用 App 播放接口补齐其它档位。
+      const merged = out.slice()
+      const seen = new Set(
+        merged.map((o) => o.Quality || `${o.Width}x${o.Height}`),
+      )
+      const extras = [mobileV5, legacy]
+      for (const source of extras) {
+        if (merged.length >= 4) break
+        providerDeadline = Date.now() + 8000
+        try {
+          const more = await source(request)
+          for (const option of more) {
+            const key = option.Quality || `${option.Width}x${option.Height}`
+            if (seen.has(key)) continue
+            seen.add(key)
+            merged.push(option)
+          }
+        } catch {
+          // 补充清晰度失败不影响已有可用线路
+        }
+      }
+      return { options: finalizeOptions(merged) }
     } catch (e) {
       const pe = (e || {}) as ProtocolFailure
       const code = pe.code && /^[A-Z0-9_]{1,64}$/.test(pe.code) ? pe.code : 'RESOLVER_SCRIPT_FAILED'

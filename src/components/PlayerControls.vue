@@ -49,6 +49,14 @@ const props = withDefaults(
     loop?: boolean
     /** 弹幕开关状态 */
     danmaku?: boolean
+    /** 点击弹幕按钮打开宿主原版弹幕设置弹层 */
+    danmakuSettings?: boolean
+    danmakuOpacity?: number
+    danmakuSpeed?: number
+    danmakuFontSize?: number
+    danmakuArea?: 'half' | 'most' | 'full'
+    /** 迷你进度条开关状态 */
+    miniProgress?: boolean
     /** 当前线路的选集；空数组时「选集」按钮置灰 */
     episodes?: Episode[]
     /** 当前集在线路内的下标（-1 = 未选中） */
@@ -90,6 +98,12 @@ const props = withDefaults(
     disabled: false,
     loop: false,
     danmaku: false,
+    danmakuSettings: false,
+    danmakuOpacity: 0.9,
+    danmakuSpeed: 150,
+    danmakuFontSize: 16,
+    danmakuArea: 'most',
+    miniProgress: false,
     episodes: () => [],
     activeEpisode: -1,
     subtitleTracks: () => [],
@@ -118,6 +132,11 @@ const emit = defineEmits<{
   (e: 'select-episode', index: number): void
   (e: 'toggle-loop'): void
   (e: 'toggle-danmaku'): void
+  (e: 'set-danmaku-opacity', value: number): void
+  (e: 'set-danmaku-speed', value: number): void
+  (e: 'set-danmaku-font-size', value: number): void
+  (e: 'set-danmaku-area', value: 'half' | 'most' | 'full'): void
+  (e: 'toggle-mini-progress'): void
   (e: 'select-quality', id: string): void
   (e: 'select-subtitle', id: string): void
   (e: 'load-subtitle'): void
@@ -345,6 +364,23 @@ const enhanceOpen = ref(false)
 const rateOpen = ref(false)
 const volumeOpen = ref(false)
 const downloadOpen = ref(false)
+const danmakuOpen = ref(false)
+
+function sliderNumber(value: number | number[]): number {
+  return Array.isArray(value) ? Number(value[0]) || 0 : Number(value) || 0
+}
+
+function onDanmakuOpacity(value: number | number[]): void {
+  emit('set-danmaku-opacity', Math.min(1, Math.max(0.1, sliderNumber(value) / 100)))
+}
+
+function onDanmakuSpeed(value: number | number[]): void {
+  emit('set-danmaku-speed', Math.min(320, Math.max(60, Math.round(sliderNumber(value)))))
+}
+
+function onDanmakuFontSize(value: number | number[]): void {
+  emit('set-danmaku-font-size', Math.min(30, Math.max(12, Math.round(sliderNumber(value)))))
+}
 
 /** 退出窄屏时收起「更多」 */
 watch(compact, (isCompact) => {
@@ -999,9 +1035,120 @@ function episodeText(episode: Episode, index: number): string {
           </div>
         </el-popover>
 
-        <!-- 弹幕开关 -->
+        <!-- 弹幕设置（插件开启 danmakuSettings 时复用宿主 PlayerControls 弹层样式） -->
+        <el-popover
+          v-if="hasButton('danmaku') && danmakuSettings && !isRightCollapsed('danmaku')"
+          v-model:visible="danmakuOpen"
+          placement="top"
+          :width="268"
+          trigger="click"
+          :popper-style="POPOVER_STYLE"
+          :show-arrow="false"
+          popper-class="player-popover"
+        >
+          <template #reference>
+            <button
+              type="button"
+              class="pc-btn"
+              :class="{ 'is-active': danmaku || danmakuOpen }"
+              :disabled="disabled"
+              :aria-pressed="danmaku"
+              aria-label="弹幕设置"
+              title="弹幕设置"
+            >
+              <SolarIcon
+                name="chat-round-line"
+                :size="18"
+                :weight="danmaku ? 'line-duotone' : 'linear'"
+              />
+            </button>
+          </template>
+          <div class="pop-head">
+            <span>弹幕设置</span>
+            <span class="pop-count">{{ danmaku ? '已开启' : '已关闭' }}</span>
+          </div>
+          <div class="danmaku-settings">
+            <div class="danmaku-setting-row">
+              <span>显示弹幕</span>
+              <el-switch
+                :model-value="danmaku"
+                size="small"
+                :disabled="disabled"
+                aria-label="显示弹幕"
+                @update:model-value="emit('toggle-danmaku')"
+              />
+            </div>
+            <div class="danmaku-setting-row">
+              <span>显示区域</span>
+              <div class="danmaku-area-segments" role="group" aria-label="弹幕显示区域">
+                <button
+                  v-for="option in [
+                    { id: 'half', label: '上半屏' },
+                    { id: 'most', label: '上 2/3' },
+                    { id: 'full', label: '全屏' },
+                  ]"
+                  :key="option.id"
+                  type="button"
+                  class="danmaku-area-segment"
+                  :class="{ 'is-current': danmakuArea === option.id }"
+                  :aria-pressed="danmakuArea === option.id"
+                  @click="emit('set-danmaku-area', option.id as 'half' | 'most' | 'full')"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+            <label class="danmaku-setting-slider">
+              <span class="danmaku-setting-label">
+                不透明度
+                <em>{{ Math.round(danmakuOpacity * 100) }}%</em>
+              </span>
+              <el-slider
+                :model-value="Math.round(danmakuOpacity * 100)"
+                :min="10"
+                :max="100"
+                :step="1"
+                :show-tooltip="false"
+                :disabled="disabled"
+                @update:model-value="onDanmakuOpacity"
+              />
+            </label>
+            <label class="danmaku-setting-slider">
+              <span class="danmaku-setting-label">
+                滚动速度
+                <em>{{ danmakuSpeed }} px/s</em>
+              </span>
+              <el-slider
+                :model-value="danmakuSpeed"
+                :min="60"
+                :max="320"
+                :step="10"
+                :show-tooltip="false"
+                :disabled="disabled"
+                @update:model-value="onDanmakuSpeed"
+              />
+            </label>
+            <label class="danmaku-setting-slider">
+              <span class="danmaku-setting-label">
+                字号
+                <em>{{ danmakuFontSize }} px</em>
+              </span>
+              <el-slider
+                :model-value="danmakuFontSize"
+                :min="12"
+                :max="30"
+                :step="1"
+                :show-tooltip="false"
+                :disabled="disabled"
+                @update:model-value="onDanmakuFontSize"
+              />
+            </label>
+          </div>
+        </el-popover>
+
+        <!-- 弹幕开关（默认普通模式） -->
         <button
-          v-if="hasButton('danmaku') && !isRightCollapsed('danmaku')"
+          v-else-if="hasButton('danmaku') && !isRightCollapsed('danmaku')"
           type="button"
           class="pc-btn"
           :class="{ 'is-active': danmaku }"
@@ -1014,6 +1161,25 @@ function episodeText(episode: Episode, index: number): string {
             name="chat-round-line"
             :size="18"
             :weight="danmaku ? 'line-duotone' : 'linear'"
+          />
+        </button>
+
+        <!-- 迷你进度条开关（仅插件显式声明时显示） -->
+        <button
+          v-if="buttons?.includes('mini-progress')"
+          type="button"
+          class="pc-btn mini-progress-btn"
+          :class="{ 'is-active': miniProgress }"
+          :disabled="disabled"
+          :aria-pressed="miniProgress"
+          aria-label="迷你进度条"
+          title="迷你进度条"
+          @click="emit('toggle-mini-progress')"
+        >
+          <SolarIcon
+            name="panel-bottom"
+            :size="18"
+            :weight="miniProgress ? 'line-duotone' : 'linear'"
           />
         </button>
 
@@ -1670,6 +1836,8 @@ function episodeText(episode: Episode, index: number): string {
   opacity: 0.55;
 }
 
+
+
 .row {
   display: flex;
   align-items: center;
@@ -2200,6 +2368,90 @@ function episodeText(episode: Episode, index: number): string {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.danmaku-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 2px 4px;
+}
+
+.danmaku-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 12px;
+}
+
+.danmaku-area-segments {
+  display: inline-grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.danmaku-area-segment {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.danmaku-area-segment:hover {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.danmaku-area-segment.is-current {
+  background: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.12));
+  color: #fff;
+  font-weight: 600;
+}
+
+.danmaku-setting-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.danmaku-setting-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: rgba(255, 255, 255, 0.66);
+  font-size: 11px;
+}
+
+.danmaku-setting-label em {
+  color: rgba(255, 255, 255, 0.86);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.danmaku-setting-slider :deep(.el-slider) {
+  --el-slider-height: 4px;
+  --el-slider-button-size: 12px;
+  margin: 0 4px;
+}
+
+.danmaku-setting-slider :deep(.el-slider__bar) {
+  background: var(--accent);
+}
+
+.danmaku-setting-slider :deep(.el-slider__button) {
+  border-color: #fff;
+  background: var(--accent);
 }
 
 .more-volume {

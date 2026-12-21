@@ -408,8 +408,8 @@ export function pluginSetPreset(pluginId: string, preset: string) {
 }
 
 /** 设置插件会话附加的滤镜包（不影响 VBox 全局滤镜配置） */
-export function pluginSetSessionFilters(ids: string[]) {
-  return invoke<void>('plugin_set_session_filters', { ids })
+export function pluginSetSessionFilters(ids: string[], presets?: Record<string, string>) {
+  return invoke<void>('plugin_set_session_filters', { ids, presets: presets ?? {} })
 }
 
 /** 清空插件会话附加的滤镜包 */
@@ -594,6 +594,10 @@ export function playerSetRect(rect: { x: number; y: number; width: number; heigh
     width: rect.width,
     height: rect.height,
   })
+}
+// 预加载 CENC 加密播放源：后台下载到共享缓存，不打断当前播放
+export function playerPrefetch(url: string, headers?: Record<string, string>, decryptKey?: string) {
+  return invoke<boolean>('player_prefetch_media', { url, headers, decryptKey })
 }
 // 设置原生画面填充方式：contain（完整显示）/ cover（铺满并裁切）
 export function playerSetFit(fit: 'contain' | 'cover') {

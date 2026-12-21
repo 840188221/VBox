@@ -311,89 +311,87 @@ onMounted(() => {
         </header>
 
         <div class="plugin-list-box">
-          <el-scrollbar class="plugin-scroll" max-height="300px">
-            <ul v-if="group.plugins.length" class="plugin-list">
-              <li v-for="plugin in group.plugins" :key="plugin.id" class="plugin-row">
-                <div class="plugin-main">
-                  <div class="plugin-head">
-                    <span class="plugin-name">{{ plugin.name || plugin.id }}</span>
-                    <span v-if="plugin.bundled" class="plugin-badge">内置</span>
-                    <span v-if="purposeLabel(plugin)" class="plugin-badge">
-                      {{ purposeLabel(plugin) }}
-                    </span>
-                    <button
-                      v-if="plugin.homepage"
-                      type="button"
-                      class="plugin-home"
-                      :title="plugin.homepage"
-                      @click="openHomepage(plugin)"
-                    >
-                      <SolarIcon name="square-arrow-right-up" :size="12" />
-                      项目地址
-                    </button>
-                    <span class="plugin-status" :class="statusClass(plugin)">
-                      <span class="plugin-status-dot" />
-                      {{ statusLabel(plugin) }}
-                    </span>
-                  </div>
-                  <p class="plugin-meta">{{ metaText(plugin) }}</p>
-                  <p v-if="plugin.description" class="plugin-desc">{{ plugin.description }}</p>
-                  <p v-if="plugin.error" class="plugin-error">{{ plugin.error }}</p>
-
-                  <div v-if="plugin.shaders.length > 1" class="plugin-preset">
-                    <span class="plugin-preset-label">着色器预设</span>
-                    <el-select
-                      :model-value="plugin.preset || ''"
-                      class="plugin-preset-select"
-                      :disabled="!!busy"
-                      aria-label="着色器预设"
-                      @change="
-                        (value: string | number | boolean | undefined) =>
-                          onPreset(plugin, String(value ?? ''))
-                      "
-                    >
-                      <el-option
-                        v-for="option in PRESET_OPTIONS(plugin)"
-                        :key="option.value"
-                        :label="option.label"
-                        :value="option.value"
-                      />
-                    </el-select>
-                  </div>
+          <ul v-if="group.plugins.length" class="plugin-list">
+            <li v-for="plugin in group.plugins" :key="plugin.id" class="plugin-row">
+              <div class="plugin-main">
+                <div class="plugin-head">
+                  <span class="plugin-name">{{ plugin.name || plugin.id }}</span>
+                  <span v-if="plugin.bundled" class="plugin-badge">内置</span>
+                  <span v-if="purposeLabel(plugin)" class="plugin-badge">
+                    {{ purposeLabel(plugin) }}
+                  </span>
+                  <button
+                    v-if="plugin.homepage"
+                    type="button"
+                    class="plugin-home"
+                    :title="plugin.homepage"
+                    @click="openHomepage(plugin)"
+                  >
+                    <SolarIcon name="square-arrow-right-up" :size="12" />
+                    项目地址
+                  </button>
+                  <span class="plugin-status" :class="statusClass(plugin)">
+                    <span class="plugin-status-dot" />
+                    {{ statusLabel(plugin) }}
+                  </span>
                 </div>
+                <p class="plugin-meta">{{ metaText(plugin) }}</p>
+                <p v-if="plugin.description" class="plugin-desc">{{ plugin.description }}</p>
+                <p v-if="plugin.error" class="plugin-error">{{ plugin.error }}</p>
 
-                <div class="plugin-side">
-                  <el-switch
-                    :model-value="plugin.enabled"
-                    :disabled="!!busy || plugin.status === 'invalid'"
-                    :aria-label="`启用 ${plugin.name}`"
+                <div v-if="plugin.shaders.length > 1" class="plugin-preset">
+                  <span class="plugin-preset-label">着色器预设</span>
+                  <el-select
+                    :model-value="plugin.preset || ''"
+                    class="plugin-preset-select"
+                    :disabled="!!busy"
+                    aria-label="着色器预设"
                     @change="
-                      (value: string | number | boolean) => onToggle(plugin, Boolean(value))
+                      (value: string | number | boolean | undefined) =>
+                        onPreset(plugin, String(value ?? ''))
                     "
-                  />
-                  <div v-if="canReorderGroup(group) && plugin.enabled" class="plugin-order">
-                    <el-button
-                      text
-                      :disabled="!!busy || !canMoveInGroup(group, plugin, -1)"
-                      @click="moveInGroup(group, plugin, -1)"
-                    >
-                      <template #icon><SolarIcon name="arrow-up" /></template>
-                      上移
-                    </el-button>
-                    <el-button
-                      text
-                      :disabled="!!busy || !canMoveInGroup(group, plugin, 1)"
-                      @click="moveInGroup(group, plugin, 1)"
-                    >
-                      <template #icon><SolarIcon name="arrow-down" /></template>
-                      下移
-                    </el-button>
-                  </div>
+                  >
+                    <el-option
+                      v-for="option in PRESET_OPTIONS(plugin)"
+                      :key="option.value"
+                      :label="option.label"
+                      :value="option.value"
+                    />
+                  </el-select>
                 </div>
-              </li>
-            </ul>
-            <p v-else class="plugin-group-empty">还没有{{ group.title }}滤镜。</p>
-          </el-scrollbar>
+              </div>
+
+              <div class="plugin-side">
+                <el-switch
+                  :model-value="plugin.enabled"
+                  :disabled="!!busy || plugin.status === 'invalid'"
+                  :aria-label="`启用 ${plugin.name}`"
+                  @change="
+                    (value: string | number | boolean) => onToggle(plugin, Boolean(value))
+                  "
+                />
+                <div v-if="canReorderGroup(group) && plugin.enabled" class="plugin-order">
+                  <el-button
+                    text
+                    :disabled="!!busy || !canMoveInGroup(group, plugin, -1)"
+                    @click="moveInGroup(group, plugin, -1)"
+                  >
+                    <template #icon><SolarIcon name="arrow-up" /></template>
+                    上移
+                  </el-button>
+                  <el-button
+                    text
+                    :disabled="!!busy || !canMoveInGroup(group, plugin, 1)"
+                    @click="moveInGroup(group, plugin, 1)"
+                  >
+                    <template #icon><SolarIcon name="arrow-down" /></template>
+                    下移
+                  </el-button>
+                </div>
+              </div>
+            </li>
+          </ul>
+          <p v-else class="plugin-group-empty">还没有{{ group.title }}滤镜。</p>
         </div>
       </section>
     </template>
@@ -431,7 +429,6 @@ onMounted(() => {
   border: 0;
   border-radius: 0;
   background: transparent;
-  overflow: hidden;
 }
 
 .plugin-group-empty {

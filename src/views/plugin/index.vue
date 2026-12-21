@@ -4,6 +4,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as api from '@/api'
 import PlayerPane from '@/components/PlayerPane.vue'
@@ -119,6 +120,7 @@ const pluginPageEl = ref<HTMLElement | null>(null)
 
 const pluginControls = ref<{ id: string; config: PluginPlayerControlsConfig } | null>(null)
 const pluginControlsTick = ref(0)
+const pluginControlsVisible = ref(false)
 const pluginFullscreen = ref(false)
 let controlsSeq = 0
 
@@ -784,12 +786,14 @@ function applyEmbeddedRect(rect: Record<string, unknown> | null): void {
     resetEmbeddedStage()
     return
   }
-  // 完整矩形：决定 mpv 画面尺寸/位置（不裁剪到 iframe/视口，超出部分靠裁切）。
-  const full = { x: fr.left + x, y: fr.top + y, width, height }
+  // 全屏时视频直接铺满整个 iframe/窗口，不再依赖插件页内部上报的旧尺寸
+  const full = pluginFullscreen.value
+    ? { x: fr.left, y: fr.top, width: fr.width, height: fr.height }
+    : { x: fr.left + x, y: fr.top + y, width, height }
   // 可见裁剪矩形：来自 SDK 对 overflow 祖先 + iframe 视口的求交，并再与 iframe 求交。
   const rawClip = asRecord(rect.clip)
   let clip = full
-  if (rawClip) {
+  if (!pluginFullscreen.value && rawClip) {
     const cx = Number(rawClip.x)
     const cy = Number(rawClip.y)
     const cw = Number(rawClip.width)
@@ -1299,6 +1303,7 @@ const PLUGIN_CONTROL_BUTTONS = [
   'intro',
   'outro',
   'danmaku',
+  'mini-progress',
   'enhance',
   'quality',
   'rate',
@@ -1379,6 +1384,33 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
     }
     out.danmaku = raw.danmaku
   }
+  if (has('danmakuSettings')) {
+    if (typeof raw.danmakuSettings !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmakuSettings 必须是布尔值')
+    }
+    out.danmakuSettings = raw.danmakuSettings
+  }
+  if (has('danmakuOpacity')) {
+    out.danmakuOpacity = danmakuNumber(raw.danmakuOpacity, 0.1, 1, 'danmakuOpacity')
+  }
+  if (has('danmakuSpeed')) {
+    out.danmakuSpeed = danmakuNumber(raw.danmakuSpeed, 30, 1000, 'danmakuSpeed')
+  }
+  if (has('danmakuFontSize')) {
+    out.danmakuFontSize = danmakuNumber(raw.danmakuFontSize, 8, 64, 'danmakuFontSize')
+  }
+  if (has('danmakuArea')) {
+    if (raw.danmakuArea !== 'half' && raw.danmakuArea !== 'most' && raw.danmakuArea !== 'full') {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmakuArea 只能是 half / most / full')
+    }
+    out.danmakuArea = raw.danmakuArea
+  }
+  if (has('miniProgress')) {
+    if (typeof raw.miniProgress !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'miniProgress 必须是布尔值')
+    }
+    out.miniProgress = raw.miniProgress
+  }
   for (const key of ['introSec', 'outroSec'] as const) {
     if (!has(key)) continue
     const value = raw[key]
@@ -1417,6 +1449,12 @@ function createPlayerControlsConfig(
     activeQuality: '',
     loop: false,
     danmaku: false,
+    danmakuSettings: false,
+    danmakuOpacity: 0.9,
+    danmakuSpeed: 150,
+    danmakuFontSize: 16,
+    danmakuArea: 'most',
+    miniProgress: false,
     introSec: null,
     outroSec: null,
     hidden: false,
@@ -1497,6 +1535,12 @@ function danmakuNumber(value: unknown, min: number, max: number, label: string):
   return Math.min(max, Math.max(min, num))
 }
 
+function normalizeDanmakuArea(value: unknown, fallback: PluginDanmakuConfig['area']): PluginDanmakuConfig['area'] {
+  if (value === undefined || value === null) return fallback
+  if (value === 'half' || value === 'most' || value === 'full') return value
+  throw rpcError('E_INVALID_ARGUMENT', 'danmaku area 只能是 half / most / full')
+}
+
 function normalizeDanmakuPatch(
   current: PluginDanmakuConfig,
   raw: Record<string, unknown>,
@@ -1529,6 +1573,7 @@ function normalizeDanmakuPatch(
   if (has('speed')) next.speed = danmakuNumber(raw.speed, 30, 1000, 'speed')
   if (has('fontSize')) next.fontSize = danmakuNumber(raw.fontSize, 8, 64, 'fontSize')
   if (has('opacity')) next.opacity = danmakuNumber(raw.opacity, 0, 1, 'opacity')
+  if (has('area')) next.area = normalizeDanmakuArea(raw.area, current.area)
   return next
 }
 
@@ -1543,6 +1588,7 @@ async function handleDanmakuCall(method: string, params: Record<string, unknown>
       speed: raw.speed === undefined ? 150 : danmakuNumber(raw.speed, 30, 1000, 'speed'),
       fontSize: raw.fontSize === undefined ? 16 : danmakuNumber(raw.fontSize, 8, 64, 'fontSize'),
       opacity: raw.opacity === undefined ? 1 : danmakuNumber(raw.opacity, 0, 1, 'opacity'),
+      area: normalizeDanmakuArea(raw.area, 'most'),
       epoch: 1,
     }
     const id = `dm-${++danmakuSeq}`
@@ -1620,9 +1666,69 @@ function sendControlsAction(action: Record<string, unknown>): void {
   sendEvent('player-controls', { controlsId: current.id, action })
 }
 
+let pluginFullscreenTimers: number[] = []
+
+function clearPluginFullscreenTimers(): void {
+  for (const id of pluginFullscreenTimers) window.clearTimeout(id)
+  pluginFullscreenTimers = []
+}
+
+function schedulePluginFullscreenSync(): void {
+  clearPluginFullscreenTimers()
+  const sync = () => refreshEmbeddedRect()
+  sync()
+  for (const delay of [80, 240, 600]) {
+    pluginFullscreenTimers.push(window.setTimeout(sync, delay))
+  }
+}
+
+function sendFullscreenState(): void {
+  if (!sdkReady) return
+  sendEvent('fullscreen', { active: pluginFullscreen.value })
+}
+
+function sendControlsVisible(): void {
+  if (!sdkReady) return
+  sendEvent('controls-visible', { visible: pluginControlsVisible.value })
+}
+
+function onPluginControlsVisible(visible: boolean): void {
+  pluginControlsVisible.value = visible
+  sendControlsVisible()
+}
+
+function applyPluginFullscreenChrome(on: boolean): void {
+  pluginFullscreen.value = on
+  if (on) document.documentElement.setAttribute('data-player-fullscreen', '')
+  else document.documentElement.removeAttribute('data-player-fullscreen')
+  sendFullscreenState()
+  window.requestAnimationFrame(() => {
+    refreshEmbeddedRect()
+    schedulePluginFullscreenSync()
+  })
+  schedulePluginFullscreenSync()
+}
+
+async function syncPluginFullscreen(): Promise<void> {
+  if (!api.isTauri) return
+  try {
+    const active = await getCurrentWindow().isFullscreen()
+    if (active !== pluginFullscreen.value) applyPluginFullscreenChrome(active)
+  } catch {
+    // 窗口 API 不可用时保持现状
+  }
+}
+
 async function togglePluginFullscreen(): Promise<void> {
   const target = pluginPageEl.value
   try {
+    if (api.isTauri) {
+      const win = getCurrentWindow()
+      const next = !(await win.isFullscreen())
+      await win.setFullscreen(next)
+      applyPluginFullscreenChrome(next)
+      return
+    }
     if (document.fullscreenElement) {
       await document.exitFullscreen()
     } else if (target?.requestFullscreen) {
@@ -1634,7 +1740,16 @@ async function togglePluginFullscreen(): Promise<void> {
 }
 
 function onFullscreenChange(): void {
-  pluginFullscreen.value = !!pluginPageEl.value && document.fullscreenElement === pluginPageEl.value
+  if (api.isTauri) return
+  applyPluginFullscreenChrome(
+    !!pluginPageEl.value && document.fullscreenElement === pluginPageEl.value,
+  )
+}
+
+function onPluginWindowResize(): void {
+  refreshEmbeddedRect()
+  if (pluginFullscreen.value) schedulePluginFullscreenSync()
+  if (api.isTauri) void syncPluginFullscreen()
 }
 
 async function handlePluginControlsAction(action: PluginPlayerControlsAction): Promise<void> {
@@ -1690,6 +1805,13 @@ async function handlePluginControlsAction(action: PluginPlayerControlsAction): P
 async function handlePlayerPlay(params: Record<string, unknown>): Promise<unknown> {
   // 同一时刻只允许一路原生播放；串行化 play 请求，后一次调用接管前一次。
   return enqueuePlayerOp(() => startPluginPlay(params))
+}
+
+async function handlePlayerPrefetch(params: Record<string, unknown>): Promise<unknown> {
+  requirePermission('player')
+  const source = normalizePluginSource(asRecord(params.source))
+  const started = await api.playerPrefetch(source.url, buildPlayHeaders(source), source.decryptKey)
+  return { started: Boolean(started) }
 }
 
 async function handlePlayerMount(params: Record<string, unknown>): Promise<unknown> {
@@ -2244,6 +2366,8 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
       return handleMediaStreamRelease(params)
     case 'player.play':
       return handlePlayerPlay(params)
+    case 'player.prefetch':
+      return handlePlayerPrefetch(params)
     case 'player.scroll':
       return handlePlayerScroll(params)
     case 'player.rect':
@@ -2352,6 +2476,8 @@ function onMessage(event: MessageEvent) {
     sdkReady = true
     sendTheme()
     emitPluginTracks()
+    sendFullscreenState()
+    sendControlsVisible()
     return
   }
   if (
@@ -2370,15 +2496,16 @@ function onMessage(event: MessageEvent) {
 }
 
 function onIframeLoad() {
-  // 新文档的 SDK 可能在 load 事件之前就 post 了 ready；这里不要在 load 时把
-  // sdkReady 重置为 false，否则会吞掉后续的轨道/主题事件。
-  pluginControls.value = null
-  pluginControlsTick.value = 0
-  pluginDanmaku.value = null
-  pluginSurface = null
-  pickedFilePaths.clear()
-  clearSessionFilters()
+  // 新文档的 SDK 可能在 load 事件之前就 post 了 ready，甚至已经完成了
+  // player.controls.mount / danmaku.mount；不能在 load 时把它们清掉，
+  // 否则控制条/弹幕会立刻消失（旧文档卸载清理由 SDK 的 pagehide 负责）。
+  // 播放/表面清理只在确实发生过旧文档播放时执行。
   if (embeddedActive || activeHandle) void stopPluginPlayback(true)
+  if (pluginSurface) {
+    pluginSurface = null
+    pickedFilePaths.clear()
+    clearSessionFilters()
+  }
 }
 
 async function retry() {
@@ -2392,8 +2519,9 @@ function goBack() {
 let devChangedUnlisten: (() => void) | null = null
 
 onMounted(() => {
+  document.documentElement.classList.add('plugin-page-active')
   window.addEventListener('message', onMessage)
-  window.addEventListener('resize', refreshEmbeddedRect)
+  window.addEventListener('resize', onPluginWindowResize)
   document.addEventListener('fullscreenchange', onFullscreenChange)
   document.addEventListener('visibilitychange', evaluateSurfaceAutoPause)
   void init()
@@ -2416,23 +2544,28 @@ onBeforeUnmount(() => {
   devChangedUnlisten?.()
   devChangedUnlisten = null
   window.removeEventListener('message', onMessage)
-  window.removeEventListener('resize', refreshEmbeddedRect)
+  window.removeEventListener('resize', onPluginWindowResize)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   document.removeEventListener('visibilitychange', evaluateSurfaceAutoPause)
   if (document.fullscreenElement === pluginPageEl.value) {
     void document.exitFullscreen().catch(() => {})
   }
+  if (api.isTauri && pluginFullscreen.value) {
+    void getCurrentWindow().setFullscreen(false).catch(() => {})
+  }
   pluginControls.value = null
   pluginDanmaku.value = null
   pluginSurface = null
   pickedFilePaths.clear()
-  pluginFullscreen.value = false
+  applyPluginFullscreenChrome(false)
+  clearPluginFullscreenTimers()
   embeddedObserver?.disconnect()
   embeddedObserver = null
   stopDownloadPolling()
   void stopPluginPlayback(false)
   closeCurrentSession()
   document.documentElement.classList.remove('player-shell-solid')
+  document.documentElement.classList.remove('plugin-page-active')
 })
 
 watch(iframeEl, (el, prev) => {
@@ -2492,6 +2625,7 @@ watch(iframeEl, (el, prev) => {
       :fullscreen="pluginFullscreen"
       :activity-tick="pluginControlsTick"
       @action="handlePluginControlsAction"
+      @controls-visible="onPluginControlsVisible"
     />
 
     <div v-if="overlayVisible" class="plugin-player-overlay" aria-label="插件播放器">

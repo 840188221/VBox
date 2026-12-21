@@ -631,6 +631,15 @@ export async function playerOpen(
   await core.playerOpen({ url, headers, startSec, mediaInfo, forceDirect, decryptKey })
 }
 
+export async function playerPrefetch(
+  url: string,
+  headers?: Record<string, string>,
+  decryptKey?: string,
+): Promise<boolean> {
+  if (!isTauri) return false
+  return core.playerPrefetch(url, headers, decryptKey).catch(() => false)
+}
+
 export async function playerClose(): Promise<void> {
   if (!isTauri) return
   await core.playerClose()
@@ -885,26 +894,48 @@ export function pluginOverview(): Promise<PluginOverview> {
   return demoMode ? Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW }) : core.pluginOverview()
 }
 
+function emitPluginsChanged(): void {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent('vbox:plugins-changed'))
+}
+
 export function pluginRescan(): Promise<PluginOverview> {
-  return demoMode ? Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW }) : core.pluginRescan()
+  if (demoMode) return Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW })
+  return core.pluginRescan().then((overview) => {
+    emitPluginsChanged()
+    return overview
+  })
 }
 
 export function pluginSetEnabled(id: string, enabled: boolean): Promise<PluginOverview> {
-  return demoMode ? Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW }) : core.pluginSetEnabled(id, enabled)
+  if (demoMode) return Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW })
+  return core.pluginSetEnabled(id, enabled).then((overview) => {
+    emitPluginsChanged()
+    return overview
+  })
 }
 
 export function pluginSetOrder(order: string[]): Promise<PluginOverview> {
-  return demoMode ? Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW }) : core.pluginSetOrder(order)
+  if (demoMode) return Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW })
+  return core.pluginSetOrder(order).then((overview) => {
+    emitPluginsChanged()
+    return overview
+  })
 }
 
 export function pluginSetPreset(pluginId: string, preset: string): Promise<PluginOverview> {
-  return demoMode
-    ? Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW })
-    : core.pluginSetPreset(pluginId, preset)
+  if (demoMode) return Promise.resolve({ ...DEMO_PLUGIN_OVERVIEW })
+  return core.pluginSetPreset(pluginId, preset).then((overview) => {
+    emitPluginsChanged()
+    return overview
+  })
 }
 
-export function pluginSetSessionFilters(ids: string[]): Promise<void> {
-  return demoMode ? Promise.resolve() : core.pluginSetSessionFilters(ids)
+export function pluginSetSessionFilters(
+  ids: string[],
+  presets?: Record<string, string>,
+): Promise<void> {
+  return demoMode ? Promise.resolve() : core.pluginSetSessionFilters(ids, presets)
 }
 
 export function pluginClearSessionFilters(): Promise<void> {

@@ -34,14 +34,15 @@ const enabled = computed(
       :speed="config.speed"
       :font-size="config.fontSize"
       :opacity="config.opacity"
+      :area="config.area"
     />
   </div>
 </template>
 
 <style scoped>
 .plugin-danmaku-layer {
-  position: fixed;
-  inset: 0;
+  position: absolute;
+  inset: 60px 0 0 0;
   z-index: 3;
   overflow: hidden;
   pointer-events: none;

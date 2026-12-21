@@ -1,6 +1,6 @@
 // 播放器附加能力：弹幕偏好、画质插件、字幕轨、保存本集。
 // 循环/片头片尾在 usePlaybackMarkers；「结束/片尾后做什么」在 services/playback-flow。
-import { computed, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue'
 import {
   danmakuFetch,
   formatError,
@@ -348,9 +348,20 @@ export function usePlayerExtras(options: {
     void options.setRate(value)
   }
 
+  const onPluginsChanged = () => {
+    void loadPlugins()
+  }
+
   onMounted(() => {
+    window.addEventListener('vbox:plugins-changed', onPluginsChanged)
+    window.addEventListener('focus', onPluginsChanged)
     void loadEnhance()
     void loadPlugins()
+  })
+
+  onBeforeUnmount(() => {
+    window.removeEventListener('vbox:plugins-changed', onPluginsChanged)
+    window.removeEventListener('focus', onPluginsChanged)
   })
 
   return {

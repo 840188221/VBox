@@ -582,6 +582,7 @@ pub fn run() {
             subtitle_online::subtitle_download,
             player::player_set_rect,
             player::player_set_fit,
+            player::player_prefetch_media,
             player::player_set_visible,
             player::player_set_chrome_overlay,
             player::player_drag_window,

@@ -123,6 +123,8 @@ import { SkipNextIcon as SkipNextLinear } from '@solar-icons/vue/linear/skip-nex
 import { SkipNextIcon as SkipNextLineDuotone } from '@solar-icons/vue/line-duotone/skip-next'
 import { SkipPreviousIcon as SkipPreviousLinear } from '@solar-icons/vue/linear/skip-previous'
 import { SkipPreviousIcon as SkipPreviousLineDuotone } from '@solar-icons/vue/line-duotone/skip-previous'
+import { PanelBottomIcon as PanelBottomLinear } from '@solar-icons/vue/linear/panel-bottom'
+import { PanelBottomIcon as PanelBottomLineDuotone } from '@solar-icons/vue/line-duotone/panel-bottom'
 import { SortVerticalIcon as SortVerticalLinear } from '@solar-icons/vue/linear/sort-vertical'
 import { SortVerticalIcon as SortVerticalLineDuotone } from '@solar-icons/vue/line-duotone/sort-vertical'
 import { SquareArrowRightUpIcon as SquareArrowRightUpLinear } from '@solar-icons/vue/linear/square-arrow-right-up'
@@ -215,6 +217,7 @@ export const solarIcons = {
   settings: { linear: SettingsLinear, lineDuotone: SettingsLineDuotone },
   'skip-next': { linear: SkipNextLinear, lineDuotone: SkipNextLineDuotone },
   'skip-previous': { linear: SkipPreviousLinear, lineDuotone: SkipPreviousLineDuotone },
+  'panel-bottom': { linear: PanelBottomLinear, lineDuotone: PanelBottomLineDuotone },
   'sort-vertical': { linear: SortVerticalLinear, lineDuotone: SortVerticalLineDuotone },
   'square-arrow-right-up': { linear: SquareArrowRightUpLinear, lineDuotone: SquareArrowRightUpLineDuotone },
   star: { linear: StarLinear, lineDuotone: StarLineDuotone },

@@ -89,6 +89,8 @@ body {
   padding: 14px 18px;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0) 100%);
   pointer-events: none;
+  opacity: 0.92;
+  transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
 .hg-topbar > * {
@@ -104,8 +106,8 @@ body {
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
-  background: rgba(8, 12, 18, 0.24);
-  color: rgba(255, 255, 255, 0.78);
+  background: rgba(8, 12, 18, 0.18);
+  color: rgba(255, 255, 255, 0.68);
   cursor: pointer;
   backdrop-filter: blur(10px);
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
@@ -143,7 +145,7 @@ body {
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: rgba(255, 255, 255, 0.54);
+  color: rgba(255, 255, 255, 0.46);
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -154,11 +156,11 @@ body {
 }
 
 .hg-tab:hover {
-  color: rgba(255, 255, 255, 0.84);
+  color: rgba(255, 255, 255, 0.74);
 }
 
 .hg-tab.is-active {
-  color: rgba(255, 255, 255, 0.98);
+  color: rgba(255, 255, 255, 0.86);
 }
 
 /* vertical feed */
@@ -239,6 +241,11 @@ body {
     linear-gradient(180deg, rgba(0, 0, 0, 0.34) 0%, rgba(0, 0, 0, 0) 24%),
     linear-gradient(0deg, rgba(0, 0, 0, 0.78) 0%, rgba(0, 0, 0, 0.2) 24%, rgba(0, 0, 0, 0) 48%),
     linear-gradient(90deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0) 40%);
+  transition: opacity 0.24s ease;
+}
+
+.hg-home.is-ui-hidden .hg-feed-scrim {
+  opacity: 0;
 }
 
 .hg-feed-state {
@@ -316,12 +323,14 @@ body {
 .hg-action-rail {
   position: absolute;
   right: 14px;
-  bottom: 116px;
+  bottom: 78px;
   z-index: 20;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
+  opacity: 0.94;
+  transition: bottom 0.24s ease, opacity 0.24s ease, transform 0.24s ease;
 }
 
 .hg-rail-btn {
@@ -332,7 +341,7 @@ body {
   padding: 0;
   border: 0;
   background: transparent;
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.68);
   font-size: 10px;
   line-height: 1.2;
   cursor: pointer;
@@ -351,8 +360,8 @@ body {
   place-items: center;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 50%;
-  background: rgba(8, 12, 18, 0.28);
-  color: rgba(255, 255, 255, 0.82);
+  background: rgba(8, 12, 18, 0.18);
+  color: rgba(255, 255, 255, 0.7);
   backdrop-filter: blur(10px);
   transition: background-color 0.16s ease, color 0.16s ease, transform 0.12s ease, border-color 0.16s ease;
 }
@@ -368,18 +377,18 @@ body {
 }
 
 .hg-rail-label {
-  color: rgba(255, 255, 255, 0.66);
+  color: rgba(255, 255, 255, 0.5);
   letter-spacing: 0.02em;
 }
 
 .hg-rail-btn.is-active {
-  color: rgba(255, 127, 155, 0.95);
+  color: color-mix(in srgb, var(--accent) 88%, #fff);
 }
 
 .hg-rail-btn.is-active .hg-rail-icon {
-  border-color: rgba(255, 107, 139, 0.42);
-  background: rgba(255, 107, 139, 0.16);
-  color: rgba(255, 138, 160, 0.95);
+  border-color: color-mix(in srgb, var(--accent) 46%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: color-mix(in srgb, var(--accent) 78%, #fff);
 }
 
 .hg-rail-btn.is-muted .hg-rail-icon {
@@ -394,21 +403,54 @@ body {
   position: absolute;
   left: 18px;
   right: 82px;
-  bottom: 116px;
+  bottom: 78px;
   z-index: 20;
   display: flex;
   flex-direction: column;
   gap: 6px;
   max-width: 760px;
-  pointer-events: auto;
+  pointer-events: none;
+  opacity: 0.9;
+  transition: bottom 0.24s ease, opacity 0.24s ease, transform 0.24s ease;
+}
+
+.hg-home.is-ui-hidden .hg-meta-area {
+  bottom: 12px;
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+/* 正在打开视频且控制栏尚未显示时，标题/简介贴地显示 */
+.hg-home.is-ui-hidden.is-video-opening .hg-meta-area {
+  bottom: 12px;
+  opacity: 0.9;
+  transform: none;
+}
+
+html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-topbar,
+html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
+}
+
+html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-topbar > * {
+  pointer-events: none;
+}
+
+html[data-player-fullscreen] .hg-home.is-ui-hidden .hg-action-rail {
+  transform: translateX(10px);
 }
 
 .hg-meta-info {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  color: rgba(255, 255, 255, 0.86);
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.62);
+  color: rgba(255, 255, 255, 0.76);
+  background: transparent;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.78),
+    0 0 6px rgba(0, 0, 0, 0.42);
   pointer-events: none;
 }
 
@@ -426,7 +468,7 @@ body {
 
 .hg-title {
   margin: 0;
-  color: rgba(255, 255, 255, 0.92);
+  color: rgba(255, 255, 255, 0.82);
   font-size: clamp(20px, 2.4vw, 28px);
   font-weight: 700;
   line-height: 1.25;
@@ -439,9 +481,13 @@ body {
   display: -webkit-box;
   overflow: hidden;
   max-width: 640px;
-  color: rgba(255, 255, 255, 0.72);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.68);
   font-size: 12.5px;
   line-height: 1.55;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.82),
+    0 0 4px rgba(0, 0, 0, 0.38);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -455,13 +501,37 @@ body {
 
 .hg-tags span {
   padding: 1px 7px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.68);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.5);
   font-size: 10.5px;
   line-height: 1.5;
   text-shadow: none;
+}
+
+.hg-tags .hg-episode-tag {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.hg-mini-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 24;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.hg-mini-progress-fill {
+  height: 100%;
+  border-radius: 0 999px 999px 0;
+  background: rgba(255, 255, 255, 0.42);
+  transition: width 0.18s linear;
 }
 
 .hg-episode-row {
@@ -575,7 +645,7 @@ body {
 .hg-swipe-hint {
   position: absolute;
   right: 72px;
-  bottom: 122px;
+  bottom: 84px;
   z-index: 15;
   display: inline-flex;
   align-items: center;
@@ -1100,7 +1170,7 @@ body {
 }
 
 .hg-comment-like.is-active {
-  color: #ff6b8b;
+  color: var(--accent);
 }
 
 .hg-comment-like:disabled {

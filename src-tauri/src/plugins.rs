@@ -199,6 +199,10 @@ pub struct PluginStore {
     state: Mutex<PluginState>,
     /// 插件会话附加的滤镜包 id（按 apply 顺序）；不写入全局配置。
     session_filters: Mutex<Vec<String>>,
+    /// 插件会话内临时选择的着色器预设（pluginId -> presetId）；不写入全局配置。
+    session_presets: Mutex<std::collections::HashMap<String, String>>,
+    /// 插件会话接管滤镜列表时，忽略全局 plugins.json 的启用列表（不修改全局）。
+    session_override: std::sync::atomic::AtomicBool,
     disabled: bool,
 }
 
@@ -216,6 +220,8 @@ impl PluginStore {
             state_path,
             state: Mutex::new(state),
             session_filters: Mutex::new(Vec::new()),
+            session_presets: Mutex::new(std::collections::HashMap::new()),
+            session_override: std::sync::atomic::AtomicBool::new(false),
             disabled,
         }
     }
@@ -463,6 +469,47 @@ impl PluginStore {
             Ok(mut guard) => *guard = next,
             Err(poisoned) => *poisoned.into_inner() = next,
         }
+        self.session_override
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn session_presets(&self) -> std::collections::HashMap<String, String> {
+        match self.session_presets.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    /// 记录会话内临时预设选择；只接受当前会话滤镜包 id 且存在的预设。
+    pub fn set_session_presets(
+        &self,
+        ids: &[String],
+        presets: &std::collections::HashMap<String, String>,
+    ) -> Result<(), String> {
+        let state = self.state();
+        let all = self.scan_all(&state);
+        let mut next = std::collections::HashMap::new();
+        for (id, preset) in presets {
+            if !ids.iter().any(|item| item == id) {
+                continue;
+            }
+            let Some(plugin) = all.iter().find(|item| &item.id == id && item.error.is_none()) else {
+                continue;
+            };
+            if preset.is_empty() {
+                continue;
+            }
+            if !plugin.shaders.iter().any(|shader| &shader.id == preset) {
+                return Err(format!("滤镜预设不存在: {id} / {preset}"));
+            }
+            next.insert(id.clone(), preset.clone());
+        }
+        drop(state);
+        match self.session_presets.lock() {
+            Ok(mut guard) => *guard = next,
+            Err(poisoned) => *poisoned.into_inner() = next,
+        }
         Ok(())
     }
 
@@ -471,6 +518,12 @@ impl PluginStore {
             Ok(mut guard) => guard.clear(),
             Err(poisoned) => poisoned.into_inner().clear(),
         }
+        match self.session_presets.lock() {
+            Ok(mut guard) => guard.clear(),
+            Err(poisoned) => poisoned.into_inner().clear(),
+        }
+        self.session_override
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// 扫描插件目录，返回有效且启用的滤镜资源包（按 order 排序）。
@@ -879,19 +932,37 @@ pub fn apply_render(app: &AppHandle) -> Result<(), String> {
     }
 
     let session_filters = store.session_filters();
+    let session_override = store
+        .session_override
+        .load(std::sync::atomic::Ordering::SeqCst);
     let (mut plugins, had_error) = {
         let state = store.state();
-        (store.enabled_plugins(&state)?, state.last_error.is_some())
+        let enabled = if session_override {
+            Vec::new()
+        } else {
+            store.enabled_plugins(&state)?
+        };
+        (enabled, state.last_error.is_some())
     };
     if !session_filters.is_empty() {
         let state = store.state();
         let all = store.scan_all(&state);
+        let session_presets = store.session_presets();
         for id in &session_filters {
-            if plugins.iter().any(|plugin| &plugin.id == id) {
+            let Some(found) = all.iter().find(|plugin| &plugin.id == id && plugin.error.is_none())
+            else {
                 continue;
+            };
+            let mut plugin = found.clone();
+            if let Some(preset) = session_presets.get(id) {
+                if plugin.shaders.iter().any(|shader| &shader.id == preset) {
+                    plugin.preset = Some(preset.clone());
+                }
             }
-            if let Some(found) = all.iter().find(|plugin| &plugin.id == id && plugin.error.is_none()) {
-                plugins.push(found.clone());
+            if let Some(index) = plugins.iter().position(|item| &item.id == id) {
+                plugins[index] = plugin;
+            } else {
+                plugins.push(plugin);
             }
         }
     }
@@ -1190,8 +1261,11 @@ pub fn plugin_set_session_filters(
     app: AppHandle,
     store: State<'_, PluginStore>,
     ids: Vec<String>,
+    presets: Option<std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
+    let presets = presets.unwrap_or_default();
     store.set_session_filters(&ids)?;
+    store.set_session_presets(&ids, &presets)?;
     apply_if_playing(&app)
 }
 
