@@ -1,37 +1,52 @@
-//! 弹幕：按播放地址 / 标题拉取 B 站弹幕并生成 ASS 字幕，交给 mpv 作为外挂字幕加载。
+//! 弹幕：按播放地址 / 标题拉取 B 站弹幕并返回原始条目，由前端 danmaku 库叠加层渲染。
 //!
-//! 前端在播放开始 / 切集（且弹幕开关为开）时调用 `danmaku_fetch`，拿到本地 ASS 路径后
-//! 复用 `player_add_subtitle` 进入 mpv。缓存目录与在线字幕同根（`<cache>/danmaku`），
-//! 便于统一清理。
+//! 前端在播放开始 / 切集（且弹幕开关为开）时调用 `danmaku_fetch`，拿到条目列表后
+//! 交给宿主弹幕叠加层（原生播放器与插件 SDK 共用）。缓存目录与在线字幕同根
+//! （`<cache>/danmaku`），便于统一清理。
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-/// ASS 缓存有效期：同一集 7 天内直接复用，不发网络请求。
+/// 返回给前端的弹幕条目（camelCase，与 DanmakuOverlayItem 转换对齐）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DanmakuPayloadItem {
+    pub time_ms: i64,
+    pub mode: i64,
+    pub color: u32,
+    pub text: String,
+}
+
+/// 弹幕缓存有效期：同一集 7 天内直接复用，不发网络请求。
 const DANMAKU_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 /// 负缓存（没找到 / 拉取失败）有效期：避免每次切窗口都重试并弹同样的错误。
 const DANMAKU_MISS_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// 拉取弹幕并生成 ASS，返回本地文件路径（None = 当前视频没有找到弹幕）。
+/// 拉取弹幕条目（None = 当前视频没有找到弹幕）。
 #[tauri::command]
 pub async fn danmaku_fetch(
     app: AppHandle,
     url: Option<String>,
     title: Option<String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Vec<DanmakuPayloadItem>>, String> {
     let dir = danmaku_cache_dir(&app);
     let page_url = url.unwrap_or_default();
     let title = title.unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<Vec<DanmakuPayloadItem>>, String> {
         let key = cache_key(&page_url, &title);
-        let ass_path = dir.join(format!("danmaku-{key}.ass"));
+        let data_path = dir.join(format!("danmaku-{key}.json"));
         let miss_path = dir.join(format!("danmaku-{key}.miss"));
 
         // 1) 命中缓存：独立窗口 / 收回内嵌 / 切集回来都不再重复拉取。
-        if is_fresh(&ass_path, DANMAKU_TTL) {
-            return Ok(Some(ass_path.to_string_lossy().to_string()));
+        if is_fresh(&data_path, DANMAKU_TTL) {
+            if let Ok(text) = std::fs::read_to_string(&data_path) {
+                if let Ok(items) = serde_json::from_str::<Vec<DanmakuPayloadItem>>(&text) {
+                    return Ok(Some(items));
+                }
+            }
         }
         if is_fresh(&miss_path, DANMAKU_MISS_TTL) {
             return Ok(None);
@@ -59,11 +74,20 @@ pub async fn danmaku_fetch(
             mark_miss(&miss_path);
             return Ok(None);
         }
-        let ass = vbox_core::danmaku::to_ass(&items, 1920, 1080);
+        let payload: Vec<DanmakuPayloadItem> = items
+            .into_iter()
+            .map(|item| DanmakuPayloadItem {
+                time_ms: item.time_ms.max(0),
+                mode: item.mode,
+                color: item.color & 0x00FF_FFFF,
+                text: item.text,
+            })
+            .collect();
         std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-        std::fs::write(&ass_path, ass).map_err(|err| err.to_string())?;
+        let json = serde_json::to_string(&payload).map_err(|err| err.to_string())?;
+        std::fs::write(&data_path, json).map_err(|err| err.to_string())?;
         let _ = std::fs::remove_file(&miss_path);
-        Ok(Some(ass_path.to_string_lossy().to_string()))
+        Ok(Some(payload))
     })
     .await
     .map_err(|err| format!("弹幕任务失败: {err}"))?

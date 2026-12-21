@@ -7,8 +7,9 @@
 import SolarIcon from '@/components/SolarIcon.vue'
 import PlayerTopBar from '@/components/PlayerTopBar.vue'
 import PlayerControls from '@/components/PlayerControls.vue'
+import DanmakuOverlay from '@/components/DanmakuOverlay.vue'
 import type { CSSProperties } from 'vue'
-import type { Episode, PlayerState, PlayerTrack, PluginInfo } from '@/types'
+import type { DanmakuOverlayItem, Episode, PlayerState, PlayerTrack, PluginInfo } from '@/types'
 
 withDefaults(
   defineProps<{
@@ -48,6 +49,8 @@ withDefaults(
     /* 控制条数据 */
     loop?: boolean
     danmaku?: boolean
+    danmakuItems?: DanmakuOverlayItem[]
+    danmakuEpoch?: number
     episodes?: Episode[]
     activeEpisode?: number
     subtitleTracks?: PlayerTrack[]
@@ -94,6 +97,8 @@ withDefaults(
     hdrLabel: '',
     loop: false,
     danmaku: false,
+    danmakuItems: () => [],
+    danmakuEpoch: 0,
     episodes: () => [],
     activeEpisode: -1,
     subtitleTracks: () => [],
@@ -251,6 +256,18 @@ const emit = defineEmits<{
         <SolarIcon class="spin" name="refresh-circle" :size="12" />
         <span class="ellipsis-1">{{ openingText }}</span>
       </div>
+
+      <!-- 弹幕叠加层（danmaku 库；原生播放器与插件叠加层共用组件） -->
+      <DanmakuOverlay
+        v-if="hasMedia"
+        :items="danmakuItems"
+        :current-time="state.positionSec"
+        :playing="state.status === 'playing' && !state.paused"
+        :enabled="danmaku && danmakuItems.length > 0"
+        :epoch="danmakuEpoch"
+        :speed="150"
+        :font-size="18"
+      />
 
       <!-- 顶部信息条（剧集名/集数、分辨率、当前时间） -->
       <PlayerTopBar

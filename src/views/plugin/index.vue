@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as api from '@/api'
 import PlayerPane from '@/components/PlayerPane.vue'
+import PluginDanmaku from '@/components/PluginDanmaku.vue'
 import PluginPlayerControls from '@/components/PluginPlayerControls.vue'
 import { usePlayer } from '@/composables/usePlayer'
 import { usePlaybackStore } from '@/store/playback'
@@ -17,9 +18,11 @@ import type {
   DownloadAction,
   DownloadStartPayload,
   DownloadTask,
+  DanmakuOverlayItem,
   ExtSessionInfo,
   PlayerState,
   PluginInfo,
+  PluginDanmakuConfig,
   PluginPlayerControlQuality,
   PluginPlayerControlsAction,
   PluginPlayerControlsConfig,
@@ -75,6 +78,9 @@ const pluginControls = ref<{ id: string; config: PluginPlayerControlsConfig } | 
 const pluginControlsTick = ref(0)
 const pluginFullscreen = ref(false)
 let controlsSeq = 0
+
+const pluginDanmaku = ref<{ id: string; config: PluginDanmakuConfig } | null>(null)
+let danmakuSeq = 0
 
 const overlayVisible = ref(false)
 const playerTitle = ref('')
@@ -304,6 +310,7 @@ function closeCurrentSession() {
   session.value = null
   pluginControls.value = null
   pluginControlsTick.value = 0
+  pluginDanmaku.value = null
   clearSessionFilters()
   if (current) {
     void api.appPluginSessionClose(current.sessionId).catch(() => {})
@@ -315,6 +322,7 @@ async function init() {
   const seq = ++loadSeq
   pluginControls.value = null
   pluginControlsTick.value = 0
+  pluginDanmaku.value = null
   clearSessionFilters()
   void stopPluginPlayback(false)
   stopDownloadPolling()
@@ -1026,6 +1034,141 @@ function updatePlayerControlsConfig(
   return next
 }
 
+/* ---------------- 弹幕叠加层（danmaku 能力） ---------------- */
+
+const DANMAKU_MAX_ITEMS = 10000
+
+function normalizeDanmakuMode(value: unknown): DanmakuOverlayItem['mode'] {
+  if (value === 'rtl' || value === 'ltr' || value === 'top' || value === 'bottom') return value
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (value === 4) return 'bottom'
+    if (value === 5) return 'top'
+  }
+  return 'rtl'
+}
+
+function normalizeDanmakuColor(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return `#${(Math.floor(value) & 0xffffff).toString(16).padStart(6, '0')}`
+  }
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  if (!text || text.length > 32) return undefined
+  if (/^#[0-9a-f]{3,8}$/i.test(text) || /^rgba?\([\d.,\s%]+\)$/i.test(text) || /^[a-z]{3,20}$/i.test(text)) {
+    return text
+  }
+  return undefined
+}
+
+function normalizeDanmakuItems(value: unknown): DanmakuOverlayItem[] {
+  if (!Array.isArray(value) || value.length > DANMAKU_MAX_ITEMS) {
+    throw rpcError('E_INVALID_ARGUMENT', `danmaku items 必须是不超过 ${DANMAKU_MAX_ITEMS} 项的数组`)
+  }
+  const out: DanmakuOverlayItem[] = []
+  for (const item of value) {
+    const row = asRecord(item)
+    if (!row) throw rpcError('E_INVALID_ARGUMENT', 'danmaku item 必须是对象')
+    const text = asString(row.text).trim().slice(0, 200)
+    if (!text) continue
+    const timeMs = Number(row.timeMs)
+    if (!Number.isFinite(timeMs) || timeMs < 0) {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmaku item 需要非负的 timeMs')
+    }
+    const next: DanmakuOverlayItem = {
+      timeMs: Math.floor(timeMs),
+      text,
+      mode: normalizeDanmakuMode(row.mode),
+    }
+    if (typeof row.id === 'string' && row.id) next.id = row.id.slice(0, 120)
+    const color = normalizeDanmakuColor(row.color)
+    if (color) next.color = color
+    if (typeof row.fontSize === 'number' && Number.isFinite(row.fontSize)) {
+      next.fontSize = Math.min(64, Math.max(8, row.fontSize))
+    }
+    out.push(next)
+  }
+  return out
+}
+
+function danmakuNumber(value: unknown, min: number, max: number, label: string): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) throw rpcError('E_INVALID_ARGUMENT', `${label} 必须是数字`)
+  return Math.min(max, Math.max(min, num))
+}
+
+function normalizeDanmakuPatch(
+  current: PluginDanmakuConfig,
+  raw: Record<string, unknown>,
+): PluginDanmakuConfig {
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(raw, key)
+  let next: PluginDanmakuConfig = { ...current, items: current.items }
+  if (has('items')) {
+    next.items = normalizeDanmakuItems(raw.items)
+    next.epoch = current.epoch + 1
+  }
+  if (has('append')) {
+    const added = normalizeDanmakuItems(raw.append)
+    const merged = next.items.slice()
+    const seen = new Set(merged.map((item) => (item.id ? `id:${item.id}` : `${item.timeMs}:${item.text}`)))
+    for (const item of added) {
+      const key = item.id ? `id:${item.id}` : `${item.timeMs}:${item.text}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push(item)
+    }
+    if (merged.length > DANMAKU_MAX_ITEMS) {
+      throw rpcError('E_INVALID_ARGUMENT', `danmaku 总条目不能超过 ${DANMAKU_MAX_ITEMS}`)
+    }
+    next.items = merged
+  }
+  if (has('enabled')) {
+    if (typeof raw.enabled !== 'boolean') throw rpcError('E_INVALID_ARGUMENT', 'enabled 必须是布尔值')
+    next.enabled = raw.enabled
+  }
+  if (has('speed')) next.speed = danmakuNumber(raw.speed, 30, 1000, 'speed')
+  if (has('fontSize')) next.fontSize = danmakuNumber(raw.fontSize, 8, 64, 'fontSize')
+  if (has('opacity')) next.opacity = danmakuNumber(raw.opacity, 0, 1, 'opacity')
+  return next
+}
+
+async function handleDanmakuCall(method: string, params: Record<string, unknown>): Promise<unknown> {
+  requirePermission('player')
+  if (method === 'mount') {
+    if (pluginDanmaku.value) throw rpcError('E_BUSY', '弹幕叠加层已挂载')
+    const raw = asRecord(params.options) ?? {}
+    const config: PluginDanmakuConfig = {
+      items: normalizeDanmakuItems(raw.items ?? []),
+      enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+      speed: raw.speed === undefined ? 150 : danmakuNumber(raw.speed, 30, 1000, 'speed'),
+      fontSize: raw.fontSize === undefined ? 16 : danmakuNumber(raw.fontSize, 8, 64, 'fontSize'),
+      opacity: raw.opacity === undefined ? 1 : danmakuNumber(raw.opacity, 0, 1, 'opacity'),
+      epoch: 1,
+    }
+    const id = `dm-${++danmakuSeq}`
+    pluginDanmaku.value = { id, config }
+    return { danmakuId: id }
+  }
+  if (method === 'update') {
+    const current = pluginDanmaku.value
+    const danmakuId = asString(params.danmakuId)
+    if (!current || current.id !== danmakuId) {
+      throw rpcError('E_NOT_FOUND', '弹幕叠加层句柄已失效')
+    }
+    const patch = asRecord(params.patch) ?? {}
+    pluginDanmaku.value = {
+      id: current.id,
+      config: normalizeDanmakuPatch(current.config, patch),
+    }
+    return undefined
+  }
+  if (method === 'destroy') {
+    const current = pluginDanmaku.value
+    if (current && current.id === asString(params.danmakuId)) pluginDanmaku.value = null
+    return undefined
+  }
+  throw rpcError('E_NOT_SUPPORTED', `danmaku.${method} 尚未支持`)
+}
+
 async function handlePlayerControlsCall(
   method: string,
   params: Record<string, unknown>,
@@ -1470,6 +1613,10 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
     case 'player.controls.activity':
     case 'player.controls.destroy':
       return handlePlayerControlsCall(method.split('.')[2], params)
+    case 'danmaku.mount':
+    case 'danmaku.update':
+    case 'danmaku.destroy':
+      return handleDanmakuCall(method.split('.')[1], params)
     case 'player.mount':
       throw rpcError('E_NOT_SUPPORTED', '内嵌播放器表面尚未开放（规划中）')
     case 'player.handle':
@@ -1571,6 +1718,7 @@ function onIframeLoad() {
   sdkReady = false
   pluginControls.value = null
   pluginControlsTick.value = 0
+  pluginDanmaku.value = null
   clearSessionFilters()
   if (embeddedActive) void stopPluginPlayback(true)
 }
@@ -1615,6 +1763,7 @@ onBeforeUnmount(() => {
     void document.exitFullscreen().catch(() => {})
   }
   pluginControls.value = null
+  pluginDanmaku.value = null
   pluginFullscreen.value = false
   embeddedObserver?.disconnect()
   embeddedObserver = null
@@ -1665,6 +1814,13 @@ watch(iframeEl, (el, prev) => {
 
     <!-- 原生视频区的占位层：只提供位置同步（滚动冻结帧由插件 DOM 内同步绘制）。 -->
     <div ref="embedStageEl" class="plugin-embed-stage" aria-hidden="true" />
+
+    <PluginDanmaku
+      v-if="pluginDanmaku"
+      :danmaku-id="pluginDanmaku.id"
+      :config="pluginDanmaku.config"
+      :active="pluginEmbeddedActive"
+    />
 
     <PluginPlayerControls
       v-if="pluginControls"

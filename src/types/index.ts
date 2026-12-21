@@ -1189,6 +1189,36 @@ export interface PluginOverview {
   plugins: PluginInfo[]
 }
 
+/** 宿主弹幕接口 / 弹幕叠加层条目 */
+export interface DanmakuRawItem {
+  /** 出现时间（毫秒） */
+  timeMs: number
+  /** B 站弹幕模式：1-3 滚动、4 底部、5 顶部 */
+  mode: number
+  /** RGB 颜色（0xRRGGBB） */
+  color: number
+  text: string
+}
+
+export interface DanmakuOverlayItem {
+  id?: string
+  timeMs: number
+  text: string
+  mode: 'rtl' | 'ltr' | 'top' | 'bottom'
+  color?: string
+  fontSize?: number
+}
+
+/** 宿主弹幕叠加层配置（原生播放器 / 插件 SDK 共用） */
+export interface PluginDanmakuConfig {
+  items: DanmakuOverlayItem[]
+  enabled: boolean
+  speed: number
+  fontSize: number
+  opacity: number
+  epoch: number
+}
+
 /** 应用型插件宿主控制条：可选按钮/选集/分辨率等声明式配置 */
 export interface PluginPlayerControlQuality {
   id: string

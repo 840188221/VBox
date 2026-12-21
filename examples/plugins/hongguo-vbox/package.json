@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@solar-icons/vue": "^2.8.0",
-    "danmaku": "^2.0.10",
     "element-plus": "^2.11.0",
     "vue": "^3.5.47"
   },

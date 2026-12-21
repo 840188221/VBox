@@ -26,6 +26,7 @@
     "@tauri-apps/plugin-opener": "^2.0.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
+    "danmaku": "^2.0.10",
     "element-plus": "^2.14.7",
     "morphicons": "2.0.2",
     "pinia": "^2.2.0",

@@ -68,6 +68,7 @@ const handle = await vbox.player.play({
 | `vbox.net`、`vbox.media.image` | 已实现 | 宿主代发请求/图片代理，绕开 CORS 与 CSP |
 | `vbox.player.play` | 已实现 | VBox 原生 mpv 覆盖层播放；传入 `options.element` 时以 `player.embed` 内嵌到插件页元素位置 |
 | `vbox.player.controls` | 已实现 | 宿主渲染 VBox 原版 `PlayerControls`；布局声明按钮、选集与分辨率，支持 `setHidden` 让出抽屉/弹层 |
+| `vbox.danmaku` | 已实现 | 宿主用 `danmaku` 库渲染弹幕叠加层，原生播放器与插件页共用；支持替换/追加弹幕与显隐 |
 | `vbox.download` | 已实现 | 任务进入 VBox 全局下载队列 |
 | `vbox.filters` | 已实现 | 插件会话级附加已安装的 GLSL / lavfi 滤镜包，不修改 VBox 全局滤镜设置 |
 | `vbox.media.stream` | 已实现 | 带登录态的受控视频预览流代理（供 `<video>` 临时预览，不替代 mpv 主播放） |

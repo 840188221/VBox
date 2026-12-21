@@ -36,6 +36,7 @@
     'player.overlay',
     'player.embed',
     'player.controls',
+    'danmaku',
     'download',
     'filters',
     'storage',
@@ -731,6 +732,84 @@
     },
   }
 
+  /* ---------------- 弹幕叠加层（danmaku） ---------------- */
+
+  function copyDanmakuItems(items) {
+    if (!Array.isArray(items)) return items
+    return items.map(function (item) {
+      var src = item && typeof item === 'object' ? item : {}
+      var out = {
+        timeMs: Number(src.timeMs) || 0,
+        text: String(src.text || ''),
+      }
+      if (typeof src.id === 'string') out.id = src.id
+      if (src.mode !== undefined) out.mode = src.mode
+      if (src.color !== undefined) out.color = src.color
+      if (typeof src.fontSize === 'number') out.fontSize = src.fontSize
+      return out
+    })
+  }
+
+  function copyDanmakuOptions(input) {
+    var src = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
+    var out = {}
+    if (hasOwnKey(src, 'items')) out.items = copyDanmakuItems(src.items)
+    if (hasOwnKey(src, 'append')) out.append = copyDanmakuItems(src.append)
+    if (hasOwnKey(src, 'enabled')) out.enabled = Boolean(src.enabled)
+    if (hasOwnKey(src, 'speed')) out.speed = Number(src.speed)
+    if (hasOwnKey(src, 'fontSize')) out.fontSize = Number(src.fontSize)
+    if (hasOwnKey(src, 'opacity')) out.opacity = Number(src.opacity)
+    return out
+  }
+
+  var danmaku = {
+    mount: function (options) {
+      if (!supports('danmaku')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 danmaku'))
+      }
+      return rpc('danmaku.mount', { options: copyDanmakuOptions(options || {}) }).then(function (result) {
+        var danmakuId = result && result.danmakuId
+        if (!danmakuId) throw rpcError('E_INTERNAL', '宿主未返回弹幕叠加层 id')
+        return {
+          id: danmakuId,
+          setItems: function (items) {
+            return rpc('danmaku.update', {
+              danmakuId: danmakuId,
+              patch: { items: copyDanmakuItems(items) },
+            }).then(function () {})
+          },
+          addItems: function (items) {
+            return rpc('danmaku.update', {
+              danmakuId: danmakuId,
+              patch: { append: copyDanmakuItems(items) },
+            }).then(function () {})
+          },
+          setEnabled: function (enabled) {
+            return rpc('danmaku.update', {
+              danmakuId: danmakuId,
+              patch: { enabled: Boolean(enabled) },
+            }).then(function () {})
+          },
+          update: function (patch) {
+            return rpc('danmaku.update', {
+              danmakuId: danmakuId,
+              patch: copyDanmakuOptions(patch || {}),
+            }).then(function () {})
+          },
+          clear: function () {
+            return rpc('danmaku.update', {
+              danmakuId: danmakuId,
+              patch: { items: [] },
+            }).then(function () {})
+          },
+          destroy: function () {
+            return rpc('danmaku.destroy', { danmakuId: danmakuId }).then(function () {})
+          },
+        }
+      })
+    },
+  }
+
   var player = {
     play: function (source, options) {
       var value = source || {}
@@ -967,6 +1046,7 @@
       crypto: crypto,
       media: media,
       player: player,
+      danmaku: danmaku,
       download: download,
       filters: filters,
       storage: storage,

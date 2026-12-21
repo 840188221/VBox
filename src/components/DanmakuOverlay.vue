@@ -1,20 +1,22 @@
+<!-- 弹幕叠加层：由 weizhenye/Danmaku (MIT) 驱动，宿主原生播放器与插件页共用。 -->
 <script setup lang="ts">
-// SPDX-License-Identifier: GPL-3.0-only
-// Danmaku renderer backed by weizhenye/Danmaku (MIT). Comments are emitted
-// against an interpolated playback clock so mpv progress events stay smooth.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Danmaku from 'danmaku'
-import type { DanmakuItem } from '../../api/types'
+import type { DanmakuOverlayItem } from '@/types'
 
 const props = withDefaults(
   defineProps<{
-    items: DanmakuItem[]
+    items: DanmakuOverlayItem[]
     currentTime: number
     playing: boolean
-    enabled?: boolean
-    epoch: number
+    enabled: boolean
+    /** 切换剧集/清空时递增，重置游标与舞台 */
+    epoch?: number
+    speed?: number
+    fontSize?: number
+    opacity?: number
   }>(),
-  { enabled: true },
+  { epoch: 0, speed: 150, fontSize: 16, opacity: 1 },
 )
 
 const host = ref<HTMLElement | null>(null)
@@ -27,11 +29,11 @@ let cursor = 0
 const sent = new Set<string>()
 
 const sorted = computed(() =>
-  props.items.slice().sort((a, b) => a.offsetMs - b.offsetMs),
+  props.items.slice().sort((a, b) => a.timeMs - b.timeMs || (a.id || '').localeCompare(b.id || '')),
 )
 
-function keyOf(item: DanmakuItem): string {
-  return item.id || `${item.offsetMs}:${item.text}`
+function keyOf(item: DanmakuOverlayItem): string {
+  return item.id || `${item.timeMs}:${item.text}`
 }
 
 function nowSec(): number {
@@ -55,20 +57,25 @@ function lowerBound(targetMs: number): number {
   let high = list.length
   while (low < high) {
     const mid = (low + high) >> 1
-    if (list[mid].offsetMs < targetMs) low = mid + 1
+    if (list[mid].timeMs < targetMs) low = mid + 1
     else high = mid
   }
   return low
 }
 
-function emitItem(item: DanmakuItem): void {
+function normalizeMode(mode: DanmakuOverlayItem['mode']): 'rtl' | 'ltr' | 'top' | 'bottom' {
+  return mode === 'ltr' || mode === 'top' || mode === 'bottom' ? mode : 'rtl'
+}
+
+function emitItem(item: DanmakuOverlayItem): void {
   if (!engine) return
+  const fontSize = Math.max(8, Math.min(64, Number(item.fontSize) || props.fontSize))
   engine.emit({
     text: item.text,
-    mode: 'rtl',
+    mode: normalizeMode(item.mode),
     style: {
-      color: 'rgba(255, 255, 255, 0.86)',
-      fontSize: '16px',
+      color: item.color || 'rgba(255, 255, 255, 0.88)',
+      fontSize: `${fontSize}px`,
       fontWeight: '600',
       lineHeight: '1.4',
       fontFamily: 'inherit',
@@ -84,13 +91,13 @@ function tick(): void {
   const elapsed = Math.max(0, nowSec() - clockAt)
   const current = clockBase + elapsed
   const list = sorted.value
-  while (cursor < list.length && list[cursor].offsetMs / 1000 <= current) {
+  while (cursor < list.length && list[cursor].timeMs / 1000 <= current) {
     const item = list[cursor]
     cursor += 1
     const key = keyOf(item)
     if (sent.has(key)) continue
     sent.add(key)
-    if (current - item.offsetMs / 1000 < 8) emitItem(item)
+    if (current - item.timeMs / 1000 < 8) emitItem(item)
   }
 }
 
@@ -111,10 +118,6 @@ watch(
   (time) => {
     const predicted = props.playing ? clockBase + Math.max(0, nowSec() - clockAt) : clockBase
     if (Math.abs(time - predicted) > 1.5 && Math.abs(time - clockBase) > 1.5) {
-      // Treat large jumps (initial progress after buffering or an explicit
-      // seek) as a discontinuity. Keep only comments that could still be on
-      // screen (within the 8s travel window) instead of skipping everything
-      // due between the previous clock and the jump target.
       clearStage(false)
       cursor = lowerBound(Math.max(0, time * 1000 - 8000))
     }
@@ -145,20 +148,32 @@ watch(sorted, (list) => {
   if (!engine || !props.playing || !props.enabled) return
   const current = props.currentTime || 0
   for (const item of list) {
-    if (item.offsetMs / 1000 > current + 0.2) break
+    if (item.timeMs / 1000 > current + 0.2) break
     const key = keyOf(item)
     if (sent.has(key)) continue
     sent.add(key)
-    if (current - item.offsetMs / 1000 < 8) emitItem(item)
+    if (current - item.timeMs / 1000 < 8) emitItem(item)
   }
 })
+
+watch(
+  () => props.speed,
+  (speed) => {
+    if (!engine) return
+    try {
+      engine.speed = Math.max(30, Number(speed) || 150)
+    } catch {
+      // 更新速度失败不影响已有弹幕
+    }
+  },
+)
 
 onMounted(() => {
   if (!host.value) return
   engine = new Danmaku({
     container: host.value,
     engine: 'dom',
-    speed: 150,
+    speed: Math.max(30, Number(props.speed) || 150),
   })
   resetClock()
   rafId = requestAnimationFrame(tick)
@@ -180,5 +195,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="host" class="hg-danmaku-layer" aria-hidden="true"></div>
+  <div
+    ref="host"
+    class="vbox-danmaku-layer"
+    :style="{ opacity: enabled ? opacity : 0 }"
+    aria-hidden="true"
+  ></div>
 </template>
+
+<style scoped>
+.vbox-danmaku-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+</style>

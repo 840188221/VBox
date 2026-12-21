@@ -311,21 +311,6 @@ body {
   cursor: default;
 }
 
-/* danmaku (weizhenye/Danmaku DOM stage) */
-
-.hg-danmaku-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 12;
-  overflow: hidden;
-  background: transparent;
-  pointer-events: none;
-}
-
-.hg-danmaku-layer > div {
-  pointer-events: none;
-}
-
 /* action rail */
 
 .hg-action-rail {

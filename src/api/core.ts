@@ -16,6 +16,7 @@ import type {
   Category,
   ConfigInspection,
   DownloadAction,
+  DanmakuRawItem,
   DownloadCleanupResult,
   DownloadFileInfo,
   DownloadSettings,
@@ -619,9 +620,9 @@ export function playerSetSubtitleTrack(id: string) {
 export function playerAddSubtitle(path: string) {
   return invoke<void>('player_add_subtitle', { path })
 }
-// 拉取弹幕（B 站）并生成 ASS 字幕，返回本地字幕路径；当前视频没有弹幕时返回 null
+// 拉取弹幕（B 站）返回原始弹幕列表，由宿主弹幕叠加层用 danmaku 库渲染；无弹幕返回 null
 export function danmakuFetch(url: string, title?: string) {
-  return invoke<string | null>('danmaku_fetch', { url, title: title ?? null })
+  return invoke<DanmakuRawItem[] | null>('danmaku_fetch', { url, title: title ?? null })
 }
 // 原生「选择字幕文件」对话框；取消返回 null
 export function playerPickSubtitle() {

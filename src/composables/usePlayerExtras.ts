@@ -18,7 +18,7 @@ import {
   pluginSetEnabled,
   pluginSetPreset,
 } from '@/api'
-import type { DownloadFileInfo, PlayerState, PluginInfo } from '@/types'
+import type { DanmakuOverlayItem, DownloadFileInfo, PlayerState, PluginInfo } from '@/types'
 
 type Notify = (text: string, level?: 'success' | 'info' | 'warning' | 'error') => unknown
 
@@ -145,17 +145,37 @@ export function usePlayerExtras(options: {
     }
   }
 
-  /* ---------------- 弹幕（B 站 → ASS 外挂字幕） ---------------- */
+  /* ---------------- 弹幕（B 站 → danmaku 库叠加层） ---------------- */
 
   /** 已加载弹幕对应的去重键（剧名优先；不能用播放地址，HLS 代理地址每次会话都变） */
   let danmakuLoadedFor = ''
+  const danmakuItems = ref<DanmakuOverlayItem[]>([])
+  const danmakuEpoch = ref(0)
 
   function danmakuKey(): string {
     const name = seriesName.value.trim() || title.value.trim()
     return name ? `title:${name}` : `url:${playerState.value.url}`
   }
 
-  /** 若弹幕开关为开，则为当前播放内容拉取弹幕并加载为外挂字幕 */
+  function rawDanmakuColor(color: number): string | undefined {
+    if (!Number.isFinite(color) || color <= 0) return undefined
+    return `#${(Math.floor(color) & 0xffffff).toString(16).padStart(6, '0')}`
+  }
+
+  function toOverlayDanmaku(raw: Awaited<ReturnType<typeof danmakuFetch>>): DanmakuOverlayItem[] {
+    if (!raw?.length) return []
+    return raw
+      .filter((item) => item.text && Number.isFinite(item.timeMs))
+      .map((item, index) => ({
+        id: `bili:${index}:${Math.floor(item.timeMs)}`,
+        timeMs: Math.max(0, Math.floor(item.timeMs)),
+        text: item.text,
+        mode: item.mode === 4 ? 'bottom' : item.mode === 5 ? 'top' : 'rtl',
+        color: rawDanmakuColor(item.color),
+      }))
+  }
+
+  /** 若弹幕开关为开，则为当前播放内容拉取弹幕并送入宿主弹幕叠加层 */
   async function loadDanmakuForCurrent() {
     if (!danmaku.value || !isTauri) return
     const url = playerState.value.url
@@ -163,14 +183,16 @@ export function usePlayerExtras(options: {
     const key = danmakuKey()
     if (danmakuLoadedFor === key) return
     try {
-      const path = await danmakuFetch(url, seriesName.value.trim() || title.value.trim())
+      const raw = await danmakuFetch(url, seriesName.value.trim() || title.value.trim())
       // 无论成功/未找到都记下键：避免同一部片每次切窗口重复请求、重复弹提示。
       danmakuLoadedFor = key
-      if (!path) return
-      await playerAddSubtitle(path)
+      danmakuItems.value = toOverlayDanmaku(raw)
+      danmakuEpoch.value += 1
     } catch (e) {
       // 失败同样记为已处理：后端有负缓存（10 分钟），切窗口不会立刻重试。
       danmakuLoadedFor = key
+      danmakuItems.value = []
+      danmakuEpoch.value += 1
       console.warn('[VBox] 弹幕加载失败：', e)
       ui.notify(`弹幕加载失败：${formatError(e)}`, 'error')
     }
@@ -178,12 +200,7 @@ export function usePlayerExtras(options: {
 
   function toggleDanmaku() {
     danmaku.value = !danmaku.value
-    if (danmaku.value) {
-      void loadDanmakuForCurrent()
-    } else {
-      danmakuLoadedFor = ''
-      void playerSetSubtitleTrack('no')
-    }
+    if (danmaku.value) void loadDanmakuForCurrent()
   }
 
     /* ---------------- 字幕 / 音轨 ---------------- */
@@ -278,6 +295,8 @@ export function usePlayerExtras(options: {
     () => danmakuKey(),
     (key) => {
       if (!key || danmakuLoadedFor === key) return
+      danmakuItems.value = []
+      danmakuEpoch.value += 1
       void loadDanmakuForCurrent()
     },
   )
@@ -336,6 +355,8 @@ export function usePlayerExtras(options: {
 
   return {
     danmaku,
+    danmakuItems,
+    danmakuEpoch,
     enhance,
     pluginItems,
     subtitleTracks,
