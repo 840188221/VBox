@@ -46,6 +46,14 @@ pub struct PlayerTrack {
     pub external: bool,
 }
 
+/// 一段"真实可寻址的已缓冲区间"（秒，来自 mpv `demuxer-cache-state/seekable-ranges`）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerBufferRange {
+    pub start_sec: f64,
+    pub end_sec: f64,
+}
+
 /// 播放器状态快照（序列化给前端）
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,8 +71,11 @@ pub struct PlayerSnapshot {
     pub width: i64,
     pub height: i64,
     pub error: String,
-    /// 当前播放位置之后已缓冲/缓存的秒数（`demuxer-cache-time`，未知或负值归一为 0）
+    /// 当前播放位置之后可继续播放的缓存时间（秒，`demuxer-cache-time - time-pos`，下限 0；未知为 0）
     pub cache_sec: f64,
+    /// 真实已缓冲且可 seek 的区间列表（来自 mpv `demuxer-cache-state/seekable-ranges`）；
+    /// 按时间升序、合并重叠/极近区间，可能不连续（seek 到未缓存区间后会形成多段）。
+    pub buffered_ranges: Vec<PlayerBufferRange>,
     /// 缓存下载速度（字节/秒，`cache-speed`，未知或负值归一为 0）
     pub buffer_speed_bps: f64,
     /// 是否已经有过真实视频帧输出（VIDEO_RECONFIG 后为 true）；
@@ -129,6 +140,7 @@ impl Default for PlayerSnapshot {
             height: 0,
             error: String::new(),
             cache_sec: 0.0,
+            buffered_ranges: Vec::new(),
             buffer_speed_bps: 0.0,
             video_ready: false,
             container_fps: 0.0,
@@ -1163,9 +1175,15 @@ fn build_snapshot(api: &MpvApi, handle: *mut c_void, inner: &Arc<Mutex<Inner>>) 
         .get_i64(handle, "video-params/h")
         .or_else(|| api.get_i64(handle, "dheight"))
         .unwrap_or(0);
-    // 缓存进度：demuxer-cache-time（秒）与 cache-speed（bytes/s）。
-    // 暂停/未加载/流式源不可用时属性不存在或返回 NaN/负数，统一归一为非负有限值。
-    let cache_sec = non_negative(api.get_double(handle, "demuxer-cache-time"));
+    // 缓存进度：demuxer-cache-time 是已缓存末尾的时间戳（不是时长），换算成
+    // 当前播放位置之后的秒数供旧字段兼容；真实缓冲区域用 buffered_ranges。
+    let cache_end_sec = api.get_double(handle, "demuxer-cache-time").unwrap_or(0.0);
+    let cache_sec = if cache_end_sec.is_finite() {
+        (cache_end_sec - position).max(0.0)
+    } else {
+        0.0
+    };
+    let buffered_ranges = read_buffered_ranges(api, handle, duration);
     let buffer_speed_bps = non_negative(api.get_double(handle, "cache-speed"));
     // 帧率 / 硬解 / 丢帧诊断（用于播放页速度行与排障；属性缺失时一律回退 0/空）
     let container_fps = non_negative(api.get_double(handle, "container-fps"));
@@ -1206,6 +1224,7 @@ fn build_snapshot(api: &MpvApi, handle: *mut c_void, inner: &Arc<Mutex<Inner>>) 
         height,
         error,
         cache_sec,
+        buffered_ranges,
         buffer_speed_bps,
         video_ready,
         container_fps,
@@ -1225,6 +1244,105 @@ fn build_snapshot(api: &MpvApi, handle: *mut c_void, inner: &Arc<Mutex<Inner>>) 
         active_audio_id,
         active_subtitle_id,
     }
+}
+
+/// 从 mpv `demuxer-cache-state` 读取真实可 seek 的已缓冲区间。
+/// 属性缺失/旧版本/非嵌套格式时返回空列表，由前端决定只隐藏缓冲条。
+fn read_buffered_ranges(
+    api: &MpvApi,
+    handle: *mut c_void,
+    duration: f64,
+) -> Vec<PlayerBufferRange> {
+    let Some(root) = api.get_node(handle, "demuxer-cache-state") else {
+        return Vec::new();
+    };
+    let Some(map) = root.as_map() else {
+        return Vec::new();
+    };
+    let mut raw = Vec::new();
+    if let Some(items) = map.get("seekable-ranges").and_then(|value| value.as_array()) {
+        for item in items {
+            let Some(entry) = item.as_map() else {
+                continue;
+            };
+            let Some(start) = entry.get("start").and_then(|value| value.as_f64()) else {
+                continue;
+            };
+            let Some(end) = entry.get("end").and_then(|value| value.as_f64()) else {
+                continue;
+            };
+            raw.push((start, end));
+        }
+    }
+    // 某些源（本地文件 / 刚开始缓存的流）seekable-ranges 为空，但 demuxer cache
+    // 已经持有 reader-pts..cache-end 这一段连续缓冲；仅在无 seekable-ranges 时兜底。
+    if raw.is_empty() {
+        let mut start = map.get("reader-pts").and_then(|value| value.as_f64());
+        let mut end = map
+            .get("cache-end")
+            .and_then(|value| value.as_f64())
+            .or_else(|| {
+                api.get_double(handle, "demuxer-cache-time")
+                    .filter(|value| value.is_finite())
+            });
+        let duration_guess = map.get("cache-duration").and_then(|value| value.as_f64());
+        if let (None, Some(end), Some(guess)) = (start, end, duration_guess) {
+            start = Some(end - guess);
+        }
+        if let (Some(start), None) = (start, end) {
+            if let Some(guess) = duration_guess {
+                end = Some(start + guess);
+            }
+        }
+        if let (Some(start), Some(end)) = (start, end) {
+            raw.push((start, end));
+        }
+    }
+    normalize_buffered_ranges(raw, duration)
+}
+
+/// 规范化缓冲区间：剔除非法/空区间、裁剪到片长、按时间排序并合并重叠或
+/// 极近（≤ 50ms）区间；保留真正不连续的间隔，最多输出 64 段。
+fn normalize_buffered_ranges(raw: Vec<(f64, f64)>, duration: f64) -> Vec<PlayerBufferRange> {
+    let max_duration = (duration.is_finite() && duration > 0.0).then_some(duration);
+    let mut ranges: Vec<(f64, f64)> = raw
+        .into_iter()
+        .filter_map(|(start, end)| {
+            if !start.is_finite() || !end.is_finite() {
+                return None;
+            }
+            let start = start.max(0.0);
+            let mut end = end.max(0.0);
+            if let Some(max) = max_duration {
+                if start >= max {
+                    return None;
+                }
+                end = end.min(max);
+            }
+            (end - start > 0.001).then_some((start, end))
+        })
+        .collect();
+    ranges.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1 + 0.05 {
+                if end > last.1 {
+                    last.1 = end;
+                }
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+    merged.truncate(64);
+    merged
+        .into_iter()
+        .map(|(start, end)| PlayerBufferRange {
+            start_sec: start,
+            end_sec: end,
+        })
+        .collect()
 }
 
 /// 枚举 mpv `track-list`，返回（音轨，字幕轨，当前音轨 id，当前字幕轨 id）。
@@ -1480,6 +1598,88 @@ mod tests {
         assert_eq!(normalize_track_id("no"), "no");
         assert_eq!(normalize_track_id(" 3 "), "3");
         assert_eq!(normalize_track_id("auto"), "auto");
+    }
+
+    #[test]
+    fn player_reports_buffered_ranges_from_cache_state() {
+        if crate::ffi::MpvApi::load_default().is_err() {
+            eprintln!("skip: 当前环境没有可用的 libmpv");
+            return;
+        }
+        let dir = test_temp_dir("buffer-ranges");
+        std::fs::create_dir_all(&dir).expect("创建临时目录失败");
+        let media = dir.join("silent.wav");
+        std::fs::write(&media, silent_wav(3)).expect("写入 WAV 失败");
+        let options = PlayerOptions {
+            hwdec: "no".to_string(),
+            volume: 0.0,
+            rate: 1.0,
+        };
+        let player = Player::new_with_options(
+            RenderTarget::standalone(320, 180),
+            None,
+            &options,
+        )
+        .expect("创建播放器失败");
+        player
+            .open(&media.to_string_lossy(), &[], Some(0.0))
+            .expect("open 失败");
+        let _ = player.wait_ready(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(150));
+        let snapshot = player.snapshot();
+        eprintln!(
+            "buffered_ranges={:?} cache_sec={} duration={}",
+            snapshot.buffered_ranges, snapshot.cache_sec, snapshot.duration_sec
+        );
+        if snapshot.cache_sec > 0.01 {
+            assert!(
+                !snapshot.buffered_ranges.is_empty(),
+                "有缓存时应至少给出一段真实缓冲区间"
+            );
+        }
+        for range in &snapshot.buffered_ranges {
+            assert!(range.start_sec >= 0.0 && range.end_sec > range.start_sec);
+            if snapshot.duration_sec > 0.0 {
+                assert!(range.end_sec <= snapshot.duration_sec + 0.001);
+            }
+        }
+        drop(player);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_buffered_ranges_sorts_merges_and_preserves_gaps() {
+        let result = normalize_buffered_ranges(
+            vec![
+                (20.0, 30.0),
+                (0.0, 10.0),
+                (10.02, 15.0),
+                (-5.0, 2.0),
+                (40.0, 40.0),
+                (15.03, 18.0),
+                (90.0, 120.0),
+                (101.0, 102.0),
+                (f64::NAN, 5.0),
+            ],
+            100.0,
+        );
+        assert_eq!(
+            result,
+            vec![
+                PlayerBufferRange {
+                    start_sec: 0.0,
+                    end_sec: 18.0,
+                },
+                PlayerBufferRange {
+                    start_sec: 20.0,
+                    end_sec: 30.0,
+                },
+                PlayerBufferRange {
+                    start_sec: 90.0,
+                    end_sec: 100.0,
+                },
+            ]
+        );
     }
 
     /// 非负归一（缓存/帧率字段）保持既有语义。

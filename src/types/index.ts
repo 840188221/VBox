@@ -307,6 +307,12 @@ export interface PlayerFrame {
   height: number
 }
 
+/** 真实已缓冲且可寻址的区间（秒，来自 mpv `demuxer-cache-state/seekable-ranges`） */
+export interface PlayerBufferRange {
+  startSec: number
+  endSec: number
+}
+
 export interface PlayerState {
   status: PlayerStatus
   /** 当前打开的媒体地址（idle 时为空串） */
@@ -325,8 +331,10 @@ export interface PlayerState {
   /** 视频原始宽高（像素，0 表示未知） */
   width: number
   height: number
-  /** 当前播放位置之后已缓冲/缓存的时长（秒）；0 表示未知或无缓存 */
+  /** 当前播放位置之后可继续播放的缓存时间（秒，`demuxer-cache-time - time-pos`，下限 0）；0 表示未知或无缓存 */
   cacheSec: number
+  /** 真实已缓冲/可寻址区间列表（来自 mpv `demuxer-cache-state/seekable-ranges`），按时间升序，可能不连续 */
+  bufferedRanges: PlayerBufferRange[]
   /** 当前网络缓冲/下载速度（字节/秒）；0 表示未知 */
   bufferSpeedBps: number
   /** 是否已有真实视频帧输出（false 时前端不挖洞，避免缓冲期看到透明窗口） */

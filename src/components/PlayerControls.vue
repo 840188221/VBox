@@ -227,12 +227,20 @@ const percent = computed(() => {
   if (duration.value <= 0) return 0
   return Math.min(100, Math.max(0, (position.value / duration.value) * 100))
 })
-/** 缓存进度：当前位置 + 已缓冲秒数；始终不早于播放进度（视觉上缓存层包住 fill） */
-const bufferPercent = computed(() => {
-  if (duration.value <= 0) return 0
-  const cacheSec = Math.max(0, props.state.cacheSec || 0)
-  const cached = Math.min(100, ((position.value + cacheSec) / duration.value) * 100)
-  return Math.max(percent.value, Math.max(0, cached))
+/** 真实已缓冲且可寻址的区间（可多段、可不连续；不随播放位或拖动改变位置） */
+const bufferedSegments = computed(() => {
+  if (duration.value <= 0) return []
+  const total = duration.value
+  const segments: Array<{ left: number; width: number; key: string }> = []
+  for (const range of props.state.bufferedRanges ?? []) {
+    const start = Math.max(0, Math.min(total, Number(range.startSec)))
+    const end = Math.max(start, Math.min(total, Number(range.endSec)))
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end - start <= 0.05) continue
+    const left = (start / total) * 100
+    const width = ((end - start) / total) * 100
+    segments.push({ left, width, key: `${start.toFixed(3)}-${end.toFixed(3)}` })
+  }
+  return segments.slice(0, 64)
 })
 const isPlaying = computed(() => props.state.status === 'playing' && !props.state.paused)
 const totalLabel = computed(() => (duration.value > 0 ? formatDuration(duration.value) : '--:--'))
@@ -603,10 +611,12 @@ function episodeText(episode: Episode, index: number): string {
         @pointerleave="onTrackLeave"
       >
         <div class="progress-track">
-          <!-- 缓存进度层：位于轨道背景之上、播放进度之下（只做展示，不拦截指针） -->
+          <!-- 真实缓冲区间（可多段、可不连续；不随播放位或拖动改变位置） -->
           <div
+            v-for="segment in bufferedSegments"
+            :key="segment.key"
             class="progress-buffer"
-            :style="{ width: `${bufferPercent}%` }"
+            :style="{ left: `${segment.left}%`, width: `${segment.width}%` }"
           />
           <div
             class="progress-fill"
@@ -1720,7 +1730,6 @@ function episodeText(episode: Episode, index: number): string {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 0;
   border-radius: 10000px;
   background: rgba(255, 255, 255, 0.45);
   transition: width 0.2s ease;
