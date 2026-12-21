@@ -15,6 +15,8 @@ import type {
 
 const props = defineProps<{
   controlsId: string
+  /** 所属插件标识，用于按插件持久化上次控制栏滤镜选择 */
+  pluginId?: string
   config: PluginPlayerControlsConfig
   /** 只有内嵌原生播放处于活动状态时才显示控制条 */
   active: boolean
@@ -119,6 +121,46 @@ const sessionPresets = ref<Record<string, string>>({})
 let pluginsLoaded = false
 let pluginsLoading = false
 
+const FILTER_PREFS_PREFIX = 'vbox.plugin.session-filters.'
+
+interface SessionFilterPrefs {
+  ids: string[]
+  presets: Record<string, string>
+}
+
+function filterPrefsKey(): string {
+  return `${FILTER_PREFS_PREFIX}${props.pluginId || 'default'}`
+}
+
+function readSessionFilterPrefs(): SessionFilterPrefs | null {
+  try {
+    const raw = window.localStorage.getItem(filterPrefsKey())
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SessionFilterPrefs> | null
+    if (!parsed || !Array.isArray(parsed.ids)) return null
+    const presets: Record<string, string> = {}
+    if (parsed.presets && typeof parsed.presets === 'object') {
+      for (const [key, value] of Object.entries(parsed.presets)) {
+        if (typeof value === 'string' && value) presets[key] = value
+      }
+    }
+    return {
+      ids: parsed.ids.filter((id): id is string => typeof id === 'string' && id.length > 0),
+      presets,
+    }
+  } catch {
+    return null
+  }
+}
+
+function persistSessionFilters(ids: string[], presets: Record<string, string>): void {
+  try {
+    window.localStorage.setItem(filterPrefsKey(), JSON.stringify({ ids, presets }))
+  } catch {
+    // localStorage 不可用时仅当前会话生效
+  }
+}
+
 const needsFilters = computed(
   () => !props.config.buttons || props.config.buttons.includes('enhance'),
 )
@@ -143,15 +185,38 @@ async function loadPlugins(): Promise<void> {
           .slice()
           .sort((a, b) => a.order - b.order)
       if (!overview.disabled) {
-        const enabledIds: string[] = []
+        const availableIds = new Set(
+          rawPlugins.value.filter((plugin) => plugin.enabled).map((plugin) => plugin.id),
+        )
+        const stored = readSessionFilterPrefs()
+        let activeIds: string[]
         const presets: Record<string, string> = {}
-        for (const plugin of rawPlugins.value) {
-          if (!plugin.enabled) continue
-          enabledIds.push(plugin.id)
-          if (plugin.preset) presets[plugin.id] = plugin.preset
+        if (stored) {
+          activeIds = normalizeSessionFilters(stored.ids.filter((id) => availableIds.has(id)))
+          for (const plugin of rawPlugins.value) {
+            if (!activeIds.includes(plugin.id)) continue
+            const savedPreset = stored.presets[plugin.id]
+            const preset =
+              savedPreset && plugin.shaders.some((shader) => shader.id === savedPreset)
+                ? savedPreset
+                : plugin.preset || plugin.shaders[0]?.id || ''
+            if (preset) presets[plugin.id] = preset
+          }
+        } else {
+          const enabledIds = rawPlugins.value
+            .filter((plugin) => plugin.enabled)
+            .map((plugin) => plugin.id)
+          activeIds = normalizeSessionFilters(enabledIds)
+          for (const plugin of rawPlugins.value) {
+            if (!activeIds.includes(plugin.id)) continue
+            if (plugin.preset) presets[plugin.id] = plugin.preset
+          }
         }
-        filterIds.value = enabledIds
+        filterIds.value = activeIds
         sessionPresets.value = presets
+        if (stored) {
+          await applySessionFilters(activeIds, presets).catch(() => {})
+        }
       }
   } catch {
     // 滤镜列表失败不影响控制条其余功能；下次挂载可重试
@@ -169,22 +234,45 @@ watch(
 )
 
 const pluginItems = computed<PluginInfo[]>(() =>
-  rawPlugins.value.map((plugin) => {
-    const preset =
-      sessionPresets.value[plugin.id] || plugin.preset || plugin.shaders[0]?.id || ''
-    return {
-      ...plugin,
-      enabled: filterIds.value.includes(plugin.id),
-      preset,
-    }
-  }),
+  rawPlugins.value
+    .filter((plugin) => plugin.enabled)
+    .map((plugin) => {
+      const preset =
+        sessionPresets.value[plugin.id] || plugin.preset || plugin.shaders[0]?.id || ''
+      return {
+        ...plugin,
+        available: true,
+        enabled: filterIds.value.includes(plugin.id),
+        preset,
+      }
+    }),
 )
+
+/** 控制栏「画质增强」高亮跟随会话里内置 Anime4K 的激活状态与预设 */
+const sessionEnhance = computed(() => {
+  const bundledId = 'vbox.anime4k'
+  if (!filterIds.value.includes(bundledId)) return 'off'
+  const plugin = rawPlugins.value.find((item) => item.id === bundledId)
+  const preset = sessionPresets.value[bundledId] || plugin?.preset || 'standard'
+  return ['lite', 'standard', 'strong'].includes(preset) ? preset : 'off'
+})
 
 function pluginPurposeById(id: string): string {
   const plugin = rawPlugins.value.find((item) => item.id === id)
   if (!plugin) return ''
   const entries = [...plugin.shaders, ...plugin.videoFilters, ...plugin.audioFilters]
   return entries.find((entry) => entry.category)?.category || ''
+}
+
+function normalizeSessionFilters(ids: string[]): string[] {
+  const out: string[] = []
+  for (const id of ids) {
+    const category = pluginPurposeById(id)
+    const exclusive = category === 'upscale' || category === 'hdr'
+    if (exclusive && out.some((item) => pluginPurposeById(item) === category)) continue
+    out.push(id)
+  }
+  return out
 }
 
 function mergeExclusive(previous: string[], id: string): string[] {
@@ -201,6 +289,7 @@ function mergeExclusive(previous: string[], id: string): string[] {
 async function applySessionFilters(next: string[], presets: Record<string, string>): Promise<void> {
   // 空列表也要调用 set（建立空的会话覆盖），避免回落到全局启用滤镜。
   await api.pluginSetSessionFilters(next, presets)
+  persistSessionFilters(next, presets)
 }
 
 async function onTogglePlugin(id: string, enabled: boolean): Promise<void> {
@@ -273,7 +362,7 @@ function emitAction(
 onBeforeUnmount(() => {
   disposed = true
   clearHideTimer()
-  if (filterIds.value.length) {
+  if (pluginsLoaded) {
     void api.pluginClearSessionFilters().catch(() => {})
   }
 })
@@ -299,9 +388,9 @@ onBeforeUnmount(() => {
       :danmaku-opacity="config.danmakuOpacity ?? 0.9"
       :danmaku-speed="config.danmakuSpeed ?? 150"
       :danmaku-font-size="config.danmakuFontSize ?? 16"
-      :danmaku-area="config.danmakuArea ?? 'most'"
+      :danmaku-area="config.danmakuArea ?? 'quarter'"
       :mini-progress="Boolean(config.miniProgress)"
-      :enhance="'off'"
+      :enhance="sessionEnhance"
       :plugin-items="pluginItems"
       :intro-sec="config.introSec ?? null"
       :outro-sec="config.outroSec ?? null"
@@ -324,7 +413,10 @@ onBeforeUnmount(() => {
       @set-danmaku-opacity="(value: number) => emitAction('set-danmaku-opacity', { value })"
       @set-danmaku-speed="(value: number) => emitAction('set-danmaku-speed', { value })"
       @set-danmaku-font-size="(value: number) => emitAction('set-danmaku-font-size', { value })"
-      @set-danmaku-area="(value: 'half' | 'most' | 'full') => emitAction('set-danmaku-area', { area: value })"
+      @set-danmaku-area="
+        (value: 'quarter' | 'half' | 'threeQuarter' | 'full') =>
+          emitAction('set-danmaku-area', { area: value })
+      "
       @toggle-mini-progress="emitAction('toggle-mini-progress')"
       @select-quality="(qualityId: string) => emitAction('select-quality', { qualityId })"
       @set-intro="emitAction('set-intro')"

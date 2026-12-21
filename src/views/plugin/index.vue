@@ -568,12 +568,23 @@ watch(
         ? 'opening'
         : mapPlaybackState(status)
     if (effective === 'playing') {
-      // 等下一帧宿主先把视频洞打开再通知插件隐藏封面，避免先露底闪一下。
+      // 等宿主真正打开视频洞后再通知插件隐藏封面，避免封面先消失露出背景。
       const targetHandle = handle
-      window.requestAnimationFrame(() => {
-        if (activeHandle !== targetHandle || !isHandleLive(targetHandle)) return
-        setHandleState(targetHandle, 'playing')
-      })
+      const notifyPlaying = (attempt = 0): void => {
+        window.requestAnimationFrame(() => {
+          if (activeHandle !== targetHandle || !isHandleLive(targetHandle)) return
+          if (
+            isEmbeddedMode(targetHandle.mode) &&
+            !embeddedPlayer.videoRect.value &&
+            attempt < 12
+          ) {
+            notifyPlaying(attempt + 1)
+            return
+          }
+          setHandleState(targetHandle, 'playing')
+        })
+      }
+      notifyPlaying()
       return
     }
     setHandleState(handle, effective)
@@ -974,8 +985,13 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
   const source = normalizePluginSource(asRecord(params.source))
   const options = asRecord(params.options) ?? {}
   const embedded = options.embedded === true
+  // 连续内嵌播放（例如自动切下一集）：不关闭表面、不隐藏视频洞，
+  // 直接让同一个 mpv 实例 loadfile 替换媒体，避免黑屏与等待提示。
+  const previousHandle = activeHandle
+  const canReuseEmbedded =
+    embedded && !pluginSurface && embeddedActive && previousHandle?.mode === 'embedded'
   if (pluginSurface) await releasePluginSurface(true)
-  if (activeHandle) await stopPluginPlayback(true)
+  if (activeHandle && !canReuseEmbedded) await stopPluginPlayback(true)
   const handle: PlayerHandle = {
     id: `ph-${++handleSeq}`,
     state: 'opening',
@@ -984,6 +1000,11 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     mode: embedded ? 'embedded' : 'overlay',
   }
   activeHandle = handle
+  if (canReuseEmbedded && previousHandle) {
+    resetEmbedFreeze()
+    previousHandle.state = 'idle'
+    sendPlayerEvent(previousHandle.id, 'state', 'idle')
+  }
   playerTitle.value = source.title || current.name
   const startSec = source.startSec ?? 0
   const applyVolume = async (): Promise<void> => {
@@ -1400,10 +1421,7 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
     out.danmakuFontSize = danmakuNumber(raw.danmakuFontSize, 8, 64, 'danmakuFontSize')
   }
   if (has('danmakuArea')) {
-    if (raw.danmakuArea !== 'half' && raw.danmakuArea !== 'most' && raw.danmakuArea !== 'full') {
-      throw rpcError('E_INVALID_ARGUMENT', 'danmakuArea 只能是 half / most / full')
-    }
-    out.danmakuArea = raw.danmakuArea
+    out.danmakuArea = normalizeDanmakuArea(raw.danmakuArea, 'quarter')
   }
   if (has('miniProgress')) {
     if (typeof raw.miniProgress !== 'boolean') {
@@ -1453,7 +1471,7 @@ function createPlayerControlsConfig(
     danmakuOpacity: 0.9,
     danmakuSpeed: 150,
     danmakuFontSize: 16,
-    danmakuArea: 'most',
+    danmakuArea: 'quarter',
     miniProgress: false,
     introSec: null,
     outroSec: null,
@@ -1537,8 +1555,14 @@ function danmakuNumber(value: unknown, min: number, max: number, label: string):
 
 function normalizeDanmakuArea(value: unknown, fallback: PluginDanmakuConfig['area']): PluginDanmakuConfig['area'] {
   if (value === undefined || value === null) return fallback
-  if (value === 'half' || value === 'most' || value === 'full') return value
-  throw rpcError('E_INVALID_ARGUMENT', 'danmaku area 只能是 half / most / full')
+  if (value === 'quarter' || value === 'half' || value === 'threeQuarter' || value === 'full') {
+    return value
+  }
+  if (value === 'most' || value === '25') return 'quarter'
+  if (value === '75') return 'threeQuarter'
+  if (value === '50') return 'half'
+  if (value === '100') return 'full'
+  throw rpcError('E_INVALID_ARGUMENT', 'danmaku area 只能是 quarter / half / threeQuarter / full')
 }
 
 function normalizeDanmakuPatch(
@@ -1588,7 +1612,7 @@ async function handleDanmakuCall(method: string, params: Record<string, unknown>
       speed: raw.speed === undefined ? 150 : danmakuNumber(raw.speed, 30, 1000, 'speed'),
       fontSize: raw.fontSize === undefined ? 16 : danmakuNumber(raw.fontSize, 8, 64, 'fontSize'),
       opacity: raw.opacity === undefined ? 1 : danmakuNumber(raw.opacity, 0, 1, 'opacity'),
-      area: normalizeDanmakuArea(raw.area, 'most'),
+      area: normalizeDanmakuArea(raw.area, 'quarter'),
       epoch: 1,
     }
     const id = `dm-${++danmakuSeq}`
@@ -2620,6 +2644,7 @@ watch(iframeEl, (el, prev) => {
     <PluginPlayerControls
       v-if="pluginControls"
       :controls-id="pluginControls.id"
+      :plugin-id="session ? session.pluginId || session.key : ''"
       :config="pluginControls.config"
       :active="pluginEmbeddedActive"
       :fullscreen="pluginFullscreen"

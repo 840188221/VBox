@@ -113,6 +113,24 @@ export function usePlayerExtras(options: {
     }
   }
 
+  function pluginPurposeOf(plugin: PluginInfo): string {
+    const entries = [...plugin.shaders, ...plugin.videoFilters, ...plugin.audioFilters]
+    return entries.find((entry) => entry.category)?.category || ''
+  }
+
+  /** 控制栏启用超分/HDR 时保持单选，设置页本身不负责排斥 */
+  async function disableExclusivePeers(id: string): Promise<void> {
+    const target = pluginItems.value.find((plugin) => plugin.id === id)
+    const category = target ? pluginPurposeOf(target) : ''
+    if (category !== 'upscale' && category !== 'hdr') return
+    const peers = pluginItems.value.filter(
+      (plugin) => plugin.id !== id && plugin.enabled && pluginPurposeOf(plugin) === category,
+    )
+    for (const peer of peers) {
+      await pluginSetEnabled(peer.id, false).catch(() => {})
+    }
+  }
+
   async function onSelectPluginPreset(id: string, preset: string) {
     try {
       const plugin = pluginItems.value.find((item) => item.id === id)
@@ -124,6 +142,7 @@ export function usePlayerExtras(options: {
         ui.notify(`${name} 已关闭`, 'info')
         return
       }
+      await disableExclusivePeers(id)
       await pluginSetPreset(id, preset)
       if (!plugin?.enabled) await pluginSetEnabled(id, true)
       await loadPlugins()
@@ -136,6 +155,7 @@ export function usePlayerExtras(options: {
 
   async function onTogglePlugin(id: string, enabled: boolean) {
     try {
+      if (enabled) await disableExclusivePeers(id)
       const overview = await pluginSetEnabled(id, enabled)
       pluginItems.value = overview.disabled ? [] : overview.plugins
       if (!overview.disabled) syncEnhanceFromPlugins()

@@ -1377,6 +1377,7 @@ async fn load_and_play(
     player.play().map_err(|e| e.to_string())?;
     player.set_volume(volume).map_err(|e| e.to_string())?;
     player.set_rate(rate).map_err(|e| e.to_string())?;
+    player.refresh();
     Ok(())
 }
 
@@ -2553,7 +2554,25 @@ pub fn player_set_mute(app: AppHandle, muted: bool) -> Result<(), String> {
 
 #[tauri::command]
 pub fn player_set_rate(app: AppHandle, rate: f64) -> Result<(), String> {
-    with_player(&app, |player| player.set_rate(rate))
+    if !rate.is_finite() {
+        return Err("倍速不是有效数字".to_string());
+    }
+    let value = rate.clamp(0.25, 4.0);
+    with_player(&app, |player| {
+        player.set_rate(value)?;
+        player.refresh();
+        Ok(())
+    })?;
+    if let Some(store) = app.try_state::<crate::player_prefs::PlayerPrefsStore>() {
+        let mut prefs = store.load();
+        if (prefs.rate - value).abs() > 0.001 {
+            prefs.rate = value;
+            if let Err(err) = store.save(&prefs) {
+                crate::logs::push("warn", format!("保存播放倍速失败：{err}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// 播放器页面「画质」开关：驱动内置 Anime4K 插件（启用 + 预设），并把选择写回

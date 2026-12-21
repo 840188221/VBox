@@ -267,6 +267,7 @@ const emit = defineEmits<{
         :epoch="danmakuEpoch"
         :speed="150"
         :font-size="18"
+        :rate="state.rate"
       />
 
       <!-- 顶部信息条（剧集名/集数、分辨率、当前时间） -->

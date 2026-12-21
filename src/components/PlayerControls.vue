@@ -54,7 +54,7 @@ const props = withDefaults(
     danmakuOpacity?: number
     danmakuSpeed?: number
     danmakuFontSize?: number
-    danmakuArea?: 'half' | 'most' | 'full'
+    danmakuArea?: 'quarter' | 'half' | 'threeQuarter' | 'full'
     /** 迷你进度条开关状态 */
     miniProgress?: boolean
     /** 当前线路的选集；空数组时「选集」按钮置灰 */
@@ -102,7 +102,7 @@ const props = withDefaults(
     danmakuOpacity: 0.9,
     danmakuSpeed: 150,
     danmakuFontSize: 16,
-    danmakuArea: 'most',
+    danmakuArea: 'quarter',
     miniProgress: false,
     episodes: () => [],
     activeEpisode: -1,
@@ -135,7 +135,7 @@ const emit = defineEmits<{
   (e: 'set-danmaku-opacity', value: number): void
   (e: 'set-danmaku-speed', value: number): void
   (e: 'set-danmaku-font-size', value: number): void
-  (e: 'set-danmaku-area', value: 'half' | 'most' | 'full'): void
+  (e: 'set-danmaku-area', value: 'quarter' | 'half' | 'threeQuarter' | 'full'): void
   (e: 'toggle-mini-progress'): void
   (e: 'select-quality', id: string): void
   (e: 'select-subtitle', id: string): void
@@ -447,6 +447,7 @@ const anyPanelOpen = computed(
     rateOpen.value ||
     volumeOpen.value ||
     downloadOpen.value ||
+    danmakuOpen.value ||
     moreLeftOpen.value ||
     moreRightOpen.value,
 )
@@ -581,10 +582,15 @@ function pluginSubLabel(plugin: PluginInfo) {
   return plugin.type === 'shader' ? '着色器' : plugin.type === 'filter' ? '滤镜' : '组合'
 }
 
+/** 只展示设置页已启用的滤镜，未启用项由设置页管理，避免播放器浮层出现未开启滤镜。 */
+const visiblePluginItems = computed(() =>
+  props.pluginItems.filter((plugin) => plugin.available === true || plugin.enabled),
+)
+
 /** 按用途分组，只保留有插件的组。 */
 const pluginGroups = computed(() => {
   const buckets = new Map<PluginPurpose, PluginInfo[]>()
-  for (const plugin of props.pluginItems) {
+  for (const plugin of visiblePluginItems.value) {
     const purpose = pluginPurpose(plugin)
     const list = buckets.get(purpose) ?? []
     list.push(plugin)
@@ -1035,13 +1041,15 @@ function episodeText(episode: Episode, index: number): string {
           </div>
         </el-popover>
 
-        <!-- 弹幕设置（插件开启 danmakuSettings 时复用宿主 PlayerControls 弹层样式） -->
+        <!-- 弹幕设置（插件开启 danmakuSettings 时复用宿主 PlayerControls 弹层样式；悬停展开，点击按钮切换开关） -->
         <el-popover
           v-if="hasButton('danmaku') && danmakuSettings && !isRightCollapsed('danmaku')"
           v-model:visible="danmakuOpen"
           placement="top"
           :width="268"
-          trigger="click"
+          trigger="hover"
+          :show-after="80"
+          :hide-after="120"
           :popper-style="POPOVER_STYLE"
           :show-arrow="false"
           popper-class="player-popover"
@@ -1053,8 +1061,9 @@ function episodeText(episode: Episode, index: number): string {
               :class="{ 'is-active': danmaku || danmakuOpen }"
               :disabled="disabled"
               :aria-pressed="danmaku"
-              aria-label="弹幕设置"
-              title="弹幕设置"
+              :aria-label="danmaku ? '关闭弹幕' : '开启弹幕'"
+              :title="danmaku ? '关闭弹幕' : '开启弹幕'"
+              @click="emit('toggle-danmaku')"
             >
               <SolarIcon
                 name="chat-round-line"
@@ -1069,30 +1078,26 @@ function episodeText(episode: Episode, index: number): string {
           </div>
           <div class="danmaku-settings">
             <div class="danmaku-setting-row">
-              <span>显示弹幕</span>
-              <el-switch
-                :model-value="danmaku"
-                size="small"
-                :disabled="disabled"
-                aria-label="显示弹幕"
-                @update:model-value="emit('toggle-danmaku')"
-              />
-            </div>
-            <div class="danmaku-setting-row">
               <span>显示区域</span>
               <div class="danmaku-area-segments" role="group" aria-label="弹幕显示区域">
                 <button
                   v-for="option in [
-                    { id: 'half', label: '上半屏' },
-                    { id: 'most', label: '上 2/3' },
-                    { id: 'full', label: '全屏' },
+                    { id: 'quarter', label: '25%' },
+                    { id: 'half', label: '50%' },
+                    { id: 'threeQuarter', label: '75%' },
+                    { id: 'full', label: '100%' },
                   ]"
                   :key="option.id"
                   type="button"
                   class="danmaku-area-segment"
                   :class="{ 'is-current': danmakuArea === option.id }"
                   :aria-pressed="danmakuArea === option.id"
-                  @click="emit('set-danmaku-area', option.id as 'half' | 'most' | 'full')"
+                  @click="
+                    emit(
+                      'set-danmaku-area',
+                      option.id as 'quarter' | 'half' | 'threeQuarter' | 'full',
+                    )
+                  "
                 >
                   {{ option.label }}
                 </button>
@@ -1418,10 +1423,10 @@ function episodeText(episode: Episode, index: number): string {
               />
             </button>
           </template>
-          <template v-if="props.pluginItems.length">
+          <template v-if="visiblePluginItems.length">
             <div class="pop-head pop-head--plugins">
               <span>插件</span>
-              <span class="pop-count">{{ props.pluginItems.filter((item) => item.enabled).length }} 个启用</span>
+              <span class="pop-count">{{ visiblePluginItems.filter((item) => item.enabled).length }} 个启用</span>
             </div>
             <div class="track-list track-list--plugins">
               <section
@@ -1481,6 +1486,7 @@ function episodeText(episode: Episode, index: number): string {
               </section>
             </div>
           </template>
+          <p v-else class="pop-empty">设置中未启用任何滤镜</p>
         </el-popover>
 
         <!-- 倍速 -->
@@ -1685,9 +1691,9 @@ function episodeText(episode: Episode, index: number): string {
               </template>
               <div class="pop-head pop-head--plugins">
                 <span>插件</span>
-                <span class="pop-count">{{ props.pluginItems.filter((item) => item.enabled).length }} 个启用</span>
+                <span class="pop-count">{{ visiblePluginItems.filter((item) => item.enabled).length }} 个启用</span>
               </div>
-              <div class="track-list track-list--plugins">
+              <div v-if="visiblePluginItems.length" class="track-list track-list--plugins">
                 <section
                   v-for="group in pluginGroups"
                   :key="group.key"
@@ -1744,6 +1750,7 @@ function episodeText(episode: Episode, index: number): string {
                   </div>
                 </section>
               </div>
+              <p v-else class="pop-empty">设置中未启用任何滤镜</p>
             </el-popover>
 
             <!-- 播放倍速：同样作为二级浮层 -->
@@ -2388,7 +2395,7 @@ function episodeText(episode: Episode, index: number): string {
 
 .danmaku-area-segments {
   display: inline-grid;
-  grid-template-columns: repeat(3, auto);
+  grid-template-columns: repeat(4, auto);
   gap: 3px;
   padding: 3px;
   border-radius: 9px;
@@ -2597,10 +2604,6 @@ function episodeText(episode: Episode, index: number): string {
 }
 
 /* 画质浮层里的插件快捷列表：插件多时可滚动，避免浮层高过屏幕 */
-.pop-head--plugins {
-  margin-top: 8px;
-}
-
 .track-list--plugins {
   max-height: 220px;
   overflow: auto;

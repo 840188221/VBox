@@ -1151,35 +1151,8 @@ pub fn plugin_set_enabled(
     id: String,
     enabled: bool,
 ) -> Result<PluginOverview, String> {
-    // 超分 / HDR 同一时间只保留一个：启用目标前先停用同用途的其它插件。
-    let exclusive: Vec<String> = if enabled {
-        let plugins = store.overview().plugins;
-        let target = plugins.iter().find(|plugin| plugin.id == id);
-        match target.and_then(selected_category) {
-            Some("upscale") | Some("hdr") => {
-                let category = target
-                    .and_then(selected_category)
-                    .map(|value| value.to_string());
-                plugins
-                    .iter()
-                    .filter(|plugin| {
-                        plugin.enabled
-                            && plugin.id != id
-                            && selected_category(plugin) == category.as_deref()
-                    })
-                    .map(|plugin| plugin.id.clone())
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
-    } else {
-        Vec::new()
-    };
     {
         let mut state = store.state();
-        for other in exclusive {
-            state.enabled.retain(|item| item != &other);
-        }
         state.enabled.retain(|item| item != &id);
         if enabled {
             state.enabled.push(id.clone());

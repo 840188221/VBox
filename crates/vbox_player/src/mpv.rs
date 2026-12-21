@@ -418,6 +418,7 @@ impl Player {
             inner.opening = true;
             inner.ended = false;
             inner.error.clear();
+            inner.video_ready = false;
         }
         let header_fields = headers
             .iter()
@@ -446,7 +447,9 @@ impl Player {
         }
         self.api
             .command(self.handle, &["loadfile", url, "replace"])?;
-        self.publish();
+        // 立即按新 inner 状态重建快照：publish() 会重复广播上一次的旧快照，
+        // 换集时旧媒体的 ended 快照会让上层误以为新一集已经结束而连跳两集。
+        self.refresh();
         Ok(())
     }
 

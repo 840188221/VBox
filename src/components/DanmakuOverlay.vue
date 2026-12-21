@@ -16,10 +16,12 @@ const props = withDefaults(
     speed?: number
     fontSize?: number
     opacity?: number
-    /** 弹幕可用高度：上半屏 / 上 2/3 / 全屏 */
-    area?: 'half' | 'most' | 'full'
+    /** 播放倍速：弹幕时钟按倍速推进，滚动速度同步变快 */
+    rate?: number
+    /** 弹幕可用高度：25% / 50% / 75% / 100% */
+    area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
   }>(),
-  { epoch: 0, speed: 150, fontSize: 16, opacity: 1, area: 'full' },
+  { epoch: 0, speed: 150, fontSize: 16, opacity: 1, rate: 1, area: 'quarter' },
 )
 
 interface ActiveComment {
@@ -68,7 +70,14 @@ function lowerBound(targetMs: number): number {
 }
 
 function laneRowCount(lineHeight: number): number {
-  const ratio = props.area === 'half' ? 0.5 : props.area === 'most' ? 0.68 : 1
+  const ratio =
+    props.area === 'quarter'
+      ? 0.25
+      : props.area === 'half'
+        ? 0.5
+        : props.area === 'threeQuarter'
+          ? 0.75
+          : 1
   return Math.max(1, Math.floor(Math.max(1, stageHeight * ratio - 8) / lineHeight))
 }
 
@@ -214,7 +223,11 @@ function tick(timestamp: number): void {
   const dt = Math.min(0.1, Math.max(0, (timestamp - lastTs) / 1000))
   lastTs = timestamp
   if (!host.value || !props.playing || !props.enabled) return
-  clock += dt
+  const rate =
+    Number.isFinite(props.rate) && (props.rate || 0) > 0
+      ? Math.min(4, Math.max(0.25, Number(props.rate)))
+      : 1
+  clock += dt * rate
   emitDue()
   updateActive()
 }

@@ -1174,6 +1174,8 @@ export interface PluginInfo {
   bundled: boolean
   minAppVersion: string
   enabled: boolean
+  /** 控件面板内部字段：插件已由设置页启用，允许在控制栏里作为可选滤镜显示（与当前会话是否激活分开） */
+  available?: boolean
   /** 启用顺序（小的先应用） */
   order: number
   /** enabled / disabled / error / invalid */
@@ -1224,7 +1226,7 @@ export interface PluginDanmakuConfig {
   speed: number
   fontSize: number
   opacity: number
-  area: 'half' | 'most' | 'full'
+  area: 'quarter' | 'half' | 'threeQuarter' | 'full'
   epoch: number
 }
 
@@ -1253,7 +1255,7 @@ export interface PluginPlayerControlsConfig {
   danmakuOpacity?: number
   danmakuSpeed?: number
   danmakuFontSize?: number
-  danmakuArea?: 'half' | 'most' | 'full'
+  danmakuArea?: 'quarter' | 'half' | 'threeQuarter' | 'full'
   miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null
@@ -1266,7 +1268,7 @@ export interface PluginPlayerControlsAction {
   type: string
   index?: number
   qualityId?: string
-  area?: 'half' | 'most' | 'full'
+  area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
   value?: number
   muted?: boolean
 }
