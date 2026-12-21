@@ -511,7 +511,7 @@ interface VBoxFilterPack {
   readonly enabled: boolean
 }
 
-/** 滤镜包（规划：v1.1） */
+/** 滤镜包 */
 interface VBoxFilters {
   /** 已安装到 VBox 的滤镜资源包 */
   list(): Promise<VBoxFilterPack[]>

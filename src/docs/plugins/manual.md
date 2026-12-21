@@ -2,7 +2,7 @@
 
 本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.0》为准，类型声明见 `vbox-api.d.ts`。
 
-> 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed`）与开发者模式已实现；文中标注「规划」的能力（`filters`、`media.stream`、`player.surface`、`auth.login`）尚未提供，调用前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
+> 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式已实现；仅 `player.surface` 为规划能力。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
 
 完整可运行示例位于仓库 `examples/plugins/hello-vbox/`：它覆盖所有公开能力（包括规划能力的降级处理），并通过 `player.embed` 与宿主 libmpv 演示竖屏视频流的上下滑动切换；既可以通过开发者模式直接打开目录调试，也可以用 `examples/plugins/hello-vbox.vboxpkg` 安装运行。
 
@@ -340,7 +340,7 @@ coverEl.src = cover
 - 返回地址有时效（至少 10 分钟）；不要持久化到存储里，渲染时重新获取即可。
 - 支持传入 `headers` / `userAgent`，Cookie 由宿主自动附带。
 
-### 5.3 视频预览流（规划 v1.1）
+### 5.3 视频预览流（`media.stream`，已实现）
 
 如果只想在 iframe 里用 `<video>` 做一个轻量预览（不需要 mpv 滤镜/字幕），等宿主支持后：
 
@@ -529,7 +529,7 @@ async function loadHistory() {
 - 存储不加密，不要存密码、令牌、Cookie 等敏感数据；登录态由宿主管理。
 - 不要用 `localStorage` / `IndexedDB`：沙箱是不透明源，它们不可用。
 
-## 10. 登录（规划 v1.1）
+## 10. 登录（`auth.login`，已实现）
 
 登录需要宿主提供 `auth.login` 能力；在支持之前，需要登录才能工作的插件应检测能力并提示用户升级 VBox。
 

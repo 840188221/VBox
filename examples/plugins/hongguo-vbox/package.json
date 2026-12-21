@@ -11,6 +11,8 @@
     "test": "tsx tests/protocol.test.ts && tsx tests/ui-logic.test.ts && tsx tests/api-contract.test.ts && tsx tests/recommend.test.ts && tsx tests/search-detail.test.ts && tsx tests/account.test.ts && tsx tests/history-sync.test.ts && tsx tests/comments-danmaku.test.ts && tsx tests/watch-history.test.ts"
   },
   "dependencies": {
+    "@solar-icons/vue": "^2.8.0",
+    "danmaku": "^2.0.10",
     "element-plus": "^2.11.0",
     "vue": "^3.5.47"
   },

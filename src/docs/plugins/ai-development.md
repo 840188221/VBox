@@ -4,7 +4,7 @@
 
 **规范的效力顺序**：`spec.md`（行为契约）＞ `vbox-api.d.ts`（类型）＞ `manual.md`（实操）＞ 本文。任何文档与类型冲突时，以 `spec.md` 为准，并在插件仓库的 issue 里报告文档差异；不要自行猜测新接口。
 
-> 状态：插件管理、运行时、内嵌元素播放（`player.embed`）与开发者模式已实现。`filters`、`media.stream`、`player.surface`、`auth.login` 标注为「规划」。AI 不得把它们当成已经可用的能力，也不得为了「先跑起来」改用被禁止的替代方案。开发时可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `examples/plugins/hello-vbox/`。
+> 状态：插件管理、运行时、内嵌元素播放（`player.embed`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式已实现；仅 `player.surface` 标注为「规划」。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发时可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `examples/plugins/hello-vbox/`。
 
 ## 1. 给 AI 的固定输入
 
@@ -44,7 +44,7 @@
 - 持久化 → `vbox.storage`，值必须 JSON 可序列化；单插件配额 5 MB。
 - 主题 → CSS 变量（`--bg`、`--surface-card`、`--text`、`--border-light`、`--accent`、`--text-on-accent`、`--space-*`、`--radius-*`、`--shadow-*`、`--fs-*` 等）加 `vbox.theme.onChange`；不要写死颜色。
 - 系统交互 → `vbox.ui.toast / confirm / copyText / openUrl`。不要用 `window.open`、`alert`、`confirm`、`prompt` 代替。
-- 登录 → `vbox.auth.openLogin`（规划，必须 `vbox.supports('auth.login')`）；登录成功后在宿主里验证，插件永远拿不到 Cookie。
+- 登录 → `vbox.auth.openLogin`（必须 `vbox.supports('auth.login')`）；登录成功后在宿主里验证，插件永远拿不到 Cookie。
 - 能力是否可用用 `vbox.supports(name)` 判断。规划能力不可用时，给出明确的降级提示（例如「当前 VBox 版本不支持内嵌播放，已改用覆盖层播放」或「请升级 VBox」）。**禁止**用 `<video>` 直接拉远程视频来假装 mpv 播放，也禁止用 iframe 内嵌网页代替所需功能。
 
 ### 2.3 安全与合规红线
@@ -103,10 +103,10 @@ AI 应按下面的顺序工作，每一步产出可见结果，再进入下一�
 | --- | --- | --- | --- |
 | 推荐流接口 | `vbox.net.json` | 首期 | 域名必须进 `net` 白名单 |
 | 封面/头像 | `vbox.media.image` | 首期 | 不持久化代理地址 |
-| 登录 | `vbox.auth.openLogin` | 规划 v1.1 | 不支持时提示升级，不伪造登录 |
+| 登录 | `vbox.auth.openLogin` | 已实现 | 不支持时提示升级，不伪造登录 |
 | 信息流内嵌 mpv | `vbox.player.play` + `options.element`（`player.embed`） | 首期 | 不支持时降级为覆盖层 `player.play`；`player.mount` 更强表面能力为规划 v1.1 |
 | 下载 | `vbox.download.create` | 首期 | 进入 VBox 下载队列 |
-| 滤镜 | `vbox.filters.apply` | 规划 v1.1 | 只引用已安装的包 id；不可用时提示 |
+| 滤镜 | `vbox.filters.apply` | 已实现 | 只引用已安装的包 id；不可用时提示 |
 
 如果某个核心需求只能通过被禁止的方式实现，AI 必须停下来说明冲突，而不是绕开规则。
 
@@ -233,7 +233,7 @@ AI 完成任务时，用下面的结构汇报，避免只说「已完成」：
 - 网络只用 `vbox.net.*`；图片只用 `vbox.media.image`；下载只用 `vbox.download`；滤镜只用已安装包的 id；存储只用 `vbox.storage`。
 - 不修改 VBox 源码，不依赖 VBox 内部 CSS/组件；UI 只用主题 token。
 - 清单权限最小化；`net` 逐主机列出，禁止宽泛通配。
-- `media.stream`、`player.surface`、`auth.login`、`filters` 是规划能力，必须先用 `vbox.supports()` 检查并提供降级；`player.embed` 已实现，但仍需按能力检测并准备覆盖层降级。
+- `player.surface` 是规划能力，必须先用 `vbox.supports()` 检查并提供降级；`player.embed`、`media.stream`、`auth.login`、`filters` 已实现，但仍需按能力检测并准备降级。
 - 不得绕过登录、验证码、风控、DRM、付费墙；不得读取 Cookie/令牌。
 - 使用 hash 路由与 `base: './'`；Vue 只用预编译 SFC，不使用运行时模板编译。
 - 所有监听/定时器/观察者/播放句柄/表面句柄在卸载时清理。

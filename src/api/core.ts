@@ -404,6 +404,16 @@ export function pluginSetPreset(pluginId: string, preset: string) {
   return invoke<PluginOverview>('plugin_set_preset', { id: pluginId, preset })
 }
 
+/** 设置插件会话附加的滤镜包（不影响 VBox 全局滤镜配置） */
+export function pluginSetSessionFilters(ids: string[]) {
+  return invoke<void>('plugin_set_session_filters', { ids })
+}
+
+/** 清空插件会话附加的滤镜包 */
+export function pluginClearSessionFilters() {
+  return invoke<void>('plugin_clear_session_filters')
+}
+
 /** 在系统文件管理器里打开插件目录 */
 export function pluginOpenDir() {
   return invoke<void>('plugin_open_dir')

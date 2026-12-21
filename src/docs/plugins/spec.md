@@ -265,12 +265,12 @@ form-action 'none';
 | 内嵌元素播放 | `player.embed` | 首期 | `player` |
 | 内嵌 mpv 表面 | `player.surface` | 规划 v1.1 | `player` |
 | 下载 | `download` | 首期 | `download` |
-| 滤镜 | `filters` | 规划 v1.1 | `filters` |
+| 滤镜 | `filters` | 已实现 | `filters` |
 | 存储 | `storage` | 首期 | `storage` |
 | 登录窗口 | `auth.login` | 已实现 | `auth` |
 | 宿主 UI / 日志 / 主题 | `ui`、`log`、`theme` | 首期 | 无 |
 
-当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）与 `media.stream`（带登录态的预览流代理，复用 HlsProxy）；不包含 `filters`、`player.surface`：需要这些能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
+当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）、`media.stream`（带登录态的预览流代理，复用 HlsProxy）与 `filters`（插件会话级附加已安装滤镜包，不修改全局设置）；不包含 `player.surface`：需要该能力的插件必须等宿主提供后再调用，并用 `supports()` 给出降级界面（提示升级 VBox 或改用覆盖层播放）。
 
 ### 6.2 错误约定
 
@@ -754,4 +754,4 @@ button, input, select, textarea { font: inherit; color: inherit; }
 - 播放器是单实例单 mpv：现有命令 `player_open` 接收 URL 与请求头，`player_set_rect` 控制覆盖矩形的定位，Windows 用主窗口 HWND 起窗 + 透明 WebView 挖洞露画面，macOS 用子窗口贴合内容视图。`player.embed`（已实现）通过插件页里的占位元素矩形驱动同一套定位：SDK 逐帧测量元素并上报 `player.rect`，宿主把 mpv 的裁剪/挖洞放到背景层，保证 iframe 内的 DOM 覆盖层不会被裁掉；需要小心与页面切换、设置弹层、亚克力窗口、全屏的合成顺序。规划中的 `player.surface` 会把这套机制进一步抽象成独立的表面对象。
 - 网络请求应复用 VBox 既有 Rust HTTP 栈与代理/证书设置；本地媒体代理可扩展现有 `local_server.rs` 的 Range 文件服务，新增按令牌鉴权、按插件隔离的路由，并设置正确的 CSP 源与 CORS 头；严禁让现有仅按路径访问本地文件的代理路由暴露给插件。
 - 现有 `src-tauri/tauri.conf.json` 的 CSP 与 capabilities 需要为插件 iframe、SDK 桥和受控媒体源单独放行；不要为了插件把主窗口的来源限制整体放开。SDK 注入脚本由宿主从可信协议下发，插件不能伪造宿主侧 CSP。
-- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）与带登录态的预览流代理（`media.stream`）已完成；`filters`、`player.surface`、仓库签名依次排在后面。
+- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）、带登录态的预览流代理（`media.stream`）与插件会话滤镜（`filters`）已完成；`player.surface`、仓库签名依次排在后面。

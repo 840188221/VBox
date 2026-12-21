@@ -32,6 +32,7 @@
     'player.overlay',
     'player.embed',
     'download',
+    'filters',
     'storage',
     'auth.login',
     'ui',
