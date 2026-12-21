@@ -18,19 +18,21 @@
    - 匿名设备注册、完整 v5 查询与官方设备封装（`ttEncrypt` / `ttDecrypt`、`parseExactJSON`、官方签名自检向量等）。
    - 用于 `src/protocol/official-playback.ts`、`src/protocol/playback-v5-sign.ts`、`src/protocol/device-pure.ts` 及 `tests/fixtures/goldens.json` 中的测试向量。
    - MP4 CENC 解密与 `spade_a` 解包（`Mp4.java`、`Spade.java`、`Stream.java`）端口为宿主 `src-tauri/src/media_crypto.rs`，由 `player.play` / `media.stream` / `download.create` 共用；其自检向量收录在 Rust 单测与 `src-tauri/tests/fixtures/cenc_fixture.json`（fixture 结构参考 GPL-3.0-only 的 **hongguo-web** `mp4-fixture.js`）。
-   - 书城推荐（`GuessFeed.kt`）、账号 / 收藏 / 历史（`CloudAccount.kt`）、评论（`EpisodeCommentModels.kt`）与弹幕（`DanmakuRepository.kt`）的端点与解析契约端口为 `src/api/` 及其 `tests/fixtures/api/` 夹具；写操作 payload 参考 **dawei233/hongguo-drama**（GPL-3.0-only）`src/native/account-extras.js` 的协议常量与字段。
+   - 书城推荐（`GuessFeed.kt`、`AppSource.signRecommendation`）、账号 / 收藏 / 历史（`CloudAccount.kt`）、评论（`EpisodeCommentModels.kt`）与弹幕（`DanmakuRepository.kt`）的端点与解析契约端口为 `src/api/`，推荐签名与首页推荐编排端口为 `src/protocol/recommend-sign.ts` 与 `src/services/recommend.ts`；对应夹具在 `tests/fixtures/api/`。写操作 payload 参考 **dawei233/hongguo-drama**（GPL-3.0-only）`src/native/account-extras.js` 的协议常量与字段。
 
 ## 第三方库
 
 | 库 | 用途 | 运行时是否进入 `dist/` | 许可证 |
 | --- | --- | --- | --- |
 | `vue` | 预编译 SFC 界面运行时 | 是 | MIT |
+| `element-plus` | 界面组件库（按钮 / 输入框 / 下拉选择 / 选项卡 / 标签 / 提示 / 空态 / 骨架屏）及其样式表 | 是 | MIT |
+| `element-plus` 的运行时依赖 | `@ctrl/tinycolor`、`@element-plus/icons-vue`、`@floating-ui/dom`、`@popperjs/core`、`@vueuse/core`、`async-validator`、`dayjs`、`escape-html`、`lodash` / `lodash-es` / `lodash-unified`、`memoize-one`（MIT）；`normalize-wheel-es`（BSD-3-Clause） | 按需打包进 `dist/` | MIT / BSD-3-Clause |
 | `@noble/hashes` | 离线测试 Node 侧 `vbox.crypto` 实现（MD5 / SHA-512） | 否（devDependency） | MIT |
 | `@noble/ciphers` | 离线测试 Node 侧 `vbox.crypto` 实现（AES-CBC 无填充） | 否（devDependency） | MIT |
 | `fflate` | 离线测试 Node 侧 `vbox.crypto` 实现与打包脚本（gzip / zip） | 否（devDependency；打包脚本只在本机运行） | MIT |
 | `buffer` | 离线测试 Node 侧 `vbox.crypto` 的 Buffer polyfill | 否（devDependency） | MIT |
 
-运行时加密原语（`md5` / `sha256` / `sha512` / `sm3` / AES-CBC / gzip / 随机数 / base64 / hex / Buffer / `parseExactJSON`）由 VBox 宿主注入的 `vbox.crypto` 提供，不随插件安装包分发。
+运行时加密原语（`md5` / `sha256` / `sha512` / `sm3` / AES-CBC / gzip / 随机数 / base64 / hex / Buffer / `parseExactJSON`）由 VBox 宿主注入的 `vbox.crypto` 提供，不随插件安装包分发。Element Plus 样式表随构建打包进 `dist/assets/index-*.css`，颜色 / 圆角 / 字体等由 VBox 主题 token 覆盖；图标使用插件自建的内联 SVG，不加载远程字体、图标字体或 CDN。
 
 本插件自身新增代码（VBox 适配层、界面、样式、历史与展示辅助、测试）同样以 GPL-3.0-only 发布。
 

@@ -124,7 +124,7 @@ async function main(): Promise<void> {
     assert.equal(nq.session_id, 'sess-1')
     assert.equal(nq.offset, '12')
     assert.equal(nq.client_req_type, '2')
-    assert.equal(nq.filter_ids, '123,bad')
+    assert.equal(nq.filter_ids, '123')
 
     const cell = feedCellRequest(
       { cellId: '9007199254740993123', planId: '1234567890123456789', versionTag: 'ft_v1' },

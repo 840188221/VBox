@@ -115,11 +115,11 @@ function jsonBody(value: unknown): string {
 
 /* ---------------- feed / recommend ---------------- */
 
-export function feedEntryRequest(
+export function feedEntryParams(
   tab: FeedTab,
   cursor: Partial<FeedCursor> = {},
   now = Date.now(),
-): ApiRequestSpec {
+): Record<string, string> {
   const offset = Math.max(0, Math.floor(Number(cursor.offset) || 0))
   const query: Record<string, string> = {
     ...FEED_BASE_QUERY,
@@ -133,32 +133,49 @@ export function feedEntryRequest(
   }
   if (cursor.sessionId) query.session_id = cursor.sessionId
   if (cursor.sessionUuid) query.session_uuid = cursor.sessionUuid
-  if (cursor.filterIds && cursor.filterIds.length) query.filter_ids = cursor.filterIds.join(',')
+  if (cursor.filterIds && cursor.filterIds.length) {
+    query.filter_ids = cursor.filterIds.filter((id) => /^[1-9][0-9]{0,29}$/.test(id)).slice(0, 540).join(',')
+  }
   if (cursor.recentImprGids && cursor.recentImprGids.length) {
     query.recent_impr_gid = cursor.recentImprGids.join(',')
   }
-  return { method: 'GET', url: joinUrl(APP_HOST_A, PATHS.feedEntry, query) }
+  return query
+}
+
+export function feedEntryRequest(
+  tab: FeedTab,
+  cursor: Partial<FeedCursor> = {},
+  now = Date.now(),
+): ApiRequestSpec {
+  return { method: 'GET', url: joinUrl(APP_HOST_A, PATHS.feedEntry, feedEntryParams(tab, cursor, now)) }
+}
+
+export function feedCellParams(
+  flow: { cellId: string; planId: string; versionTag: string },
+  filterIds: string[] = [],
+): Record<string, string> {
+  const cellId = requireNumericId(flow.cellId, '续刷单元编号')
+  const planId = requireNumericId(flow.planId, '书城计划编号')
+  const versionTag = String(flow.versionTag ?? '').trim()
+  if (!versionTag || versionTag.length > 4096) throw new Error('续刷版本标记无效')
+  return {
+    cell_id: cellId,
+    plan_id: planId,
+    version_tag: versionTag,
+    client_template: '7',
+    change_type: '0',
+    client_req_type: '2',
+    filter_ids: filterIds.filter((id) => /^[1-9][0-9]{0,29}$/.test(id)).slice(0, 540).join(','),
+  }
 }
 
 export function feedCellRequest(
   flow: { cellId: string; planId: string; versionTag: string },
   filterIds: string[] = [],
 ): ApiRequestSpec {
-  const cellId = requireNumericId(flow.cellId, '续刷单元编号')
-  const planId = requireNumericId(flow.planId, '书城计划编号')
-  const versionTag = String(flow.versionTag ?? '').trim()
-  if (!versionTag || versionTag.length > 4096) throw new Error('续刷版本标记无效')
   return {
     method: 'GET',
-    url: joinUrl(APP_HOST_A, PATHS.feedCell, {
-      cell_id: cellId,
-      plan_id: planId,
-      version_tag: versionTag,
-      client_template: '7',
-      change_type: '0',
-      client_req_type: '2',
-      filter_ids: filterIds.filter((id) => /^[1-9][0-9]{0,29}$/.test(id)).slice(0, 540).join(','),
-    }),
+    url: joinUrl(APP_HOST_A, PATHS.feedCell, feedCellParams(flow, filterIds)),
   }
 }
 
