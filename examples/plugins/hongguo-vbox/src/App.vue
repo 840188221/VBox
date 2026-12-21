@@ -1,20 +1,23 @@
 <script setup lang="ts">
 // SPDX-License-Identifier: GPL-3.0-only
 // App shell for the Hongguo VBox plugin: hash routing + top/bottom navigation.
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from './components/AppIcon.vue'
+import DetailPage from './pages/DetailPage.vue'
 import HomePage from './pages/HomePage.vue'
 import ParsePage from './pages/ParsePage.vue'
 import SearchPage from './pages/SearchPage.vue'
 import MinePage from './pages/MinePage.vue'
 import { getVbox } from './vbox-client'
 
-type Route = 'home' | 'search' | 'parse' | 'history' | 'mine'
+type Route = 'home' | 'search' | 'detail' | 'parse' | 'history' | 'mine'
 
 interface LocationState {
   route: Route
   vid: string
   auto: boolean
+  id: string
+  q: string
   key: string
 }
 
@@ -28,7 +31,7 @@ const NAV: Array<{ route: Route; label: string; icon: string }> = [
 
 function parseLocation(): LocationState {
   if (typeof location === 'undefined') {
-    return { route: 'home', vid: '', auto: false, key: '' }
+    return { route: 'home', vid: '', auto: false, id: '', q: '', key: '' }
   }
   const raw = location.hash.replace(/^#\/?/, '')
   const at = raw.indexOf('?')
@@ -36,6 +39,7 @@ function parseLocation(): LocationState {
   const query = at >= 0 ? raw.slice(at + 1) : ''
   let route: Route = 'home'
   if (path === 'search') route = 'search'
+  else if (path === 'detail') route = 'detail'
   else if (path === 'parse') route = 'parse'
   else if (path === 'history') route = 'history'
   else if (path === 'mine') route = 'mine'
@@ -44,6 +48,8 @@ function parseLocation(): LocationState {
     route,
     vid: params.get('vid') || '',
     auto: params.get('auto') === '1',
+    id: params.get('id') || '',
+    q: params.get('q') || '',
     key: location.hash,
   }
 }
@@ -54,6 +60,7 @@ const appInfo = vbox ? vbox.app : null
 const appName = appInfo && appInfo.name ? appInfo.name : '红果短剧'
 const appVersion = appInfo && appInfo.version ? appInfo.version : '1.0.0'
 const current = ref<LocationState>(parseLocation())
+const activeNav = computed<Route>(() => (current.value.route === 'detail' ? 'search' : current.value.route))
 
 function onHashChange(): void {
   current.value = parseLocation()
@@ -88,9 +95,9 @@ onBeforeUnmount(() => {
           v-for="item in NAV"
           :key="item.route"
           class="shell-nav-link"
-          :class="{ 'is-active': current.route === item.route }"
+          :class="{ 'is-active': activeNav === item.route }"
           :href="'#/' + item.route"
-          :aria-current="current.route === item.route ? 'page' : undefined"
+          :aria-current="activeNav === item.route ? 'page' : undefined"
         >
           <AppIcon :name="item.icon" :size="19" />
           <span>{{ item.label }}</span>
@@ -112,7 +119,17 @@ onBeforeUnmount(() => {
 
       <template v-else>
         <HomePage v-if="current.route === 'home'" />
-        <SearchPage v-else-if="current.route === 'search'" />
+        <SearchPage
+          v-else-if="current.route === 'search'"
+          :initial-query="current.q"
+          :request-key="current.key"
+        />
+        <DetailPage
+          v-else-if="current.route === 'detail'"
+          :series-id="current.id"
+          :initial-vid="current.vid"
+          :request-key="current.key"
+        />
         <ParsePage
           v-else-if="current.route === 'parse' || current.route === 'history'"
           :mode="current.route === 'history' ? 'history' : 'parse'"
