@@ -2521,3 +2521,233 @@ code {
     width: 72px;
   }
 }
+
+/* ============================================================
+   M5 danmaku overlay + episode comments
+   ============================================================ */
+
+.detail-page .player-stage {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+.detail-page .player-screen {
+  position: relative;
+  z-index: 0;
+}
+
+.danmaku-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.danmaku-item {
+  position: absolute;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-card) 62%, transparent);
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--surface) 70%, transparent);
+}
+
+.danmaku-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.danmaku-input {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.danmaku-input .el-input__wrapper {
+  min-height: 32px;
+  border-radius: var(--radius-md);
+}
+
+.danmaku-send {
+  min-height: 32px;
+}
+
+.detail-comments {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.comments-login-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  border: 1px solid var(--border-light);
+}
+
+.comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.comment-input .el-textarea__inner {
+  background: var(--surface-inset);
+  color: var(--text);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--border) inset;
+  font-family: var(--font-family);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+}
+
+.comment-input .el-textarea__inner::placeholder {
+  color: var(--text-faint);
+}
+
+.comment-input .el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px var(--accent) inset, var(--ring);
+}
+
+.comment-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.comment-submit {
+  min-height: 36px;
+  font-weight: 600;
+}
+
+.comments-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+
+.comment-state {
+  padding: var(--space-2) 0;
+}
+
+.comment-empty {
+  padding: var(--space-2) 0;
+}
+
+.comment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.comment-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-light);
+}
+
+.comment-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.comment-avatar {
+  flex: 0 0 36px;
+  width: 36px;
+  min-width: 0;
+}
+
+.detail-comments .comment-avatar .media-cover {
+  border-radius: var(--radius-pill);
+}
+
+.comment-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.comment-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.comment-author {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.comment-text {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 1.65;
+  color: var(--text-regular);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.comment-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: 2px;
+}
+
+.comment-actions .el-button {
+  min-height: 28px;
+  padding: 0 var(--space-2);
+}
+
+.comments-more {
+  display: flex;
+  justify-content: center;
+}
+
+@media (max-width: 760px) {
+  .danmaku-input {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .danmaku-input .el-input__wrapper {
+    min-height: 44px;
+  }
+
+  .danmaku-bar .el-button {
+    min-height: 44px;
+  }
+
+  .detail-comments {
+    padding: var(--space-4);
+  }
+
+  .comment-submit,
+  .comment-actions .el-button,
+  .comments-more .el-button {
+    min-height: 44px !important;
+  }
+}

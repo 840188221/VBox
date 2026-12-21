@@ -43,6 +43,33 @@ export function decodeAppRoot(result: HttpResult, label: string): any {
   return root
 }
 
+/** Validate a write/action response that may use either `code` or `BaseResp.StatusCode`. */
+export function assertActionAccepted(rootJson: unknown, label: string): void {
+  const root = (rootJson && typeof rootJson === 'object' ? rootJson : {}) as Record<string, any>
+  const codes: unknown[] = []
+  if (Object.prototype.hasOwnProperty.call(root, 'code')) codes.push(root.code)
+  const base = root.BaseResp ?? root.base_resp
+  if (base && typeof base === 'object') {
+    if (Object.prototype.hasOwnProperty.call(base, 'StatusCode')) codes.push(base.StatusCode)
+    else if (Object.prototype.hasOwnProperty.call(base, 'status_code')) codes.push(base.status_code)
+  }
+  for (const raw of codes) {
+    if (raw === undefined || raw === null || raw === '') continue
+    const code = Number(raw)
+    if (!Number.isFinite(code) || code === 0) continue
+    if (code === 1003 || code === 103006) {
+      throw serviceError('登录会话已失效，请重新登录', {
+        businessCode: String(code),
+        code: 'APP_BUSINESS_ERROR',
+      })
+    }
+    throw serviceError(`${label}失败（错误码 ${String(raw)}）`, {
+      businessCode: String(raw),
+      code: 'APP_BUSINESS_ERROR',
+    })
+  }
+}
+
 /** Friendly UI message for service errors raised by search / detail calls. */
 export function friendlyServiceError(error: unknown, fallback: string): string {
   const record = (error || {}) as Partial<ServiceError> & { message?: unknown }
