@@ -146,6 +146,8 @@ function onKeydown(event: KeyboardEvent) {
 </template>
 
 <style scoped>
+
+/* 保留：封面按钮插槽样式，样式写在父组件但节点属子组件 */
 /* 卡片外壳：白底 + 圆角 + 描边 + 接触影（与 .panel 同一层级语言）；hover 抬 2px、阴影升级、描边转主色 */
 .poster-card {
   display: flex;

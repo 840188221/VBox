@@ -88,6 +88,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+
+/* 保留：v-html 注入的 markdown DOM 无 scopeId，必须穿透；且是本组件专属内容样式 */
 .markdown-view {
   min-width: 0;
   color: var(--text-regular);

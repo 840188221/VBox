@@ -194,6 +194,8 @@ onBeforeUnmount(clearCopyTimer)
 </template>
 
 <style scoped>
+
+/* 保留：文档提示 code 样式，内容样式 */
 .docs-section {
   scroll-margin-top: 64px;
 }

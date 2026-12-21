@@ -132,17 +132,15 @@ onMounted(() => {
         <span v-if="isDemo" class="demo-tag">本地演示数据</span>
         <span class="muted total">共 {{ store.total }} 条</span>
         <span class="page-toolbar__sep" aria-hidden="true" />
-        <el-tooltip content="清空历史记录" placement="bottom">
-          <el-button
-            circle
-            type="danger"
-            :disabled="store.isEmpty || store.loading"
-            aria-label="清空历史记录"
-            @click="clearOpen = true"
-          >
-            <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
-          </el-button>
-        </el-tooltip>
+        <el-button
+          circle
+          type="danger"
+          :disabled="store.isEmpty || store.loading"
+          aria-label="清空历史记录"
+          @click="clearOpen = true"
+        >
+          <template #icon><SolarIcon name="trash-bin-minimalistic" /></template>
+        </el-button>
       </div>
       </template>
     </PageHead>

@@ -46,10 +46,13 @@
   background: rgba(255, 255, 255, 0.16);
 }
 
-/* 播放态：整块透明（原生窗口在下层），方角 + 细描边 */
+/* 播放态：整块透明（原生窗口在下层）。
+   保留圆角：usePlayer 会读这里的 border-radius 生成「圆角视频洞」，
+   洞外背景层盖住 mpv 原生方窗的四角 → 视觉上就是圆角（非全屏）。
+   全屏 / 小窗 / 独立窗口各自在后面覆盖为 0，保持方角。 */
 .player-stage.is-live {
   background: transparent;
-  border-radius: 0;
+  border-radius: var(--radius-lg);
   outline-color: color-mix(in srgb, var(--border) 70%, transparent);
 }
 

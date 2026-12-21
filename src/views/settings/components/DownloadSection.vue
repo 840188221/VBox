@@ -340,6 +340,7 @@ onMounted(() => {
         <div class="setting-row__control">
           <el-input-number
             :model-value="store.settings.concurrency"
+            class="vbox-num-132"
             :min="1"
             :max="8"
             :step="1"
@@ -359,6 +360,7 @@ onMounted(() => {
         <div class="setting-row__control">
           <el-input-number
             :model-value="store.settings.speedLimitKbps"
+            class="vbox-num-132"
             :min="0"
             :max="1048576"
             :step="128"
@@ -394,6 +396,7 @@ onMounted(() => {
         <div class="setting-row__control">
           <el-input-number
             :model-value="store.settings.autoSaveLimitKbps"
+            class="vbox-num-132"
             :min="0"
             :max="1048576"
             :step="128"
@@ -523,9 +526,7 @@ onMounted(() => {
   min-width: 200px;
 }
 
-.setting-row :deep(.el-input-number) {
-  width: 132px;
-}
+/* 数字框宽度改由全局 .vbox-num-132 提供（见 element-user.scss） */
 
 .storage-panel {
   margin-top: var(--space-4);

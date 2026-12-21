@@ -165,6 +165,7 @@ onMounted(() => {
     <div class="python-path">
       <el-input
         v-model="pathInput"
+        class="vbox-input-flex"
         clearable
         placeholder="留空自动探测；也可填写 py -3 或 C:\\Python312\\python.exe"
         @keyup.enter="save"
@@ -263,9 +264,7 @@ onMounted(() => {
   align-items: center;
 }
 
-.python-path :deep(.el-input) {
-  flex: 1 1 320px;
-}
+/* 尺寸改由全局 .vbox-input-flex 提供（见 element-user.scss） */
 
 .python-tip {
   margin: 6px 0;

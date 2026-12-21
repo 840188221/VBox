@@ -264,34 +264,6 @@ watch(() => route.query.section, applySectionQuery)
   display: none;
 }
 
-/* 输入框 / 选择器：边界靠可见描边 + 卡片白底，缩放 125% 时也不糊成一片 */
-.settings-page :deep(.el-input__wrapper),
-.settings-page :deep(.el-select__wrapper),
-.settings-page :deep(.el-textarea__inner) {
-  background-color: var(--surface);
-  box-shadow: 0 0 0 1px var(--edge-strong) inset !important;
-  transition: box-shadow 0.16s var(--ease);
-}
-
-.settings-page :deep(.el-input__wrapper:hover),
-.settings-page :deep(.el-select__wrapper:hover),
-.settings-page :deep(.el-textarea__inner:hover) {
-  box-shadow: 0 0 0 1px var(--accent) inset !important;
-}
-
-.settings-page :deep(.el-input__wrapper.is-focus),
-.settings-page :deep(.el-select__wrapper.is-focused),
-.settings-page :deep(.el-textarea__inner:focus) {
-  box-shadow: 0 0 0 1px var(--accent) inset, var(--ring) !important;
-}
-
-.settings-page :deep(.el-input__wrapper.is-disabled),
-.settings-page :deep(.el-select__wrapper.is-disabled),
-.settings-page :deep(.el-textarea.is-disabled .el-textarea__inner) {
-  background-color: var(--surface-inset);
-  box-shadow: 0 0 0 1px var(--edge) inset !important;
-}
-
 /* 卡片内按钮统一由 flex/grid gap 控制间距，去掉 Element Plus 的相邻按钮 margin */
 .settings-page :deep(.el-button + .el-button) {
   margin-left: 0;

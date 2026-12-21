@@ -239,6 +239,8 @@ function handleCancel() {
 </template>
 
 <style scoped>
+
+/* 保留：el-scrollbar 内部 DOM，日志区滚动布局 */
 .parse-panel {
   position: fixed;
   right: var(--space-4);

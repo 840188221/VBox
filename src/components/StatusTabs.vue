@@ -89,25 +89,18 @@ defineExpose({ updateArrows })
     :class="{ 'is-scrollable': scrollable }"
     @wheel="onWheel"
   >
-    <el-tooltip
+    <el-button
       v-if="scrollable"
-      content="向前滚动"
-      placement="bottom"
-      :show-after="300"
-      :disabled="!canScrollLeft"
+      class="tabs-arrow is-left"
+      :class="{ 'is-hidden': !canScrollLeft }"
+      circle
+      :aria-hidden="!canScrollLeft"
+      :tabindex="canScrollLeft ? 0 : -1"
+      aria-label="向前滚动"
+      @click="scrollByStep(-1)"
     >
-      <el-button
-        class="tabs-arrow is-left"
-        :class="{ 'is-hidden': !canScrollLeft }"
-        circle
-        :aria-hidden="!canScrollLeft"
-        :tabindex="canScrollLeft ? 0 : -1"
-        aria-label="向前滚动"
-        @click="scrollByStep(-1)"
-      >
-        <SolarIcon name="alt-arrow-left" :size="16" />
-      </el-button>
-    </el-tooltip>
+      <SolarIcon name="alt-arrow-left" :size="16" />
+    </el-button>
 
     <div
       ref="viewport"
@@ -136,25 +129,18 @@ defineExpose({ updateArrows })
       </button>
     </div>
 
-    <el-tooltip
+    <el-button
       v-if="scrollable"
-      content="向后滚动"
-      placement="bottom"
-      :show-after="300"
-      :disabled="!canScrollRight"
+      class="tabs-arrow is-right"
+      :class="{ 'is-hidden': !canScrollRight }"
+      circle
+      :aria-hidden="!canScrollRight"
+      :tabindex="canScrollRight ? 0 : -1"
+      aria-label="向后滚动"
+      @click="scrollByStep(1)"
     >
-      <el-button
-        class="tabs-arrow is-right"
-        :class="{ 'is-hidden': !canScrollRight }"
-        circle
-        :aria-hidden="!canScrollRight"
-        :tabindex="canScrollRight ? 0 : -1"
-        aria-label="向后滚动"
-        @click="scrollByStep(1)"
-      >
-        <SolarIcon name="alt-arrow-right" :size="16" />
-      </el-button>
-    </el-tooltip>
+      <SolarIcon name="alt-arrow-right" :size="16" />
+    </el-button>
   </div>
 </template>
 

@@ -766,70 +766,55 @@ onActivated(() => {
       <!-- 源切换 + 工具条：右上角按钮组收进一个浮起胶囊，与左侧分类分段器同高 -->
       <template #tools>
       <div class="page-toolbar">
-      <el-tooltip
-        content="切换点播源"
-        placement="bottom"
+      <button
+        class="site-picker"
+        type="button"
+        aria-label="切换点播源"
+        @click="openSiteDialog"
       >
-        <button
-          class="site-picker"
-          type="button"
-          aria-label="切换点播源"
-          @click="openSiteDialog"
-        >
-          <SolarIcon
-            class="site-picker-icon"
-            name="monitor"
-            size="1em"
-          />
-          <span class="site-picker-name">{{ currentSiteName || '选择源' }}</span>
-          <SolarIcon
-            class="site-picker-arrow"
-            name="alt-arrow-down"
-            :size="12"
-          />
-        </button>
-      </el-tooltip>
+        <SolarIcon
+          class="site-picker-icon"
+          name="monitor"
+          size="1em"
+        />
+        <span class="site-picker-name">{{ currentSiteName || '选择源' }}</span>
+        <SolarIcon
+          class="site-picker-arrow"
+          name="alt-arrow-down"
+          :size="12"
+        />
+      </button>
 
       <!-- 搜索 / 刷新 -->
       <div class="site-btn">
-        <el-tooltip
-          content="搜索（快捷键 /）"
-          placement="bottom"
+        <el-button
+          circle
+          aria-label="搜索"
+          @click="goSearch"
         >
-          <el-button
-            circle
-            aria-label="搜索"
-            @click="goSearch"
-          >
-            <template #icon>
-              <SolarIcon
-                name="magnifier"
-                size="1em"
-              />
-            </template>
-          </el-button>
-        </el-tooltip>
+          <template #icon>
+            <SolarIcon
+              name="magnifier"
+              size="1em"
+            />
+          </template>
+        </el-button>
       </div>
       <div class="site-btn">
-        <el-tooltip
-          content="刷新"
-          placement="bottom"
+        <el-button
+          circle
+          :loading="listLoading || catLoading || homeLoading"
+          :disabled="!isHome && (!siteKey || siteUnsupported)"
+          aria-label="刷新"
+          @click="reload"
         >
-          <el-button
-            circle
-            :loading="listLoading || catLoading || homeLoading"
-            :disabled="!isHome && (!siteKey || siteUnsupported)"
-            aria-label="刷新"
-            @click="reload"
-          >
-            <template #icon>
-              <SolarIcon
-                name="refresh"
-                size="1em"
-              />
-            </template>
-          </el-button>
-        </el-tooltip>
+          <template #icon>
+            <SolarIcon
+              name="refresh"
+              size="1em"
+            />
+          </template>
+        </el-button>
       </div>
       </div>
       </template>
@@ -1106,6 +1091,8 @@ onActivated(() => {
 </template>
 
 <style scoped>
+
+/* 保留：状态标签插槽样式，组件特有 */
 /* 页面根：统一 padding；顶部栏与内容之间用 margin-bottom 间距 */
 .vod-page {
   display: flex;

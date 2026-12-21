@@ -205,12 +205,26 @@ export const useUiStore = defineStore('ui', {
     },
 
     /** 把亚克力开关同步到 <html>（acrylic-on 同时决定外壳与卡片半透明背景） */
-    applyAcrylic() {
+    async applyAcrylic() {
       const on = this.acrylic
       document.documentElement.classList.toggle('acrylic-on', on)
       // 同步原生 DWM backdrop：启动时关闭、运行中再打开必须重新 apply 一次，
       // 否则 WebView2 会停在启动时的不透明合成状态，整页像蒙了一层灰。
-      void windowSetAcrylic(on)
+      // 关键点：消费后端返回的 applied，真实反映原生毛玻璃是否生效。
+      // 之前 void 丢弃结果，导致"开关亮着但窗口完全不透明"却毫无提示。
+      try {
+        const applied = await windowSetAcrylic(on)
+        if (on && applied === false) {
+          // 桌面端明确请求了原生毛玻璃但系统层应用失败（远程桌面 / 旧系统 / 透明效果关闭）。
+          // 保留 CSS 半透明外壳（比纯色好看），但把开关归位并提示，避免误导。
+          this.acrylic = false
+          document.documentElement.classList.remove('acrylic-on')
+          this.notify('当前环境不支持亚克力效果，已关闭', 'warning')
+          this.persist()
+        }
+      } catch {
+        // 浏览器预览 / 非 Tauri：命令不可用，静默回退，不打扰用户。
+      }
     },
 
     /** 亚克力效果总开关 */

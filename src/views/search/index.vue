@@ -851,34 +851,29 @@ function goBack() {
             <span class="search-status-item">不支持 {{ searchStatus.unsupported }}</span>
           </span>
           <!-- 紧凑模式顶部已有刷新按钮，结果头不再重复 -->
-          <el-tooltip
+          <el-button
             v-if="!compactMode"
-            :content="inFolder ? '刷新当前分类' : '刷新当前结果'"
-            placement="left"
+            circle
+            class="refresh-btn"
+            :disabled="
+              inFolder
+                ? folderLoading
+                : !searchStore.searched || !searchStore.lastKeyword || refreshing
+            "
+            :aria-label="
+              inFolder
+                ? `刷新${folderTitle || '当前'}分类列表`
+                : `刷新${selectedLabel}搜索结果`
+            "
+            @click="onRefresh"
           >
-            <el-button
-              circle
-              class="refresh-btn"
-              :disabled="
-                inFolder
-                  ? folderLoading
-                  : !searchStore.searched || !searchStore.lastKeyword || refreshing
-              "
-              :aria-label="
-                inFolder
-                  ? `刷新${folderTitle || '当前'}分类列表`
-                  : `刷新${selectedLabel}搜索结果`
-              "
-              @click="onRefresh"
-            >
-              <template #icon>
-                <SolarIcon
-                  name="refresh"
-                  :class="{ spinning: inFolder ? folderLoading : refreshing }"
-                />
-              </template>
-            </el-button>
-          </el-tooltip>
+            <template #icon>
+              <SolarIcon
+                name="refresh"
+                :class="{ spinning: inFolder ? folderLoading : refreshing }"
+              />
+            </template>
+          </el-button>
         </header>
 
         <el-scrollbar
@@ -969,6 +964,8 @@ function goBack() {
 </template>
 
 <style scoped>
+
+/* 保留：搜索框插槽样式 */
 /* 页面固定一屏：顶部搜索区 + 下方结果区各自内部滚动（内容区外层 el-scrollbar 不再滚动） */
 .search-page {
   position: relative;
