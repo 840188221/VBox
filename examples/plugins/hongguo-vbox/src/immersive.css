@@ -409,7 +409,7 @@ body {
   position: absolute;
   left: 18px;
   right: 82px;
-  bottom: 54px;
+  bottom: 116px;
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -545,226 +545,6 @@ body {
   background: rgba(248, 113, 113, 0.9);
 }
 
-/* Full-width compact one-row player controls (modeled after VBox PlayerControls). */
-
-.hg-controls {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 30;
-  width: 100%;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(8px);
-  transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s;
-}
-
-.hg-controls.is-open {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
-}
-
-.hg-controls-inner {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 46px;
-  padding: 6px 14px calc(6px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: linear-gradient(180deg, rgba(8, 10, 14, 0.34) 0%, rgba(8, 10, 14, 0.68) 100%);
-  color: rgba(255, 255, 255, 0.82);
-  box-sizing: border-box;
-  backdrop-filter: blur(12px) saturate(130%);
-}
-
-.hg-ctrl-group {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 2px;
-}
-
-.hg-ctrl-right {
-  gap: 3px;
-  justify-content: flex-end;
-  min-width: 0;
-}
-
-.hg-pc-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.78);
-  cursor: pointer;
-  transition: background-color 0.16s ease, color 0.16s ease;
-}
-
-.hg-pc-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.96);
-}
-
-.hg-pc-btn:disabled {
-  opacity: 0.32;
-  cursor: default;
-}
-
-.hg-pc-btn.is-active {
-  background: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.98);
-}
-
-.hg-pc-main {
-  width: 34px;
-  height: 34px;
-  background: rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.92);
-}
-
-.hg-pc-main:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.24);
-}
-
-.hg-pc-text {
-  width: auto;
-  height: 28px;
-  padding: 0 8px;
-  gap: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  color: rgba(255, 255, 255, 0.76);
-  font-size: 11px;
-  font-weight: 550;
-  white-space: nowrap;
-}
-
-.hg-pc-text:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.96);
-}
-
-.hg-pc-text.is-active {
-  background: rgba(255, 255, 255, 0.18);
-  color: rgba(255, 255, 255, 0.98);
-}
-
-.hg-progress-row {
-  display: flex;
-  align-items: center;
-  flex: 1 1 auto;
-  gap: 8px;
-  min-width: 120px;
-}
-
-.hg-time {
-  flex: none;
-  min-width: 38px;
-  color: rgba(255, 255, 255, 0.62);
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.hg-progress-row .hg-time:first-child {
-  text-align: right;
-}
-
-.hg-progress-input,
-.hg-volume-input {
-  height: 16px;
-  margin: 0;
-  background: transparent;
-  accent-color: rgba(255, 255, 255, 0.86);
-  cursor: pointer;
-}
-
-.hg-progress-input {
-  flex: 1;
-  min-width: 72px;
-}
-
-.hg-volume-input {
-  width: 64px;
-  flex: none;
-}
-
-.hg-progress-input:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.hg-pop-anchor {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.hg-quality-menu,
-.hg-popover-surface {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 10px);
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 184px;
-  max-height: 260px;
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 12px;
-  background: rgba(18, 18, 22, 0.78);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  color: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(14px) saturate(140%);
-}
-
-.hg-quality-item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.84);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.16s ease, color 0.16s ease;
-}
-
-.hg-quality-item:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.96);
-}
-
-.hg-quality-item.is-active {
-  background: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.98);
-  font-weight: 600;
-}
-
-.hg-quality-item small {
-  margin-left: auto;
-  color: rgba(255, 255, 255, 0.5);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
 .hg-buffering {
   position: absolute;
   top: 50%;
@@ -809,8 +589,8 @@ body {
 
 .hg-swipe-hint {
   position: absolute;
-  right: 18px;
-  bottom: 54px;
+  right: 72px;
+  bottom: 122px;
   z-index: 15;
   display: inline-flex;
   align-items: center;
@@ -997,7 +777,7 @@ body {
 .hg-episode-sheet {
   position: fixed;
   left: 18px;
-  bottom: 56px;
+  bottom: 116px;
   z-index: 80;
   display: flex;
   flex-direction: column;
@@ -1160,186 +940,6 @@ body {
   padding: 20px 10px;
   color: rgba(255, 255, 255, 0.72);
   font-size: 12.5px;
-}
-
-/* Session filter popover cloned from VBox PlayerControls' player-popover UI. */
-
-.hg-filter-panel {
-  position: fixed;
-  right: 84px;
-  bottom: 56px;
-  left: auto;
-  z-index: 80;
-  display: flex;
-  flex-direction: column;
-  width: min(300px, calc(100vw - 36px));
-  max-height: min(56vh, 360px);
-  padding: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: var(--radius-md, 12px);
-  background: rgba(18, 18, 22, 0.72);
-  color: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(14px) saturate(140%);
-  animation: hg-panel-in 0.18s ease;
-}
-
-.hg-filter-panel .pop-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-  color: rgba(255, 255, 255, 0.94);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-.hg-filter-panel .pop-head--plugins {
-  margin-top: 2px;
-}
-
-.hg-filter-panel .pop-count {
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 11px;
-  font-weight: 400;
-}
-
-.hg-filter-panel .track-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.hg-filter-panel .track-list--plugins {
-  max-height: 220px;
-  overflow: auto;
-  padding-right: 2px;
-}
-
-.hg-filter-panel .plugin-group + .plugin-group {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
-}
-
-.hg-filter-panel .plugin-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 8px;
-  color: rgba(255, 255, 255, 0.92);
-  font-size: 11px;
-}
-
-.hg-filter-panel .plugin-group-hint {
-  opacity: 0.65;
-}
-
-.hg-filter-panel .plugin-entry {
-  display: flex;
-  flex-direction: column;
-}
-
-.hg-filter-panel .track-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: var(--radius-sm, 8px);
-  background: transparent;
-  color: rgba(255, 255, 255, 0.86);
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.16s ease, color 0.16s ease;
-}
-
-.hg-filter-panel .track-item:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.hg-filter-panel .track-item.is-current {
-  background: rgba(255, 255, 255, 0.18);
-  color: rgba(255, 255, 255, 0.98);
-  font-weight: 600;
-}
-
-.hg-filter-panel .track-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.hg-filter-panel .ellipsis-1 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hg-filter-panel .track-lang {
-  flex-shrink: 0;
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 11px;
-}
-
-.hg-filter-panel .plugin-decode {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 14px;
-}
-
-.hg-filter-panel .plugin-decode.is-soft {
-  background: rgba(230, 162, 60, 0.95);
-  color: #1b1b1f;
-}
-
-.hg-filter-panel .pop-empty {
-  margin: 4px 0 2px;
-  padding: 8px 4px;
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.hg-filter-panel .hg-filter-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.hg-filter-panel .pop-hint {
-  margin: 8px 0 0;
-  color: rgba(255, 255, 255, 0.58);
-  font-size: 10.5px;
-  line-height: 1.5;
-}
-
-.hg-filter-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 8px 4px 2px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.hg-filter-hint > span {
-  flex: 1;
-  min-width: 0;
-}
-
-.hg-filter-hint .hg-text-btn {
-  flex: none;
-  padding: 2px 4px;
-  white-space: nowrap;
 }
 
 /* ---------------- Comments / danmaku drawer ---------------- */
@@ -1907,13 +1507,6 @@ body {
 }
 
 @media (hover: none) {
-  .hg-controls {
-    opacity: 1;
-    visibility: visible;
-    pointer-events: auto;
-    transform: none;
-  }
-
   .hg-swipe-hint {
     display: none;
   }
@@ -1942,7 +1535,7 @@ body {
 
   .hg-action-rail {
     right: 10px;
-    bottom: 112px;
+    bottom: 104px;
     gap: 8px;
   }
 
@@ -1954,7 +1547,7 @@ body {
   .hg-meta-area {
     left: 12px;
     right: 58px;
-    bottom: 52px;
+    bottom: 104px;
     gap: 5px;
   }
 
@@ -1973,59 +1566,6 @@ body {
     font-size: 11.5px;
   }
 
-  .hg-controls-inner {
-    gap: 6px;
-    min-height: 44px;
-    padding: 5px 8px calc(5px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .hg-ctrl-group {
-    gap: 1px;
-  }
-
-  .hg-ctrl-right {
-    gap: 2px;
-  }
-
-  .hg-pc-btn {
-    width: 28px;
-    height: 28px;
-  }
-
-  .hg-pc-main {
-    width: 32px;
-    height: 32px;
-  }
-
-  .hg-pc-text {
-    width: 28px;
-    height: 28px;
-    padding: 0;
-  }
-
-  .hg-pc-text span {
-    display: none;
-  }
-
-  .hg-progress-row {
-    gap: 5px;
-    min-width: 72px;
-  }
-
-  .hg-time {
-    min-width: 32px;
-    font-size: 10px;
-  }
-
-  .hg-volume-input {
-    display: none;
-  }
-
-  .hg-quality-menu,
-  .hg-popover-surface {
-    min-width: 168px;
-  }
-
   .hg-swipe-hint {
     display: none;
   }
@@ -2040,11 +1580,10 @@ body {
     gap: 12px;
   }
 
-  .hg-episode-sheet,
-  .hg-filter-panel {
+  .hg-episode-sheet {
     left: 12px;
     right: 12px;
-    bottom: 52px;
+    bottom: 104px;
     width: auto;
     max-height: 58vh;
   }
@@ -2056,9 +1595,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hg-controls,
   .hg-episode-sheet,
-  .hg-filter-panel,
   .hg-comment-drawer,
   .hg-cover-skeleton,
   .hg-spin {

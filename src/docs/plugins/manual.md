@@ -450,7 +450,36 @@ if (vbox.supports('player.embed')) {
 
 完整的实现见示例 `examples/plugins/hello-vbox/app.js` 中的 `FEED_VIDEOS`、`startFeedPlayback`、`setActiveFeed`、`initFeed`，以及同目录 `index.html` 和 `styles.css` 的 `feed-` 样式。
 
-### 6.4 表面 API（规划 v1.1）
+### 6.4 宿主播放器控制条（`player.controls`，已实现）
+
+插件布局阶段声明需要的按钮与选项，由宿主在视频区底部渲染 VBox 原版 `PlayerControls`：
+
+```ts
+if (vbox.supports('player.controls')) {
+  const controls = await vbox.player.controls.mount({
+    buttons: ['prev', 'play', 'next', 'loop', 'episodes', 'danmaku', 'enhance', 'quality', 'rate', 'volume', 'fullscreen'],
+    episodes: [{ title: '第1集' }, { title: '第2集' }],
+    activeEpisode: 0,
+    qualities: [
+      { id: '1080p', label: '1080P', detail: '1920×1080 · H.264' },
+      { id: '720p', label: '720P', detail: '1280×720 · H.264' },
+    ],
+    activeQuality: '1080p',
+    danmaku: true,
+  })
+  controls.on('action', (action) => {
+    // prev / next / replay / select-episode / toggle-loop / toggle-danmaku /
+    // select-quality / set-intro / set-outro 等由插件执行，再用 update() 回写状态。
+    if (action.type === 'next') { /* 切换下一集 */ }
+  })
+}
+```
+
+- 播放/暂停、进度拖拽、音量/静音、倍速、全屏和 `enhance` 会话滤镜浮层由宿主直接执行；`episodes` 驱动选集浮层，`qualities` 驱动分辨率浮层（`activeQuality` 为选中项 id）。
+- 先检测 `vbox.supports('player.controls')`；缺失时退回覆盖层播放以保留宿主原版控件。打开自己的抽屉/弹层时调用 `controls.setHidden(true)`，关闭后恢复；`controls.destroy()` 或页面卸载会移除控制条并清理会话滤镜。
+- 启用 `enhance` 按钮需要 `filters` 权限；按钮只能取 `vbox-api.d.ts` 中的 `VBoxPlayerControlButton` 列表。
+
+### 6.5 表面 API（规划 v1.1）
 
 `vbox.player.mount(element, source, options)` 是规划中的独立表面接口（`player.surface`），会提供 `setFit()`、`setSource()`、`autoPause` 等更强的信息流控制。当前请使用 `player.embed`（`player.play` 的 `element` 选项）；在 `supports('player.surface')` 返回 true 之前不要调用 `mount()`。
 

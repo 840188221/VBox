@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Immersive short-drama feed: full-bleed embedded playback, vertical swipe
 // between recommended dramas, category cover walls, inline episode switching,
-// comments/danmaku drawer and host video filters.
+// comments/danmaku drawer and the host-rendered VBox player control bar.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import CommentDrawer from '../components/CommentDrawer.vue'
@@ -11,10 +11,8 @@ import DanmakuLayer from '../components/immersive/DanmakuLayer.vue'
 import EpisodeSheet from '../components/EpisodeSheet.vue'
 import FeedMetaPanel from '../components/immersive/FeedMetaPanel.vue'
 import FeedTopBar from '../components/immersive/FeedTopBar.vue'
-import FilterPanel from '../components/FilterPanel.vue'
 import ImmersiveActionRail from '../components/immersive/ImmersiveActionRail.vue'
 import MediaCover from '../components/MediaCover.vue'
-import PlayerControlsBar from '../components/immersive/PlayerControlsBar.vue'
 import type { DanmakuItem, Episode, FeedCard, FeedTab, VideoDetail } from '../api/types'
 import { formatDuration, friendlyError } from '../format'
 import type { HttpFn, PlaybackOption } from '../protocol/types'
@@ -102,6 +100,11 @@ const caps = {
   media: available && supports('media.image'),
   player: available && (supports('player.overlay') || supports('player.embed')),
   embed: available && supports('player.embed'),
+  controls:
+    available &&
+    supports('player.controls') &&
+    !!vbox?.player?.controls &&
+    typeof vbox.player.controls.mount === 'function',
   auth: available && supports('auth.login') && !!vbox?.auth,
 }
 
@@ -535,7 +538,6 @@ function applyDetailToCard(card: FeedCard, detail: VideoDetail): void {
 
 /* ---------------- playback state ---------------- */
 
-const handleReady = ref(false)
 let rawHandle: VBoxPlaybackHandle | null = null
 let handleOffs: Array<() => void> = []
 let playToken = 0
@@ -555,16 +557,25 @@ const playError = ref('')
 const currentTime = ref(0)
 const duration = ref(0)
 const progressPercent = ref(0)
-const seekPreview = ref<number | null>(null)
 const muted = ref(false)
 const volume = ref(100)
 const preferredQuality = ref('')
 const autoNext = ref(true)
-const displayTime = computed(() => (seekPreview.value != null ? seekPreview.value : currentTime.value))
-const displayTimeLabel = computed(() => {
-  const value = Math.max(0, Number(displayTime.value) || 0)
+/** 宿主控制条声明的状态（播放/进度/音量等原生命令由宿主直接执行） */
+const loopEpisode = ref(false)
+const danmakuEnabled = ref(true)
+const introSec = ref<number | null>(null)
+const outroSec = ref<number | null>(null)
+let outroFired = false
+let playerControls: VBoxPlayerControlsHandle | null = null
+let playerControlsOff: (() => void) | null = null
+let controlsMountToken = 0
+
+function formatClock(seconds: number): string {
+  const value = Math.max(0, Number(seconds) || 0)
   return value > 0.01 ? formatDuration(value) : '0:00'
-})
+}
+
 const currentSeriesTitle = computed(() => currentDetail.value?.series.title || currentCard.value?.title || '红果短剧')
 const currentDescription = computed(
   () => currentDetail.value?.series.description || currentCard.value?.description || '',
@@ -713,42 +724,34 @@ function onDanmakuSent(payload: { text: string; offsetMs: number }): void {
   danmakuItems.value = [...danmakuItems.value, item]
 }
 
-/* ---------------- comments / filters panels ---------------- */
+/* ---------------- comments / episode sheet / host controls ---------------- */
 
 const commentsOpen = ref(false)
-const filterOpen = ref(false)
 const episodeSheetOpen = ref(false)
-const qualityOpen = ref(false)
-const filterIds = ref<string[]>([])
-const controlsOpen = ref(false)
-let controlsHideTimer: ReturnType<typeof setTimeout> | null = null
+
+const CONTROL_BUTTONS: VBoxPlayerControlButton[] = [
+  'prev',
+  'play',
+  'next',
+  'replay',
+  'loop',
+  'episodes',
+  'intro',
+  'outro',
+  'danmaku',
+  'enhance',
+  'quality',
+  'rate',
+  'volume',
+  'fullscreen',
+]
 
 function openComments(): void {
   commentsOpen.value = true
 }
 
 function openEpisodeSheet(): void {
-  closeMenus()
   episodeSheetOpen.value = true
-}
-
-function closeMenus(): void {
-  qualityOpen.value = false
-  filterOpen.value = false
-}
-
-function toggleQualityMenu(): void {
-  const next = !qualityOpen.value
-  closeMenus()
-  episodeSheetOpen.value = false
-  qualityOpen.value = next
-}
-
-function toggleFilterPanel(): void {
-  const next = !filterOpen.value
-  closeMenus()
-  episodeSheetOpen.value = false
-  filterOpen.value = next
 }
 
 function needLoginFromDrawer(): void {
@@ -756,76 +759,188 @@ function needLoginFromDrawer(): void {
   goMine()
 }
 
-async function applyFilters(): Promise<void> {
-  const filters = vbox?.filters
-  if (!filters) return
-  try {
-    if (filterIds.value.length) await filters.apply([...filterIds.value])
-    else await filters.clear()
-  } catch (error) {
-    toast(`滤镜应用失败：${friendlyServiceError(error, '宿主暂不支持该滤镜')}`, 'warning')
+function controlEpisodes(): Array<{ title: string }> {
+  return episodes.value.map((ep, index) => ({
+    title: ep.title || `第${ep.index > 0 ? ep.index : index + 1}集`,
+  }))
+}
+
+function controlQualities(): Array<{ id: string; label: string; detail?: string }> {
+  return currentOptions.value.map((option) => {
+    const resolution =
+      option.Width > 0 && option.Height > 0 ? `${option.Width}×${option.Height}` : ''
+    const codec = option.Codec ? option.Codec.toUpperCase() : ''
+    return {
+      id: option.URL,
+      label: option.Quality || (option.Height > 0 ? `${option.Height}P` : '默认'),
+      detail: [resolution, codec].filter(Boolean).join(' · ') || undefined,
+    }
+  })
+}
+
+function buildControlsPatch(): VBoxPlayerControlsOptions {
+  return {
+    episodes: controlEpisodes(),
+    activeEpisode: currentEpisodeIndex.value,
+    qualities: controlQualities(),
+    activeQuality: currentOption.value?.URL || '',
+    loop: loopEpisode.value,
+    danmaku: danmakuEnabled.value,
+    introSec: introSec.value,
+    outroSec: outroSec.value,
+    hidden: !feedVisible.value || commentsOpen.value || episodeSheetOpen.value,
   }
 }
 
-function toggleFilter(id: string): void {
-  const set = new Set(filterIds.value)
-  if (set.has(id)) set.delete(id)
-  else set.add(id)
-  filterIds.value = Array.from(set)
-  void applyFilters()
+function syncPlayerControls(): void {
+  if (!playerControls) return
+  void playerControls.update(buildControlsPatch()).catch(() => {})
 }
 
-function clearFilters(): void {
-  filterIds.value = []
-  void applyFilters()
+function toggleLoopEpisode(): void {
+  loopEpisode.value = !loopEpisode.value
+  toast(loopEpisode.value ? '已开启循环播放' : '已关闭循环播放', 'info')
 }
 
-function closeFilterPanel(): void {
-  filterOpen.value = false
+function toggleDanmaku(): void {
+  danmakuEnabled.value = !danmakuEnabled.value
 }
 
-async function clearHostFilters(): Promise<void> {
-  try {
-    await vbox?.filters?.clear?.()
-  } catch {
-    // Best-effort cleanup.
+function setIntroMarker(): void {
+  introSec.value = Math.max(0, Math.round(currentTime.value))
+  toast(`片头已设为 ${formatClock(introSec.value)}`, 'success')
+}
+
+function clearIntroMarker(): void {
+  introSec.value = null
+  toast('已清除片头标记', 'info')
+}
+
+function setOutroMarker(): void {
+  outroSec.value = Math.max(0, Math.round(currentTime.value))
+  outroFired = false
+  toast(`片尾已设为 ${formatClock(outroSec.value)}`, 'success')
+}
+
+function clearOutroMarker(): void {
+  outroSec.value = null
+  outroFired = false
+  toast('已清除片尾标记', 'info')
+}
+
+function maybeTriggerOutro(): void {
+  const outro = outroSec.value
+  if (outro === null || outroFired || currentTime.value < outro) return
+  outroFired = true
+  if (loopEpisode.value) {
+    void replayCurrent()
+    return
+  }
+  if (currentEpisodeIndex.value >= 0 && currentEpisodeIndex.value < episodes.value.length - 1) {
+    void switchEpisode(currentEpisodeIndex.value + 1, 0)
   }
 }
 
-function showControls(): void {
-  if (controlsHideTimer) {
-    clearTimeout(controlsHideTimer)
-    controlsHideTimer = null
+function onPlayerControlAction(action: VBoxPlayerControlsAction): void {
+  switch (action.type) {
+    case 'prev':
+      playPrevEpisode()
+      break
+    case 'next':
+      playNextEpisode()
+      break
+    case 'replay':
+      void replayCurrent()
+      break
+    case 'select-episode':
+      if (typeof action.index === 'number') selectEpisode(action.index)
+      break
+    case 'toggle-loop':
+      toggleLoopEpisode()
+      break
+    case 'toggle-danmaku':
+      toggleDanmaku()
+      break
+    case 'select-quality': {
+      const option = currentOptions.value.find((item) => item.URL === action.qualityId)
+      if (option) void changeQuality(option)
+      break
+    }
+    case 'set-intro':
+      setIntroMarker()
+      break
+    case 'clear-intro':
+      clearIntroMarker()
+      break
+    case 'set-outro':
+      setOutroMarker()
+      break
+    case 'clear-outro':
+      clearOutroMarker()
+      break
+    case 'volume':
+      if (typeof action.value === 'number') {
+        volume.value = Math.max(0, Math.min(100, Math.round(action.value)))
+      }
+      if (typeof action.muted === 'boolean') muted.value = action.muted
+      break
+    case 'mute':
+      if (typeof action.muted === 'boolean') muted.value = action.muted
+      break
+    default:
+      break
   }
-  controlsOpen.value = true
 }
 
-function scheduleHideControls(): void {
-  if (controlsHideTimer) clearTimeout(controlsHideTimer)
-  controlsHideTimer = setTimeout(() => {
-    controlsHideTimer = null
-    controlsOpen.value = false
-  }, 280)
+function mountPlayerControls(): void {
+  if (!caps.controls || !vbox?.player?.controls) return
+  const token = ++controlsMountToken
+  void vbox.player.controls
+    .mount({ buttons: CONTROL_BUTTONS, ...buildControlsPatch() })
+    .then((handle) => {
+      if (disposed || token !== controlsMountToken) {
+        void handle.destroy().catch(() => {})
+        return
+      }
+      playerControls = handle
+      playerControlsOff = handle.on('action', onPlayerControlAction)
+      syncPlayerControls()
+    })
+    .catch(() => {
+      // 宿主未提供控制条能力时保持无控制条；播放与手势切换仍可用。
+    })
 }
 
-function handleControlsHover(active: boolean): void {
-  if (active) showControls()
-  else scheduleHideControls()
+function unmountPlayerControls(): void {
+  controlsMountToken += 1
+  if (playerControlsOff) {
+    try {
+      playerControlsOff()
+    } catch {
+      // Listener already detached.
+    }
+    playerControlsOff = null
+  }
+  const handle = playerControls
+  playerControls = null
+  if (handle) void handle.destroy().catch(() => {})
 }
 
-function toggleAutoNext(): void {
-  autoNext.value = !autoNext.value
-}
-
-const controlsVisible = computed(
-  () =>
-    controlsOpen.value ||
-    playState.value === 'paused' ||
-    playState.value === 'error' ||
-    episodeSheetOpen.value ||
-    filterOpen.value ||
-    commentsOpen.value ||
-    qualityOpen.value,
+watch(
+  () => [
+    feedVisible.value,
+    currentDetail.value,
+    currentEpisodeIndex.value,
+    currentOptions.value,
+    currentOption.value,
+    loopEpisode.value,
+    danmakuEnabled.value,
+    introSec.value,
+    outroSec.value,
+    commentsOpen.value,
+    episodeSheetOpen.value,
+  ] as const,
+  () => syncPlayerControls(),
 )
 
 /* ---------------- playback lifecycle ---------------- */
@@ -852,7 +967,6 @@ function maybePersistProgress(): void {
 async function stopHandleOnly(): Promise<void> {
   const handle = rawHandle
   rawHandle = null
-  handleReady.value = false
   const offs = handleOffs
   handleOffs = []
   for (const off of offs) {
@@ -873,8 +987,6 @@ async function stopHandleOnly(): Promise<void> {
 
 async function stopPlayback(clear = true): Promise<void> {
   if (currentDetail.value && currentEpisode.value) persistCurrent()
-  if (controlsHideTimer) clearTimeout(controlsHideTimer)
-  controlsHideTimer = null
   await stopHandleOnly()
   if (clear) {
     currentDetail.value = null
@@ -888,7 +1000,6 @@ async function stopPlayback(clear = true): Promise<void> {
     currentTime.value = 0
     duration.value = 0
     progressPercent.value = 0
-    seekPreview.value = null
     resetDanmaku()
   }
 }
@@ -904,21 +1015,23 @@ async function startEpisode(epIndex: number, startSec: number, token: number): P
     episodeLoading.value = false
     return
   }
+  const intro = introSec.value
+  const effectiveStart = intro !== null && startSec < intro ? intro : startSec
   currentEpisodeIndex.value = epIndex
   detailLoading.value = false
   episodeLoading.value = true
   playError.value = ''
+  outroFired = false
   playState.value = 'opening'
-  currentTime.value = startSec > 0 ? startSec : 0
+  currentTime.value = effectiveStart > 0 ? effectiveStart : 0
   duration.value = ep.duration || 0
   progressPercent.value = 0
-  seekPreview.value = null
   try {
     const options = await getOptions(ep.vid)
     if (token !== playToken) return
     currentOptions.value = options
     const option = chooseOption(options, preferredQuality.value)
-    await startPlayback(option, ep, epIndex, startSec, token)
+    await startPlayback(option, ep, epIndex, effectiveStart, token)
   } catch (error) {
     if (token !== playToken) return
     playState.value = 'error'
@@ -954,6 +1067,7 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
             : 0
       maybePersistProgress()
       maybeLoadNextDanmaku()
+      maybeTriggerOutro()
     }),
   )
   offs.push(
@@ -963,7 +1077,9 @@ function attachHandleEvents(handle: VBoxPlaybackHandle, option: PlaybackOption, 
       playState.value = 'ended'
       progressPercent.value = 100
       persistCurrent()
-      if (autoNext.value && currentEpisodeIndex.value < episodes.value.length - 1) {
+      if (loopEpisode.value) {
+        void replayCurrent()
+      } else if (autoNext.value && currentEpisodeIndex.value < episodes.value.length - 1) {
         void switchEpisode(currentEpisodeIndex.value + 1, 0)
       } else if (currentEpisodeIndex.value >= episodes.value.length - 1) {
         toast('最后一集已播完，上下滑动切换短剧', 'info')
@@ -999,7 +1115,8 @@ async function startPlayback(
   await stopHandleOnly()
   if (token !== playToken) return
   const screen = screenEls.get(card.id) || null
-  const useEmbed = caps.embed && !!screen
+  // 宿主没有 player.controls 时退回覆盖层播放，使用宿主播放器自带的原版控制条。
+  const useEmbed = caps.embed && caps.controls && !!screen
   const source: VBoxPlaySource = {
     url: option.URL,
     title: `${detail.series.title || '红果短剧'} · 第${ep.index > 0 ? ep.index : epIndex + 1}集`,
@@ -1031,7 +1148,6 @@ async function startPlayback(
     return
   }
   rawHandle = handle
-  handleReady.value = true
   currentOption.value = option
   playState.value = handle.state || 'opening'
   currentTime.value = startSec > 0 ? startSec : 0
@@ -1040,7 +1156,6 @@ async function startPlayback(
     duration.value > 0 ? Math.max(0, Math.min(100, (currentTime.value / duration.value) * 100)) : 0
   lastSaveAt = Date.now()
   attachHandleEvents(handle, option, token)
-  if (filterIds.value.length) void applyFilters()
   startDanmakuFor(ep, option.Duration || ep.duration || 0)
 }
 
@@ -1061,7 +1176,9 @@ async function activateSlide(cardId: string): Promise<void> {
   currentTime.value = 0
   duration.value = 0
   progressPercent.value = 0
-  seekPreview.value = null
+  introSec.value = null
+  outroSec.value = null
+  outroFired = false
   resetDanmaku()
   try {
     if (!http || !caps.crypto || !resolver) {
@@ -1111,8 +1228,6 @@ async function switchEpisode(index: number, startSec = 0): Promise<void> {
   const detail = currentDetail.value
   if (!detail || index < 0 || index >= detail.episodes.length) return
   episodeSheetOpen.value = false
-  qualityOpen.value = false
-  filterOpen.value = false
   if (index === currentEpisodeIndex.value && rawHandle && startSec === 0) return
   if (currentEpisode.value) persistCurrent()
   const token = ++playToken
@@ -1149,10 +1264,21 @@ async function togglePlayback(): Promise<void> {
   }
 }
 
+async function replayCurrent(): Promise<void> {
+  const detail = currentDetail.value
+  if (!detail?.episodes.length) return
+  const index = Math.max(0, currentEpisodeIndex.value)
+  persistCurrent()
+  const token = ++playToken
+  await stopHandleOnly()
+  if (token !== playToken) return
+  outroFired = false
+  await startEpisode(index, 0, token)
+}
+
 async function changeQuality(option: PlaybackOption): Promise<void> {
   const ep = currentEpisode.value
   if (!ep) return
-  qualityOpen.value = false
   if (currentOption.value?.URL === option.URL) return
   preferredQuality.value = option.Quality || ''
   const time = currentTime.value
@@ -1162,34 +1288,6 @@ async function changeQuality(option: PlaybackOption): Promise<void> {
   if (token !== playToken) return
   currentOption.value = option
   await startPlayback(option, ep, currentEpisodeIndex.value, time, token)
-}
-
-function onSeekPreview(value: number): void {
-  if (!Number.isFinite(value)) return
-  seekPreview.value = Math.max(0, Math.min(duration.value || value, value))
-}
-
-async function onSeekCommit(value: number): Promise<void> {
-  const target = Number(seekPreview.value ?? value)
-  seekPreview.value = null
-  if (!Number.isFinite(target) || !rawHandle) return
-  const clamped = Math.max(0, Math.min(duration.value || target, target))
-  try {
-    await rawHandle.seek(clamped)
-    currentTime.value = clamped
-  } catch (error) {
-    toast(`跳转失败：${friendlyServiceError(error, '请稍后重试')}`, 'warning')
-  }
-}
-
-function onVolumeValue(value: number): void {
-  const next = Math.max(0, Math.min(100, Number(value) || 0))
-  volume.value = next
-  if (muted.value && next > 0) {
-    muted.value = false
-    void rawHandle?.setMuted(false).catch(() => undefined)
-  }
-  void rawHandle?.setVolume(next).catch(() => undefined)
 }
 
 function toggleMute(): void {
@@ -1385,6 +1483,7 @@ function onPageHide(): void {
 
 onMounted(() => {
   disposed = false
+  mountPlayerControls()
   if (props.playId) {
     pendingDirect = {
       id: props.playId,
@@ -1408,13 +1507,12 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   playToken += 1
+  unmountPlayerControls()
   persistCurrent()
   if (scrollTimer) clearTimeout(scrollTimer)
-  if (controlsHideTimer) clearTimeout(controlsHideTimer)
   if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide)
   void stopHandleOnly()
   resetDanmaku()
-  void clearHostFilters()
 })
 
 </script>
@@ -1511,6 +1609,7 @@ onBeforeUnmount(() => {
             :items="danmakuItems"
             :current-time="currentTime"
             :playing="playState === 'playing'"
+            :enabled="danmakuEnabled"
             :epoch="danmakuResetKey"
           />
 
@@ -1537,42 +1636,7 @@ onBeforeUnmount(() => {
             :play-state="playState"
             :has-detail="!!currentDetail"
             :detail-loading="detailLoading"
-            @mouseenter="showControls"
-            @mouseleave="scheduleHideControls"
             @open-episodes="openEpisodeSheet"
-          />
-
-          <PlayerControlsBar
-            :visible="controlsVisible"
-            :playing="playState === 'playing'"
-            :has-prev="currentEpisodeIndex > 0"
-            :has-next="currentEpisodeIndex >= 0 && currentEpisodeIndex < episodes.length - 1"
-            :has-handle="handleReady"
-            :duration="duration"
-            :seek-value="seekPreview ?? currentTime"
-            :display-time="displayTimeLabel"
-            :total-time="formatDuration(duration)"
-            :muted="muted"
-            :volume="volume"
-            :quality-open="qualityOpen"
-            :quality-label="currentOption?.Quality || '清晰度'"
-            :options="currentOptions"
-            :current-option="currentOption"
-            :filter-open="filterOpen"
-            :filter-count="filterIds.length"
-            :auto-next="autoNext"
-            @hover="handleControlsHover"
-            @prev="playPrevEpisode"
-            @next="playNextEpisode"
-            @toggle="togglePlayback"
-            @seek-input="onSeekPreview"
-            @seek-change="onSeekCommit"
-            @mute="toggleMute"
-            @volume="onVolumeValue"
-            @toggle-quality="toggleQualityMenu"
-            @select-quality="changeQuality"
-            @toggle-filter="toggleFilterPanel"
-            @toggle-auto-next="toggleAutoNext"
           />
 
           <div
@@ -1621,13 +1685,6 @@ onBeforeUnmount(() => {
         :episode-count="episodeCount"
         @close="episodeSheetOpen = false"
         @select="selectEpisode"
-      />
-      <FilterPanel
-        :open="filterOpen"
-        :active-ids="filterIds"
-        @close="closeFilterPanel"
-        @toggle="toggleFilter"
-        @clear="clearFilters"
       />
       <CommentDrawer
         :open="commentsOpen"
