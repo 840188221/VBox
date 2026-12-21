@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Orchestration ported from the upstream hongguo playback resolver `resolver` factory.
 // All HTTP goes through the injected `HttpFn` (in the plugin, `vbox.net.request`).
-import { Buffer, md5, randomBytes } from './crypto'
-import * as device from './device-pure'
+import { Buffer } from './crypto'
 import { createFailure, type ProtocolFailure } from './errors'
 import * as model from './model-pure'
 import * as v5 from './mobile-playback-v5'
@@ -11,7 +10,6 @@ import * as sign from './passport-sign'
 import * as single from './single-playback-profile'
 import * as registered from './single-registered-profile'
 import type {
-  AnonymousDevice,
   HttpFn,
   HttpResult,
   PlaybackOption,
@@ -49,18 +47,6 @@ export function fallbackAllowed(error: unknown): boolean {
   if (!error) return true
   const code = (error as ProtocolFailure).code
   return typeof code === 'string' && FALLBACK_CODES.indexOf(code) >= 0
-}
-
-function registrationQuery(q: Record<string, unknown>): string {
-  function encode(value: unknown): string {
-    return encodeURIComponent(String(value))
-      .replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
-      .replace(/%20/g, '+')
-  }
-  return Object.keys(q)
-    .sort()
-    .map((key) => encode(key) + '=' + encode(q[key]))
-    .join('&')
 }
 
 function responseBuffer(data: unknown): Buffer {
@@ -130,11 +116,14 @@ export interface Resolver {
   readonly hasIdentity: boolean
 }
 
-export function createResolver(http: HttpFn): Resolver {
-  let tabIdentity: official.OfficialIdentity | null = null
-  let v5Identity: AnonymousDevice | null = null
-  let singleIdentity: registered.RegisteredIdentity | null = null
-  let singleRefreshAfter = 0
+export interface ResolverOptions {
+  /** Shared anonymous identity provider (registered and persisted by the app). */
+  identity?: () => Promise<official.OfficialIdentity>
+}
+
+export function createResolver(http: HttpFn, config: ResolverOptions = {}): Resolver {
+  let sharedIdentity: official.OfficialIdentity | null = null
+  let identityPromise: Promise<official.OfficialIdentity> | null = null
   let providerDeadline = 0
   let queue: Promise<unknown> = Promise.resolve()
 
@@ -183,70 +172,26 @@ export function createResolver(http: HttpFn): Resolver {
     return result
   }
 
-  async function register(profile?: typeof single): Promise<AnonymousDevice> {
-    const d = device.device()
-    const stamp = Date.now()
-    const ts = Math.floor(stamp / 1000)
-    let plain = device.protocolDevicePayload(d, stamp)
-    if (profile) plain = profile.payload(plain, d, stamp)
-    const body = device.ttEncrypt(plain, randomBytes(32))
-    const baseQuery: Record<string, unknown> = profile
-      ? profile.query({ cdid: d.cdid, openudid: d.openudid })
-      : device.appQuery({ device: d })
-    delete baseQuery.device_id
-    delete baseQuery.iid
-    baseQuery.tt_data = 'a'
-    baseQuery.ts = String(ts)
-    baseQuery._rticket = String(stamp)
-    baseQuery.package = 'com.phoenix.read'
-    const query = registrationQuery(baseQuery)
-    const headers: Record<string, string> = {
-      'User-Agent': profile ? profile.ua : device.UA,
-      'Content-Type': 'application/octet-stream;tt-data=a',
-      Accept: 'application/json; charset=utf-8,application/x-protobuf',
-      'Content-Encoding': 'gzip',
-      'X-Tt-Request-Tag': 't=0;n=1',
-      'Log-Encode-Type': 'gzip',
-      Lc: '102',
-      'Sdk-Version': '2',
-      'Passport-Sdk-Version': '60755',
-      'Passport-Sdk-Settings': 'device_transfer_s_0,device_transfer_ab_1',
-      'X-SS-DP': '8662',
-      'X-Vc-Bdturing-Sdk-Version': '4.0.3.cn',
-      'X-Tt-Store-Region': 'cn',
-      'X-Tt-Store-Region-Src': 'did',
-      'X-Khronos': String(ts),
-      'X-Argus': device.le32(ts).toString('base64'),
-      'X-SS-Req-Ticket': String(stamp),
-      'X-SS-STUB': md5(body).toString('hex'),
-      'X-Gorgon': sign.gorgon(query, body, ts, randomBytes(2).readUInt16LE(0)),
+  /**
+   * Single anonymous playback identity shared by every provider. The host
+   * cookie jar can retain old anonymous cookies, so repeated registrations are
+   * both wasteful and rejected by the upstream; register once and reuse.
+   */
+  function getIdentity(): Promise<official.OfficialIdentity> {
+    if (config.identity) return config.identity()
+    if (sharedIdentity) return Promise.resolve(sharedIdentity)
+    if (!identityPromise) {
+      identityPromise = official
+        .register(rhttp)
+        .then((identity) => {
+          sharedIdentity = identity
+          return identity
+        })
+        .finally(() => {
+          identityPromise = null
+        })
     }
-    const response = await rhttp(
-      'POST',
-      (profile ? profile.deviceBase : 'https://log.snssdk.com') +
-        '/service/2/device_register/?' +
-        query,
-      headers,
-      body,
-    )
-    if (response.status !== 200) raise('device_register', 'DEVICE_REGISTER_HTTP')
-    let bytes = response.body
-    if (device.hasTTMagic(bytes)) bytes = device.ttDecrypt(bytes)
-    const root = device.parseExactJSON(bytes.toString('utf8'))
-    const did = device.str(root.device_id_str || root.device_id)
-    const iid = device.str(root.install_id_str || root.install_id)
-    if (
-      !device.validID(did) ||
-      !device.validID(iid) ||
-      !/[1-9]/.test(did) ||
-      !/[1-9]/.test(iid)
-    ) {
-      raise('device_register', 'DEVICE_REGISTER_INVALID')
-    }
-    const cookies: Record<string, string> = Object.assign({}, response.cookies || {}, {
-      install_id: iid,
-    })
-    return { deviceID: did, installID: iid, cdid: d.cdid, openudid: d.openudid, cookies }
+    return identityPromise
   }
 
   async function fallback(raw: string, hops?: number): Promise<Record<string, any>> {
@@ -368,23 +313,15 @@ export function createResolver(http: HttpFn): Resolver {
   }
 
   async function videoTab(request: NormalizedRequest): Promise<PlaybackOption[]> {
-    const d = tabIdentity
-      ? tabIdentity
-      : await official.register(rhttp).then((identity) => {
-          tabIdentity = identity
-          return identity
-        })
+    const d = await getIdentity()
     const built = official.tab(request.vid, d, Date.now())
     const r = await rhttp('GET', built.url, built.headers)
-    if (r.status === 401 || r.status === 403 || (r.status === 200 && !r.body.length)) {
-      tabIdentity = null
-    }
     return envelopeOptions(responseRoot(r, 'video_tab'), request, 'video_tab', 'tab')
   }
 
   function v5Request(
     request: NormalizedRequest,
-    d: AnonymousDevice,
+    d: { deviceID: string; installID: string; cdid: string },
     alternate: boolean,
   ): Promise<PlaybackOption[]> {
     const built = v5.build(request.vid, request.content_type, d, Date.now(), alternate)
@@ -394,12 +331,7 @@ export function createResolver(http: HttpFn): Resolver {
   }
 
   async function mobileV5(request: NormalizedRequest): Promise<PlaybackOption[]> {
-    const d = v5Identity
-      ? v5Identity
-      : await register().then((identity) => {
-          v5Identity = identity
-          return identity
-        })
+    const d = await getIdentity()
     try {
       return await v5Request(request, d, false)
     } catch (e) {
@@ -419,71 +351,61 @@ export function createResolver(http: HttpFn): Resolver {
 
   async function legacy(request: NormalizedRequest): Promise<PlaybackOption[]> {
     const hosts = ['https://api5-normal-sinfonlineb.fqnovel.com', 'https://api5-normal-hl.fqnovel.com']
-    async function round(roundIndex: number): Promise<PlaybackOption[]> {
+    const d = await getIdentity()
+    async function host(n: number): Promise<PlaybackOption[]> {
+      const stamp = Date.now()
+      const q = model.playbackQuery(d, stamp)
+      const ids: Record<string, string[]> = {}
+      ids[request.content_type] = [request.vid]
+      const body = Buffer.from(
+        JSON.stringify({
+          biz_param: {
+            detail_page_version: 0,
+            device_level: 3,
+            disable_digg_stat: false,
+            need_all_video_definition: true,
+            need_mp4_align: false,
+            use_os_player: false,
+            use_server_dns: false,
+            video_platform: 1024,
+          },
+          mixed_video_id_map: ids,
+        }),
+      )
+      const signed = sign.signPlayback(q, body, stamp, d.deviceID)
+      const headers: Record<string, string> = Object.assign({}, signed.headers, {
+        'User-Agent': playbackUA,
+        Accept: 'application/json; charset=utf-8,application/x-protobuf',
+        'Content-Type': 'application/json; charset=UTF-8',
+        'Passport-Sdk-Version': '50561',
+        'X-Tt-Request-Tag': 't=0;n=0',
+        'X-Vc-Bdturing-Sdk-Version': '3.7.2.cn',
+      })
       try {
-        const d = await register()
-        async function host(n: number): Promise<PlaybackOption[]> {
-          const stamp = Date.now()
-          const q = model.playbackQuery(d, stamp)
-          const ids: Record<string, string[]> = {}
-          ids[request.content_type] = [request.vid]
-          const body = Buffer.from(
-            JSON.stringify({
-              biz_param: {
-                detail_page_version: 0,
-                device_level: 3,
-                disable_digg_stat: false,
-                need_all_video_definition: true,
-                need_mp4_align: false,
-                use_os_player: false,
-                use_server_dns: false,
-                video_platform: 1024,
-              },
-              mixed_video_id_map: ids,
-            }),
-          )
-          const signed = sign.signPlayback(q, body, stamp, d.deviceID)
-          const headers: Record<string, string> = Object.assign({}, signed.headers, {
-            'User-Agent': playbackUA,
-            Accept: 'application/json; charset=utf-8,application/x-protobuf',
-            'Content-Type': 'application/json; charset=UTF-8',
-            'Passport-Sdk-Version': '50561',
-            'X-Tt-Request-Tag': 't=0;n=0',
-            'X-Vc-Bdturing-Sdk-Version': '3.7.2.cn',
-          })
-          try {
-            const r = await rhttp(
-              'POST',
-              hosts[n] + '/novel/player/multi_video_model/v1/?' + signed.query,
-              headers,
-              body,
-            )
-            return envelopeOptions(
-              responseRoot(r, 'multi_video_model'),
-              request,
-              'multi_video_model',
-              'legacy',
-            )
-          } catch (e) {
-            if ((e as ProtocolFailure).code !== 'VIDEO_MODEL_EMPTY') throw e
-            if (n === 0) return host(1)
-            throw e
-          }
-        }
-        return await host(0)
+        const r = await rhttp(
+          'POST',
+          hosts[n] + '/novel/player/multi_video_model/v1/?' + signed.query,
+          headers,
+          body,
+        )
+        return envelopeOptions(
+          responseRoot(r, 'multi_video_model'),
+          request,
+          'multi_video_model',
+          'legacy',
+        )
       } catch (e) {
-        if ((e as ProtocolFailure).code === 'VIDEO_MODEL_EMPTY' && roundIndex === 0) {
-          return round(1)
-        }
+        if ((e as ProtocolFailure).code !== 'VIDEO_MODEL_EMPTY') throw e
+        if (n === 0) return host(1)
         throw e
       }
     }
-    return round(0)
+    return host(0)
   }
 
   function singleRequest(
     request: NormalizedRequest,
-    d: registered.RegisteredIdentity,
+    d: { deviceID: string; installID: string },
   ): Promise<PlaybackOption[]> {
     const stamp = Date.now()
     const body = Buffer.from(
@@ -507,58 +429,42 @@ export function createResolver(http: HttpFn): Resolver {
   }
 
   async function registeredSingle(request: NormalizedRequest): Promise<PlaybackOption[]> {
-    async function newIdentity(): Promise<registered.RegisteredIdentity> {
-      const d = await registered.register(rhttp)
-      singleIdentity = d
-      return d
-    }
-    const d = singleIdentity ? singleIdentity : await newIdentity()
-    try {
-      return await singleRequest(request, d)
-    } catch (e) {
-      if ((e as ProtocolFailure).code !== 'VIDEO_MODEL_EMPTY' || Date.now() < singleRefreshAfter) {
-        throw e
-      }
-      singleRefreshAfter = Date.now() + 600000
-      const fresh = await newIdentity()
-      return singleRequest(request, fresh)
-    }
+    const identity = await getIdentity()
+    return singleRequest(request, { deviceID: identity.deviceID, installID: identity.installID })
   }
 
   async function oldSingle(request: NormalizedRequest): Promise<PlaybackOption[]> {
-    async function attempt(i: number): Promise<PlaybackOption[]> {
-      try {
-        const d = await register(single)
-        const stamp = Date.now()
-        const body = Buffer.from(
-          JSON.stringify({
-            video_id: request.vid,
-            biz_param: { video_id_type: 0, need_all_video_definition: true, video_platform: 3 },
-          }),
-        )
-        const s = sign.signPlayback(single.query(d), body, stamp, d.deviceID)
-        // NOTE: the plugin contract forbids the `Cookie` header and the host
-        // strips cookies, so this legacy path intentionally sends no Cookie.
-        const headers: Record<string, string> = Object.assign({}, s.headers, {
-          'User-Agent': single.ua,
-          'Content-Type': 'application/json; charset=UTF-8',
-          Accept: 'application/json; charset=utf-8,application/x-protobuf',
-          'Passport-Sdk-Version': '50561',
-          'X-Vc-Bdturing-Sdk-Version': '3.7.2.cn',
-          'X-Tt-Request-Tag': 't=0;n=0',
-          'X-SS-DP': '8662',
-          Lc: '101',
-          'X-Reading-Request':
-            String(stamp) + '-' + (randomBytes(4).readUInt32LE(0) & 0x7fffffff),
-        })
-        const r = await rhttp('POST', single.endpoint + '?' + s.query, headers, body)
-        return envelopeOptions(responseRoot(r, 'video_model'), request, 'video_model', 'single')
-      } catch (e) {
-        if (i === 0 && fallbackAllowed(e)) return attempt(1)
-        throw e
-      }
+    const d = await getIdentity()
+    const stamp = Date.now()
+    const singleDevice: single.SingleDevice = {
+      installID: d.installID,
+      deviceID: d.deviceID,
+      cdid: d.cdid,
+      openudid: '',
+      clientudid: '',
     }
-    return attempt(0)
+    const body = Buffer.from(
+      JSON.stringify({
+        video_id: request.vid,
+        biz_param: { video_id_type: 0, need_all_video_definition: true, video_platform: 3 },
+      }),
+    )
+    const s = sign.signPlayback(single.query(singleDevice), body, stamp, d.deviceID)
+    // NOTE: the plugin contract forbids the `Cookie` header and the host
+    // strips cookies, so this legacy path intentionally sends no Cookie.
+    const headers: Record<string, string> = Object.assign({}, s.headers, {
+      'User-Agent': single.ua,
+      'Content-Type': 'application/json; charset=UTF-8',
+      Accept: 'application/json; charset=utf-8,application/x-protobuf',
+      'Passport-Sdk-Version': '50561',
+      'X-Vc-Bdturing-Sdk-Version': '3.7.2.cn',
+      'X-Tt-Request-Tag': 't=0;n=0',
+      'X-SS-DP': '8662',
+      Lc: '101',
+      'X-Reading-Request': String(stamp) + '-' + String(stamp % 0x7fffffff),
+    })
+    const r = await rhttp('POST', single.endpoint + '?' + s.query, headers, body)
+    return envelopeOptions(responseRoot(r, 'video_model'), request, 'video_model', 'single')
   }
 
   function normalize(request: ResolveInput): NormalizedRequest {
@@ -626,13 +532,11 @@ export function createResolver(http: HttpFn): Resolver {
       return run
     },
     reset(): void {
-      tabIdentity = null
-      v5Identity = null
-      singleIdentity = null
-      singleRefreshAfter = 0
+      sharedIdentity = null
+      identityPromise = null
     },
     get hasIdentity(): boolean {
-      return !!(tabIdentity || v5Identity || singleIdentity)
+      return Boolean(sharedIdentity || config.identity)
     },
   }
 }

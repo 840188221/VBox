@@ -10,9 +10,10 @@
    - 用作 `passport-sign`、`playback-v5-sign`、`playback-v5-carrier`、`playback-v5-constants`、`passport-sign-constants`、`device-pure`、`model-pure`、`mobile-playback-v5`、`single-*`、`resolver` 等模块的行为参考与算法来源；其中的常量表、签名算法、设备封装与解析流程按上游实现端口为纯浏览器兼容的 TypeScript。
    - 上游未提供独立的源码仓库许可证文件时，以发布物中标注的 GPL-3.0-only 代码部分为准；本插件不包含上游完整客户端、不含其安装包或未标注为 GPL-3.0-only 的资源。
 
-2. **N3urda/hongguoTV**（commit `18c37c2`）
+2. **N3urda/hongguoTV**（commit `18c37c2`）与 **jackotom/hongguo-drama**（参考 `src/native/playback-signature.js` / `cover-url.js`）
    - `Signer.kt` / `AesV3.kt` / `V5Constants.kt`（其自身派生自 `drpys` commit `22261ad`）。
    - 用于 `src/protocol/playback-v5-sign.ts` 与 `src/protocol/playback-v5-carrier.ts` 的 v5 签名算法与常量（播放专用端口）。
+   - 播放专用 551 Argus/Ladon 签名（原 `Argus.kt`，经 `jackotom/hongguo-drama` `playback-signature.js` 对照）端口为 `src/protocol/player-sign.ts`，`video_tab` 请求使用；封面 URL 规范化规则参考 `jackotom/hongguo-drama` `cover-url.js` 并在 `src/api/normalize.ts` 中实现。
 
 3. **OOIUa/hongguo-android**（v0.8.0，commit `12e373137e33f0155cbc33484dfdfdfa632c9906`，GPL-3.0-only）
    - 匿名设备注册、完整 v5 查询与官方设备封装（`ttEncrypt` / `ttDecrypt`、`parseExactJSON`、官方签名自检向量等）。

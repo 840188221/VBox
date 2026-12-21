@@ -14,7 +14,8 @@ import {
   validID,
 } from './device-pure'
 import type { ProtocolFailure } from './errors'
-import { medusa, helios, signOfficial, tuneKeys, type V5Values } from './playback-v5-sign'
+import { medusa, helios, tuneKeys, type V5Values } from './playback-v5-sign'
+import { signPlayer } from './player-sign'
 import vectors from './official-signing-vectors.json'
 import type { DeviceIds, HttpFn, LocalDeviceSeed } from './types'
 
@@ -25,7 +26,7 @@ export const REGISTER_UA =
 export const TAB =
   'https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/'
 export const TAB_UA =
-  'com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)'
+  'com.phoenix.read/74332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)'
 
 function hasTTHeader(bytes: Uint8Array): boolean {
   return (
@@ -116,7 +117,16 @@ export function payload(d: LocalDeviceSeed, stamp: number): Buffer {
   )
 }
 
-export async function register(http: HttpFn): Promise<OfficialIdentity> {
+function freshInstallSeed(): string {
+  let out = '1'
+  for (const byte of randomBytes(15)) out += String(byte % 10)
+  return out
+}
+
+async function registerOnce(
+  http: HttpFn,
+  extraQuery: string,
+): Promise<OfficialIdentity> {
   const d = newLocalDevice()
   const stamp = Date.now()
   const body = ttEncrypt(payload(d, stamp), randomBytes(32))
@@ -134,7 +144,7 @@ export async function register(http: HttpFn): Promise<OfficialIdentity> {
     'x-neptune': '-8|50:51:59:30:40:47:49:39',
     'x-ss-stub': md5(body).toString('hex').toUpperCase(),
   }
-  const r = await http('POST', REGISTER, headers, body)
+  const r = await http('POST', REGISTER + extraQuery, headers, body)
   if (r.status !== 200) raise('DEVICE_REGISTER_HTTP')
   let bytes = r.body
   let root: any
@@ -167,6 +177,20 @@ export async function register(http: HttpFn): Promise<OfficialIdentity> {
     // best effort only
   }
   return identity
+}
+
+export async function register(http: HttpFn): Promise<OfficialIdentity> {
+  try {
+    return await registerOnce(http, '')
+  } catch (error) {
+    // A host cookie jar may still carry an old anonymous install_id cookie.
+    // The registration endpoint then answers with zero IDs; retrying with a
+    // fresh iid query value registers a new anonymous device without clearing
+    // the user's login cookies.
+    const code = (error as ProtocolFailure | null)?.code
+    if (code !== 'DEVICE_REGISTER_INVALID') throw error
+    return registerOnce(http, '&iid=' + freshInstallSeed())
+  }
 }
 
 export function query(d: Partial<OfficialIdentity>): V5Values {
@@ -210,9 +234,23 @@ export function tab(
   d: Partial<OfficialIdentity>,
   stamp: number,
 ): { url: string; headers: Record<string, string> } {
-  const q = query(d)
-  Object.assign(q, {
-    video_id: vid,
+  // video_tab belongs to the player signing family (551 Argus/Ladon); the older
+  // V5/Medusa signing is rejected by the upstream with an empty 200 response.
+  const khronos = Math.floor(stamp / 1000)
+  const values: Record<string, string> = {
+    aid: '8662',
+    app_name: 'novelread',
+    version_code: '74332',
+    version_name: '7.4.3.32',
+    channel: 'vivo_8662_64',
+    device_platform: 'android',
+    device_type: 'PGT-AN10',
+    os_version: '12',
+    update_version_code: '74332',
+    iid: d.installID || '',
+    cdid: d.cdid || '',
+    device_id: d.deviceID || '',
+    video_id: String(vid),
     video_id_type: '0',
     device_level: '1',
     need_all_video_definition: '1',
@@ -221,12 +259,33 @@ export function tab(
     video_platform: '1024',
     source: '0',
     from_video_id: '',
-  })
-  const s = signOfficial(q, Buffer.alloc(0), stamp)
-  return {
-    url: TAB + '?' + s.query,
-    headers: Object.assign({}, s.headers, { 'User-Agent': TAB_UA, Accept: 'application/json' }),
+    ts: String(khronos),
+    _rticket: String(stamp),
   }
+  const encode = (value: string): string =>
+    encodeURIComponent(value).replace(
+      /[!'()]/g,
+      (ch) => '%' + ch.charCodeAt(0).toString(16).toUpperCase(),
+    )
+  const query = Object.keys(values)
+    .map((key) => `${encode(key)}=${encode(values[key])}`)
+    .join('&')
+  const signature = signPlayer({ query, body: null, ts: khronos })
+  const headers: Record<string, string> = {
+    'User-Agent': TAB_UA,
+    Accept: 'application/json; charset=utf-8,application/x-protobuf',
+    'x-ss-req-ticket': signature['x-ss-req-ticket'],
+    'sdk-version': '2',
+    'x-xs-from-web': '0',
+    'passport-sdk-version': '5051452',
+    'x-ss-dp': '8662',
+    'x-khronos': signature['x-khronos'],
+    'x-ladon': signature['x-ladon'],
+    'x-argus': signature['x-argus'],
+    'Content-Type': 'application/json; charset=UTF-8',
+  }
+  if (signature['x-ss-stub']) headers['x-ss-stub'] = signature['x-ss-stub']
+  return { url: `${TAB}?${query}`, headers }
 }
 
 export function selfTest(): boolean {
