@@ -1,12 +1,12 @@
-# 红果短剧解析（VBox 插件）
+# 红果短剧（VBox 插件）
 
-VBox 应用型插件，插件 id：`com.example.hongguo-vbox`。输入红果短剧视频 ID，使用匿名协议解析可用清晰度的播放地址、编码、分辨率、时长与（加密清晰度的）解密密钥，并支持复制信息、调用 VBox 播放器播放、加入 VBox 下载队列与本地历史记录。
+VBox 应用型插件，插件 id：`com.example.hongguo-vbox`。提供与 VBox 主题统一的短剧应用：首页推荐（推荐 / 真人剧 / 漫剧）、搜索、剧集详情与选集播放（页面内嵌 / 覆盖层、清晰度切换、连播、收藏点赞、分集评论与弹幕）、按视频 ID 解析多清晰度播放地址与解密密钥、宿主登录与账号中心、本机解析历史 / 云端观看记录（续播与进度同步）以及 VBox 全局下载队列管理。
 
 协议算法与端点收集自公开上游客户端实现（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)），以纯浏览器兼容 TypeScript 端口到插件中。全部网络请求通过 `window.vbox.net.request` 发出；哈希、AES-CBC、gzip、随机数、Buffer 与精确 JSON 解析等同步加密原语通过 VBox SDK 的 `window.vbox.crypto`（`vbox.supports('crypto')`）执行，插件运行包不再打包 `@noble/*`、`fflate`、`buffer` 等算法库。
 
 ## 功能
 
-- **应用壳与路由（M1）**：hash 路由 `#/home`（默认首页推荐）、`#/search`（搜索）、`#/detail`（剧集详情）、`#/parse`（解析）、`#/history`（历史）、`#/mine`（我的占位）；顶部品牌栏 + 桌面导航，窄屏（≤760px）切换为底部固定 5 项导航（≥44px 触控目标、safe-area 底部留白）；切换路由自动回到顶部，卸载时移除 `hashchange` 监听。
+- **应用壳与路由（M1）**：hash 路由 `#/home`（默认首页推荐）、`#/search`（搜索）、`#/detail`（剧集详情）、`#/parse`（解析）、`#/history`（历史与下载）、`#/mine`（我的）；顶部品牌栏 + 桌面导航，窄屏（≤760px）切换为底部固定 5 项导航（≥44px 触控目标、safe-area 底部留白）；切换路由自动回到顶部，卸载时移除 `hashchange` 监听。
 - **首页推荐（M1）**：推荐 / 真人剧 / 漫剧三个频道（`tab_type` 16 / 39 / 36），按官方 App 参数经 PureSign 签名（`X-Gorgon` / `X-Khronos` / `X-Ladon` / `X-Argus` / `X-Helios` / `X-Medusa` 等）请求书城 `tab/v` 与 `cell/change/v`；匿名身份仅内存缓存，主机在 `api5-normal-sinfonlinea` → `api5-normal-hl` → `api5-normal-lf` 间轮换，空响应或业务码 110 回退未签名请求，每轮最多 12 页。卡片展示封面（经 `vbox.media.image` 代理并内存缓存）、标题、集数标签、分类、简介与剧集 ID，支持「解析首集」跳转 `#/parse?vid=<首集>&auto=1` 自动解析、「复制 ID」、换一批、骨架屏 / 空态 / 错误重试、加载更多与 IntersectionObserver 触底加载（并做去重与卸载清理）。
 - **搜索（M2）**：`#/search?q=<关键词>` 使用匿名身份发起已签名 App 搜索请求（`/reading/bookapi/search/tab/v`，携带分页游标 `offset` / `passback` / `search_id`，最多 12 页），签名不可用、被拒或返回空响应时回退到未签名 `reading.snssdk.com` 搜索；支持关键词校验（1–200 字）、骨架屏 / 空态 / 错误重试、触底与按钮加载更多、结果去重。结果卡片展示封面、标题、集数标签、分类 / 热度 / 版权 / 评分、简介、播放量与剧集 ID，支持「查看详情」、「解析首集」与「复制 ID」。
 - **剧集详情与播放（M2）**：`#/detail?id=<剧集 ID>&vid=<可选首集>` 通过已签名 POST `/novel/player/multi_video_detail/v1` 获取剧集元数据（封面、状态、集数、播放 / 追剧数、分类、简介、演职人员与全部分集），失败时回退未签名请求；默认选中 `vid` 对应分集。分集网格支持选集与解析此视频（`#/parse?vid=<分集>&auto=1`）；播放时按默认模式解析该分集，优先选择 H.264 清晰度，支持清晰度切换、页面内嵌 / 覆盖层播放回退、暂停 / 继续、静音、停止、错误重试与「连播」开关（本集结束后自动解析并播放下一集）；离开页面或停止时释放句柄与监听。
