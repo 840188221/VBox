@@ -1340,6 +1340,49 @@ export interface AppPluginOverview {
   plugins: AppPluginInfo[]
 }
 
+/** 插件仓库索引中的一个版本（仅用于列表预览，安装以包内 plugin.json 为准） */
+export interface AppPluginRepoVersion {
+  version: string
+  sdk: string
+  download: string
+  sha256: string
+  size: number | null
+  publishedAt: string | null
+  permissions: string[]
+  net: string[]
+}
+
+/** 插件仓库列表中的插件条目（已合并当前宿主兼容版本与已安装状态） */
+export interface AppPluginRepoPlugin {
+  id: string
+  name: string
+  summary: string
+  icon: string | null
+  homepage: string | null
+  /** 索引声明的全部版本，按版本号降序 */
+  versions: AppPluginRepoVersion[]
+  /** 当前宿主 SDK 兼容的最新版本；无兼容版本时为 null */
+  latest: AppPluginRepoVersion | null
+  installedVersion: string | null
+  updateAvailable: boolean
+  /** 所属仓库索引地址 */
+  source: string
+  official: boolean
+}
+
+/** 一个插件仓库的读取结果；失败时 plugins 为空，error 给出原因 */
+export interface AppPluginRepoEntry {
+  url: string
+  official: boolean
+  error: string | null
+  plugins: AppPluginRepoPlugin[]
+}
+
+/** 插件仓库总览（后端 `ext_repo_refresh`） */
+export interface AppPluginRepoOverview {
+  repos: AppPluginRepoEntry[]
+}
+
 /** 插件文件选择器返回的本地文件（仅由宿主原生文件对话框产生） */
 export interface ExtPickedFile {
   path: string

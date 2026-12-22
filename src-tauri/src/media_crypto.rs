@@ -1,7 +1,7 @@
 //! CENC (AES-128-CTR) media decryption shared by the player/download/plugin runtime.
 //!
 //! Ported from the upstream hongguo-android `Spade.java` and `Mp4.java`
-//! (GPL-3.0-only, see examples/plugins/hongguo-vbox/THIRD_PARTY_NOTICES.md).
+//! (GPL-3.0-only, see VBox-plugins/plugins/vbox-hongguo/THIRD_PARTY_NOTICES.md).
 //! Supports per-sample IVs, constant IVs, subsample encryption and stripping
 //! the CENC signalling boxes (`sinf` / `senc` / `saiz` / `saio` / `pssh`)
 //! without invoking ffmpeg.

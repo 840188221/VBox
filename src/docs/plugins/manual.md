@@ -4,7 +4,7 @@
 
 > 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed` / `player.surface`）、宿主控制条（`player.controls`）、字幕/音轨轨道（`player.tracks`）、弹幕（`danmaku`）、统一文件选择（`files.pick`）、图片批量预取（`media.prefetch`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式均已实现。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
 
-完整可运行示例位于仓库 `examples/plugins/hello-vbox/`：它覆盖所有公开能力（包括规划能力的降级处理），并通过 `player.embed` 与宿主 libmpv 演示竖屏视频流的上下滑动切换；既可以通过开发者模式直接打开目录调试，也可以用 `examples/plugins/hello-vbox.vboxpkg` 安装运行。
+完整可运行示例位于 `VBox-plugins` 仓库的 `plugins/vbox-hello/`：它覆盖所有公开能力（包括规划能力的降级处理），并通过 `player.embed` 与宿主 libmpv 演示竖屏视频流的上下滑动切换；既可以通过开发者模式直接打开目录调试，也可以使用 `vbox-hello` 插件包安装运行。
 
 ## 1. 你需要会什么
 
@@ -282,7 +282,7 @@ export function installDevMock() {
 
 - 浏览器 mock 的 `fetch` 受 CORS 限制，只适合本机或允许 CORS 的测试接口；真实 VBox 里由宿主代发请求，没有 CORS 问题，但受 `net` 白名单限制。
 - mock 不需要模拟全部 API，只模拟当前页面用到的部分即可；用 `Object.assign` 或 `as any` 写都行。
-- 开发者模式：在「设置 → 插件 → 开发者模式」中添加包含 `plugin.json` 的目录（例如 `examples/plugins/hello-vbox/`）；支持一次选择或粘贴多个目录批量登记，可同时登记多个开发插件。登记信息会持久化到 `<app_data_dir>/extensions.json`，重启 VBox 后自动恢复。推荐同时填写 Vite dev server 地址（如 `http://localhost:5173`，仅支持 `http://localhost` / `http://127.0.0.1`），也可以写在 `plugin.json` 的 `dev.url` 中；填写后 VBox 会从 dev server 加载入口页面并保留 Vite HMR，修改源码无需 build。留空时则加载目录中的 `dist/` 构建产物。一次添加多个目录时需留空 dev server 地址，添加后可在列表中为每个插件分别设置。
+- 开发者模式：在「设置 → 插件 → 开发者模式」中添加包含 `plugin.json` 的目录（例如 `VBox-plugins` 仓库的 `plugins/vbox-hello/`）；支持一次选择或粘贴多个目录批量登记，可同时登记多个开发插件。登记信息会持久化到 `<app_data_dir>/extensions.json`，重启 VBox 后自动恢复。推荐同时填写 Vite dev server 地址（如 `http://localhost:5173`，仅支持 `http://localhost` / `http://127.0.0.1`），也可以写在 `plugin.json` 的 `dev.url` 中；填写后 VBox 会从 dev server 加载入口页面并保留 Vite HMR，修改源码无需 build。留空时则加载目录中的 `dist/` 构建产物。一次添加多个目录时需留空 dev server 地址，添加后可在列表中为每个插件分别设置。
 - 修改 `plugin.json` 或目录模式下的入口文件后，VBox 会自动刷新清单并重载当前插件页，也可以手动点击「刷新清单」；插件页在开发服务器变化或清单变更后会自动重新载入。开发插件的 `vbox.app.isDev` 为 `true`，权限同样以清单为准；开发插件的 `vbox.storage` 数据隔离在 `<app_data_dir>/extensions-dev-data/<dev key>/`，不会污染同 id 的正式安装插件。
 
 ## 5. 网络：`vbox.net` 与 `vbox.media.image`
@@ -449,7 +449,7 @@ if (vbox.supports('player.embed')) {
 
 ### 6.3 竖屏视频流示例（`player.embed` + `scroll-snap`）
 
-示例 `examples/plugins/hello-vbox/` 的竖屏视频流就是这条路径，不依赖 `<video>`：
+示例 `vbox-hello`（`VBox-plugins` 仓库的 `plugins/vbox-hello/`）的竖屏视频流就是这条路径，不依赖 `<video>`：
 
 - 外层 `.feed-viewport` 开启 `scroll-snap-type: y mandatory`，每张 `.feed-slide` 占满视口并设置 `scroll-snap-align: start`。
 - 每张卡片放一个透明的 `.feed-screen` 元素；它既是画面位置也是 DOM 叠层容器，作者、文案、点赞按钮和进度条都放在它上面。
@@ -458,7 +458,7 @@ if (vbox.supports('player.embed')) {
 - 进度条读取 `handle.on('progress')` 的 `percent`/`time`/`duration`；静音按钮调用 `handle.setMuted(...)`；关闭浮层时 `stop()` 句柄并清空令牌。
 - 视频素材可以随插件包提供；需要远程视频源、自定义 Header 或 Cookie 时，仍使用 `vbox.player.play` 的 `source` 字段（或把素材随包提供）。不要用 iframe 内 `<video>` 冒充 mpv 信息流。
 
-完整的实现见示例 `examples/plugins/hello-vbox/app.js` 中的 `FEED_VIDEOS`、`startFeedPlayback`、`setActiveFeed`、`initFeed`，以及同目录 `index.html` 和 `styles.css` 的 `feed-` 样式。
+完整的实现见 `vbox-hello` 的 `app.js` 中的 `FEED_VIDEOS`、`startFeedPlayback`、`setActiveFeed`、`initFeed`，以及同目录 `index.html` 和 `styles.css` 的 `feed-` 样式。
 
 ### 6.4 宿主播放器控制条（`player.controls`，已实现）
 

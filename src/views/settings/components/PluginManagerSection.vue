@@ -15,6 +15,9 @@ import type {
   AppPluginInfo,
   AppPluginOverview,
   AppPluginPreview,
+  AppPluginRepoEntry,
+  AppPluginRepoOverview,
+  AppPluginRepoPlugin,
   ExtDevSessionInfo,
 } from '@/types'
 
@@ -74,6 +77,30 @@ const remoteBusy = ref(false)
 
 const preview = ref<AppPluginPreview | null>(null)
 const previewOpen = ref(false)
+
+const repoOverview = ref<AppPluginRepoOverview | null>(null)
+const repoLoading = ref(false)
+const repoError = ref('')
+const repoBusy = ref('')
+const repoDialogOpen = ref(false)
+const repoUrlInput = ref('')
+const repoAddBusy = ref(false)
+
+const canAddRepo = computed(
+  () => /^https:\/\//i.test(repoUrlInput.value.trim()) && !repoAddBusy.value,
+)
+
+/** 已安装插件 id → 仓库中可更新的条目（同一插件多个仓库时取首个提供更新的条目） */
+const updateTargets = computed(() => {
+  const map = new Map<string, AppPluginRepoPlugin>()
+  for (const repo of repoOverview.value?.repos ?? []) {
+    for (const entry of repo.plugins) {
+      if (!entry.updateAvailable || !entry.latest) continue
+      if (!map.has(entry.id)) map.set(entry.id, entry)
+    }
+  }
+  return map
+})
 
 const canRemoteSubmit = computed(
   () => /^https:\/\//i.test(remoteUrl.value.trim()) && !remoteBusy.value,
@@ -141,6 +168,102 @@ async function loadDev() {
   } catch (error) {
     devSessions.value = []
     devError.value = api.formatError(error)
+  }
+}
+
+async function loadRepos(manual = false) {
+  if (repoLoading.value) return
+  repoLoading.value = true
+  repoError.value = ''
+  try {
+    repoOverview.value = await api.appPluginRepoRefresh()
+    if (manual) ui.notify('插件仓库列表已刷新', 'success')
+  } catch (error) {
+    repoError.value = api.formatError(error)
+    if (manual) ui.notify('刷新插件仓库失败：' + repoError.value, 'error')
+  } finally {
+    repoLoading.value = false
+  }
+}
+
+function repoInstallKey(entry: AppPluginRepoPlugin): string {
+  return `install:${entry.source}:${entry.id}`
+}
+
+function updateLoading(pluginId: string): boolean {
+  const target = updateTargets.value.get(pluginId)
+  return !!target && repoBusy.value === repoInstallKey(target)
+}
+
+function canUpdateAction(pluginId: string): boolean {
+  return !busy.value && !repoLoading.value && (!repoBusy.value || updateLoading(pluginId))
+}
+
+function updatePlugin(plugin: AppPluginInfo) {
+  const target = updateTargets.value.get(plugin.id)
+  if (target) void installFromRepo(target)
+}
+
+async function installFromRepo(entry: AppPluginRepoPlugin) {
+  const latest = entry.latest
+  if (!latest || busy.value || repoBusy.value) return
+  repoBusy.value = repoInstallKey(entry)
+  try {
+    const result = await api.appPluginDownload(latest.download, latest.sha256)
+    preview.value = result
+    previewOpen.value = true
+  } catch (error) {
+    ui.notify('从插件仓库下载失败：' + api.formatError(error), 'error')
+  } finally {
+    repoBusy.value = ''
+  }
+}
+
+function openRepoDialog() {
+  if (busy.value || repoBusy.value || repoLoading.value) return
+  repoUrlInput.value = ''
+  repoDialogOpen.value = true
+}
+
+async function submitRepoAdd() {
+  if (!canAddRepo.value) return
+  repoAddBusy.value = true
+  try {
+    await api.appPluginRepoAdd(repoUrlInput.value.trim())
+    repoDialogOpen.value = false
+    ui.notify('已添加插件仓库', 'success')
+    await loadRepos()
+  } catch (error) {
+    ui.notify('添加插件仓库失败：' + api.formatError(error), 'error')
+  } finally {
+    repoAddBusy.value = false
+  }
+}
+
+async function removeRepo(repo: AppPluginRepoEntry) {
+  if (busy.value || repoBusy.value || repoLoading.value) return
+  try {
+    await ElMessageBox.confirm(
+      `移除插件仓库「${repo.url}」只影响列表显示，不会卸载已安装的插件。`,
+      '移除插件仓库',
+      {
+        type: 'warning',
+        confirmButtonText: '移除',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+  repoBusy.value = `remove:${repo.url}`
+  try {
+    await api.appPluginRepoRemove(repo.url)
+    ui.notify('已移除插件仓库', 'success')
+    await loadRepos()
+  } catch (error) {
+    ui.notify('移除插件仓库失败：' + api.formatError(error), 'error')
+  } finally {
+    repoBusy.value = ''
   }
 }
 
@@ -361,6 +484,7 @@ async function confirmInstall() {
     preview.value = null
     ui.notify(`已安装「${current.name}」`, 'success')
     void plugins.refresh()
+    void loadRepos()
   } catch (error) {
     ui.notify('安装失败：' + api.formatError(error), 'error')
   } finally {
@@ -427,6 +551,7 @@ async function uninstall(plugin: AppPluginInfo) {
     expanded.value = expanded.value.filter((item) => item !== plugin.id)
     ui.notify(`已卸载「${plugin.name}」`, 'success')
     void plugins.refresh()
+    void loadRepos()
   } catch (error) {
     ui.notify('卸载失败：' + api.formatError(error), 'error')
   } finally {
@@ -446,19 +571,24 @@ async function openDir() {
   }
 }
 
-async function openHomepage(plugin: AppPluginInfo) {
-  if (!plugin.homepage) return
+async function openUrl(url?: string | null) {
+  if (!url) return
   try {
-    await api.pluginOpenUrl(plugin.homepage)
+    await api.pluginOpenUrl(url)
   } catch (error) {
-    ui.notify('打开插件主页失败：' + api.formatError(error), 'error')
+    ui.notify('打开主页失败：' + api.formatError(error), 'error')
   }
+}
+
+function openHomepage(plugin: AppPluginInfo) {
+  void openUrl(plugin.homepage)
 }
 
 let devChangedUnlisten: (() => void) | null = null
 
 onMounted(() => {
   void load()
+  void loadRepos()
   void (async () => {
     try {
       const { listen } = await import('@tauri-apps/api/event')
@@ -519,6 +649,127 @@ onBeforeUnmount(() => {
       </HintBar>
 
       <HintBar v-if="overview.lastError" variant="error">{{ overview.lastError }}</HintBar>
+
+      <div class="plugin-store-card">
+        <div class="plugin-dev-head">
+          <div class="plugin-dev-heading">
+            <p class="plugin-dev-title">插件仓库</p>
+            <span class="plugin-dev-badge">官方源 · 安装与更新</span>
+          </div>
+          <div class="plugin-store-actions">
+            <el-button
+              :loading="repoLoading"
+              :disabled="!!busy || !!repoBusy"
+              @click="loadRepos(true)"
+            >
+              <template #icon><SolarIcon name="refresh" /></template>
+              刷新列表
+            </el-button>
+            <el-button
+              :disabled="!!busy || !!repoBusy || repoLoading"
+              @click="openRepoDialog"
+            >
+              <template #icon><SolarIcon name="add" /></template>
+              添加仓库
+            </el-button>
+          </div>
+        </div>
+        <p class="plugin-dev-desc">
+          从已配置的插件仓库索引读取插件列表；检测到新版本时可直接更新。默认提供 VBox
+          官方插件库，也可添加自定义 HTTPS 索引或 GitHub 仓库地址。
+        </p>
+        <HintBar v-if="repoError" variant="error">{{ repoError }}</HintBar>
+        <div v-if="repoLoading && !repoOverview" class="plugin-loading">正在读取插件仓库…</div>
+        <template v-else-if="repoOverview">
+          <div v-for="repo in repoOverview.repos" :key="repo.url" class="plugin-repo">
+            <div class="plugin-repo-head">
+              <div class="plugin-repo-source">
+                <span class="plugin-repo-name">{{ repo.official ? 'VBox 插件库' : '自定义仓库' }}</span>
+                <span class="plugin-repo-url" :title="repo.url">{{ repo.url }}</span>
+              </div>
+              <el-button
+                v-if="!repo.official"
+                link
+                type="danger"
+                :disabled="!!busy || !!repoBusy || repoLoading"
+                @click="removeRepo(repo)"
+              >
+                移除
+              </el-button>
+            </div>
+            <HintBar v-if="repo.error" variant="error">{{ repo.error }}</HintBar>
+            <ul v-else-if="repo.plugins.length" class="plugin-store-list">
+              <li
+                v-for="entry in repo.plugins"
+                :key="`${repo.url}#${entry.id}`"
+                class="plugin-store-row"
+              >
+                <div class="plugin-icon">
+                  <img v-if="entry.icon" :src="entry.icon" :alt="entry.name" />
+                  <SolarIcon v-else name="box" :size="24" />
+                </div>
+                <div class="plugin-store-main">
+                  <div class="plugin-title-line">
+                    <span class="plugin-name">{{ entry.name }}</span>
+                    <span v-if="entry.latest" class="plugin-version">
+                      v{{ entry.latest.version }}
+                    </span>
+                    <span v-if="entry.installedVersion" class="plugin-badge">
+                      已安装 v{{ entry.installedVersion }}
+                    </span>
+                    <span
+                      v-if="entry.updateAvailable && entry.latest"
+                      class="plugin-badge is-update"
+                    >
+                      可更新至 v{{ entry.latest.version }}
+                    </span>
+                    <span v-if="!entry.latest" class="plugin-badge is-off">无兼容版本</span>
+                    <button
+                      v-if="entry.homepage"
+                      type="button"
+                      class="plugin-home"
+                      :title="entry.homepage"
+                      @click="openUrl(entry.homepage)"
+                    >
+                      <SolarIcon name="square-arrow-right-up" :size="12" />
+                      主页
+                    </button>
+                  </div>
+                  <p v-if="entry.summary" class="plugin-desc">{{ entry.summary }}</p>
+                  <div v-if="entry.latest?.permissions.length" class="plugin-tags">
+                    <span
+                      v-for="permission in entry.latest.permissions"
+                      :key="permission"
+                      class="plugin-tag"
+                    >
+                      {{ permissionLabel(permission) }}
+                    </span>
+                  </div>
+                </div>
+                <div class="plugin-store-slot">
+                  <el-button
+                    v-if="entry.latest && (!entry.installedVersion || entry.updateAvailable)"
+                    type="primary"
+                    size="small"
+                    :loading="repoBusy === repoInstallKey(entry)"
+                    :disabled="
+                      !!busy ||
+                      (!!repoBusy && repoBusy !== repoInstallKey(entry)) ||
+                      repoLoading
+                    "
+                    @click="installFromRepo(entry)"
+                  >
+                    {{ entry.installedVersion ? '更新' : '安装' }}
+                  </el-button>
+                  <span v-else-if="entry.latest" class="plugin-store-state">已是最新</span>
+                  <span v-else class="plugin-store-state">需要更高版本 VBox</span>
+                </div>
+              </li>
+            </ul>
+            <p v-else class="plugin-dev-empty">该仓库暂无插件。</p>
+          </div>
+        </template>
+      </div>
 
       <div class="plugin-dev-card">
         <div class="plugin-dev-head">
@@ -659,6 +910,9 @@ onBeforeUnmount(() => {
               <span v-if="plugin.nav.length" class="plugin-badge">
                 {{ plugin.nav.length }} 个导航入口
               </span>
+              <span v-if="updateTargets.has(plugin.id)" class="plugin-badge is-update">
+                可更新至 v{{ updateTargets.get(plugin.id)?.latest?.version }}
+              </span>
               <button
                 v-if="plugin.homepage"
                 type="button"
@@ -684,6 +938,16 @@ onBeforeUnmount(() => {
             <div class="plugin-row-actions">
               <el-button link type="primary" @click="toggleExpanded(plugin.id)">
                 {{ expanded.includes(plugin.id) ? '收起详情' : '查看详情' }}
+              </el-button>
+              <el-button
+                v-if="updateTargets.has(plugin.id)"
+                link
+                type="primary"
+                :loading="updateLoading(plugin.id)"
+                :disabled="!canUpdateAction(plugin.id)"
+                @click="updatePlugin(plugin)"
+              >
+                更新
               </el-button>
               <el-button
                 link
@@ -921,6 +1185,42 @@ onBeforeUnmount(() => {
     </el-dialog>
 
     <el-dialog
+      v-model="repoDialogOpen"
+      title="添加插件仓库"
+      width="560px"
+      :close-on-click-modal="!repoAddBusy"
+      :close-on-press-escape="!repoAddBusy"
+      :show-close="!repoAddBusy"
+    >
+      <div class="remote-body">
+        <p class="remote-hint">
+          填写插件仓库索引的 HTTPS 地址，或直接填写 GitHub 仓库地址（自动读取
+          <code>main</code> 分支的 <code>catalog/index.json</code>）。
+        </p>
+        <label class="remote-label" for="vbox-repo-url">仓库地址</label>
+        <el-input
+          id="vbox-repo-url"
+          v-model="repoUrlInput"
+          placeholder="https://github.com/owner/repo"
+          clearable
+          :disabled="repoAddBusy"
+        />
+        <p class="remote-hint">最多添加 5 个自定义仓库，官方插件库始终内置。</p>
+      </div>
+      <template #footer>
+        <el-button :disabled="repoAddBusy" @click="repoDialogOpen = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="repoAddBusy"
+          :disabled="!canAddRepo"
+          @click="submitRepoAdd"
+        >
+          添加
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
       v-model="devDialogOpen"
       :title="devDialogTitle"
       width="560px"
@@ -1044,6 +1344,104 @@ onBeforeUnmount(() => {
   background: var(--surface);
   font-family: var(--font-mono);
   font-size: 11.5px;
+}
+
+.plugin-store-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.plugin-store-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.plugin-repo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plugin-repo + .plugin-repo {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-lighter);
+}
+
+.plugin-repo-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.plugin-repo-source {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.plugin-repo-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.plugin-repo-url {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+.plugin-store-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-store-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-lighter);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.plugin-store-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.plugin-store-slot {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: 24px;
+}
+
+.plugin-store-state {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .plugin-dev-card {
@@ -1318,6 +1716,12 @@ onBeforeUnmount(() => {
   border-color: var(--warning);
   background: var(--warning-weak);
   color: var(--warning);
+}
+
+.plugin-badge.is-update {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
 }
 
 .plugin-home {

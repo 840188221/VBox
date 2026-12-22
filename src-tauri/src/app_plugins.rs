@@ -44,6 +44,18 @@ const MAX_COOKIE_BRIDGES: usize = 8;
 const MAX_COOKIE_BRIDGE_HOSTS: usize = 16;
 const MAX_COOKIE_BRIDGE_NAMES: usize = 32;
 
+/// 官方插件仓库索引：来自 VBox-plugins 仓库 main 分支的 `catalog/index.json`。
+pub const OFFICIAL_PLUGIN_REPO_URL: &str =
+    "https://raw.githubusercontent.com/q310550690/VBox-plugins/main/catalog/index.json";
+const MAX_REPO_INDEX_BYTES: usize = 1024 * 1024;
+const MAX_REPO_PLUGINS: usize = 200;
+const MAX_REPO_VERSIONS: usize = 50;
+const MAX_CUSTOM_REPOS: usize = 5;
+const REPO_CONNECT_TIMEOUT_SECS: u64 = 10;
+const REPO_TIMEOUT_SECS: u64 = 20;
+const MAX_REPO_SUMMARY_CHARS: usize = 300;
+const MAX_REPO_URL_CHARS: usize = 2048;
+
 const PERMISSIONS: &[&str] = &["net", "media", "player", "download", "filters", "storage", "auth", "files"];
 
 /// 明确不允许出现在插件包里的可执行文件 / 原生库 / 安装脚本后缀。
@@ -265,6 +277,120 @@ pub struct ExtOverview {
     plugins: Vec<ExtPluginInfo>,
 }
 
+/* ---------------- 插件仓库索引 ---------------- */
+
+/// 插件仓库索引中的一个版本（已校验、规范化）。字段仅用于列表预览，安装仍以包内 plugin.json 为准。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtRepoVersionInfo {
+    version: String,
+    sdk: String,
+    download: String,
+    sha256: String,
+    size: Option<u64>,
+    published_at: Option<String>,
+    permissions: Vec<String>,
+    net: Vec<String>,
+}
+
+/// 插件仓库列表里的插件条目（已与当前宿主 SDK 与已安装版本合并）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtRepoPluginInfo {
+    id: String,
+    name: String,
+    summary: String,
+    icon: Option<String>,
+    homepage: Option<String>,
+    /// 索引声明的全部版本，按版本号降序。
+    versions: Vec<ExtRepoVersionInfo>,
+    /// 当前宿主 SDK 兼容的最新版本；没有兼容版本时为 None。
+    latest: Option<ExtRepoVersionInfo>,
+    installed_version: Option<String>,
+    update_available: bool,
+    /// 所属仓库索引地址。
+    source: String,
+    official: bool,
+}
+
+/// 一个插件仓库索引的读取结果；失败时 plugins 为空，error 给出原因。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtRepoEntry {
+    url: String,
+    official: bool,
+    error: Option<String>,
+    plugins: Vec<ExtRepoPluginInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtRepoOverview {
+    repos: Vec<ExtRepoEntry>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RepoIndexRaw {
+    #[serde(default)]
+    schema_version: u32,
+    #[serde(default)]
+    plugins: Vec<RepoPluginRaw>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RepoPluginRaw {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    homepage: Option<String>,
+    #[serde(default)]
+    versions: Vec<RepoVersionRaw>,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RepoVersionRaw {
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    sdk: String,
+    #[serde(default)]
+    download: String,
+    #[serde(default)]
+    sha256: String,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    permissions: Vec<String>,
+    #[serde(default)]
+    net: Vec<String>,
+}
+
+struct RepoVersionCatalog {
+    info: ExtRepoVersionInfo,
+    parsed: Version,
+    sdk: VersionReq,
+}
+
+struct RepoPluginCatalog {
+    id: String,
+    name: String,
+    summary: String,
+    icon: Option<String>,
+    homepage: Option<String>,
+    versions: Vec<RepoVersionCatalog>,
+}
+
 /* ---------------- 持久化状态 ---------------- */
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -277,6 +403,9 @@ struct ExtState {
     /// 开发者模式登记的本地目录（跨重启保留）。
     #[serde(default)]
     dev: Vec<ExtDevStateEntry>,
+    /// 用户添加的自定义插件仓库索引地址（官方仓库内置，不在此列表）。
+    #[serde(default)]
+    repos: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -316,6 +445,7 @@ impl Default for ExtState {
             version: STATE_VERSION,
             plugins: HashMap::new(),
             dev: Vec::new(),
+            repos: Vec::new(),
         }
     }
 }
@@ -826,6 +956,90 @@ impl ExtStore {
         })();
         let _ = fs::remove_file(&tmp);
         result
+    }
+
+    /* ---------------- 插件仓库配置与读取 ---------------- */
+
+    fn add_repo(&self, raw_url: &str) -> Result<(), String> {
+        let url = normalize_repo_url(raw_url)?;
+        if url == OFFICIAL_PLUGIN_REPO_URL {
+            return Err("官方插件库已内置，无需重复添加".to_string());
+        }
+        let mut state = lock(&self.state);
+        if state.repos.iter().any(|known| known == &url) {
+            return Err("该插件仓库已经添加".to_string());
+        }
+        if state.repos.len() >= MAX_CUSTOM_REPOS {
+            return Err(format!("自定义插件仓库最多 {MAX_CUSTOM_REPOS} 个"));
+        }
+        let old_state = state.clone();
+        state.repos.push(url);
+        if let Err(err) = state.save(&self.state_path) {
+            *state = old_state;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn remove_repo(&self, raw_url: &str) -> Result<(), String> {
+        let url = normalize_repo_url(raw_url)?;
+        if url == OFFICIAL_PLUGIN_REPO_URL {
+            return Err("官方插件库不能移除".to_string());
+        }
+        let mut state = lock(&self.state);
+        let Some(index) = state.repos.iter().position(|known| known == &url) else {
+            return Err("未找到该插件仓库".to_string());
+        };
+        let old_state = state.clone();
+        state.repos.remove(index);
+        if let Err(err) = state.save(&self.state_path) {
+            *state = old_state;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn repo_overview(&self) -> ExtRepoOverview {
+        let installed: HashMap<String, String> = self
+            .overview()
+            .plugins
+            .into_iter()
+            .map(|plugin| (plugin.details.id.clone(), plugin.details.version.clone()))
+            .collect();
+        let custom = lock(&self.state).repos.clone();
+        let mut sources = Vec::with_capacity(custom.len() + 1);
+        sources.push((OFFICIAL_PLUGIN_REPO_URL.to_string(), true));
+        for url in custom {
+            sources.push((url, false));
+        }
+        let repos = sources
+            .into_iter()
+            .map(|(url, official)| {
+                let (plugins, error) = match fetch_repo_index_text(&url)
+                    .and_then(|text| parse_repo_index_json(&text))
+                {
+                    Ok(catalog) => {
+                        let plugins = catalog
+                            .into_iter()
+                            .map(|plugin| {
+                                let installed_version =
+                                    installed.get(&plugin.id).map(String::as_str);
+                                repo_plugin_info(plugin, installed_version, &url, official)
+                            })
+                            .collect();
+                        (plugins, None)
+                    }
+                    Err(err) => (Vec::new(), Some(err)),
+                };
+                ExtRepoEntry {
+                    url,
+                    official,
+                    error,
+                    plugins,
+                }
+            })
+            .collect();
+        ExtRepoOverview { repos }
     }
 }
 
@@ -2066,7 +2280,7 @@ fn load_dev_plugin(
         let effective_server = normalized_override.clone().or(manifest_server);
         // 开发插件是「活的源码目录」，允许先登记再配置 dev server / 构建产物：
         // 入口(entry)与图标(icon)的物理文件校验对正式安装包必须严格，但对开发目录
-        // 应跳过——否则像 hongguo-vbox 这种尚未 build 出 dist 的插件无法添加，
+        // 应跳过——否则像 vbox-hongguo 这种尚未 build 出 dist 的插件无法添加，
         // 即使走 Vite dev server 也不需要 dist。因此 dev 模式统一传 None。
         let manifest = validate_and_normalize(raw, None)?;
         Ok((manifest, effective_server))
@@ -2967,6 +3181,29 @@ pub async fn ext_download(
 pub fn ext_commit(store: State<'_, ExtStore>, token: String) -> Result<ExtOverview, String> {
     store.commit_staging(&token)?;
     Ok(store.overview())
+}
+
+/* ---------------- 插件仓库命令 ---------------- */
+
+/// 读取官方插件库与已添加的自定义仓库索引，并合并已安装版本与可更新状态。
+#[tauri::command]
+pub async fn ext_repo_refresh(app: AppHandle) -> Result<ExtRepoOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<ExtStore>();
+        store.repo_overview()
+    })
+    .await
+    .map_err(|err| format!("读取插件仓库任务失败: {err}"))
+}
+
+#[tauri::command]
+pub fn ext_repo_add(store: State<'_, ExtStore>, url: String) -> Result<(), String> {
+    store.add_repo(&url)
+}
+
+#[tauri::command]
+pub fn ext_repo_remove(store: State<'_, ExtStore>, url: String) -> Result<(), String> {
+    store.remove_repo(&url)
 }
 
 #[tauri::command]
@@ -4083,6 +4320,333 @@ fn verify_sha256(path: &Path, expected: &str) -> Result<(), String> {
     Ok(())
 }
 
+/* ---------------- 插件仓库索引 ---------------- */
+
+/// 规范化用户输入的仓库地址：
+/// - 直接填写 HTTPS 索引 JSON 地址时原样保留；
+/// - `https://github.com/<owner>/<repo>[/]` 便捷写法转为该仓库 main 分支的 `catalog/index.json`。
+fn normalize_repo_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("请输入插件仓库地址".to_string());
+    }
+    if trimmed.chars().count() > MAX_REPO_URL_CHARS {
+        return Err("插件仓库地址过长".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("插件仓库地址不能包含空白或控制字符".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|err| format!("插件仓库地址不合法: {err}"))?;
+    if parsed.scheme() != "https" {
+        return Err("插件仓库地址必须使用 https://".to_string());
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err("插件仓库地址缺少主机名".to_string());
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("插件仓库地址不能包含用户名或密码".to_string());
+    }
+    let host_lower = host.to_ascii_lowercase();
+    if (host_lower == "github.com" || host_lower == "www.github.com")
+        && parsed.query().is_none()
+        && parsed.fragment().is_none()
+    {
+        let segments: Vec<&str> = parsed
+            .path()
+            .trim_matches('/')
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        if segments.len() == 2 {
+            let owner = segments[0];
+            let repo = segments[1].strip_suffix(".git").unwrap_or(segments[1]);
+            let valid_part = |value: &str| {
+                !value.is_empty()
+                    && value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            };
+            if valid_part(owner) && valid_part(repo) {
+                return Ok(format!(
+                    "https://raw.githubusercontent.com/{owner}/{repo}/main/catalog/index.json"
+                ));
+            }
+        }
+    }
+    Ok(parsed.to_string())
+}
+
+fn fetch_repo_index_text(url: &str) -> Result<String, String> {
+    let parsed = Url::parse(url).map_err(|err| format!("插件仓库地址不合法: {err}"))?;
+    if parsed.scheme() != "https" {
+        return Err("插件仓库地址必须使用 https://".to_string());
+    }
+    if parsed.host_str().is_none() {
+        return Err("插件仓库地址缺少主机名".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("插件仓库地址不能包含用户名或密码".to_string());
+    }
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(format!("VBox/{}", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(REPO_CONNECT_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(REPO_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("重定向次数过多");
+            }
+            if attempt.url().scheme() != "https" {
+                return attempt.error("重定向只能指向 HTTPS 地址");
+            }
+            attempt.follow()
+        }))
+        .build()
+        .map_err(|err| format!("创建插件仓库网络客户端失败: {err}"))?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|err| format!("获取插件仓库索引失败: {err}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("获取插件仓库索引失败: HTTP {status}"));
+    }
+    if let Some(length) = response.content_length() {
+        if length > MAX_REPO_INDEX_BYTES as u64 {
+            return Err(format!(
+                "插件仓库索引不能超过 {} KB",
+                MAX_REPO_INDEX_BYTES / 1024
+            ));
+        }
+    }
+    let mut limited = response.take((MAX_REPO_INDEX_BYTES + 1) as u64);
+    let mut bytes = Vec::new();
+    limited
+        .read_to_end(&mut bytes)
+        .map_err(|err| format!("读取插件仓库索引失败: {err}"))?;
+    if bytes.len() > MAX_REPO_INDEX_BYTES {
+        return Err(format!(
+            "插件仓库索引不能超过 {} KB",
+            MAX_REPO_INDEX_BYTES / 1024
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| "插件仓库索引不是有效的 UTF-8 文本".to_string())
+}
+
+fn normalize_optional_repo_url(
+    value: Option<&str>,
+    field: &str,
+) -> Result<Option<String>, String> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_REPO_URL_CHARS {
+        return Err(format!("{field} 过长"));
+    }
+    validate_https_url(trimmed, field)?;
+    Ok(Some(trimmed.to_string()))
+}
+
+fn parse_repo_index_json(text: &str) -> Result<Vec<RepoPluginCatalog>, String> {
+    let raw: RepoIndexRaw =
+        serde_json::from_str(text).map_err(|err| format!("解析插件仓库索引失败: {err}"))?;
+    if raw.schema_version != 1 {
+        return Err(format!(
+            "不支持的插件仓库索引版本: {}（仅支持 schemaVersion 1）",
+            raw.schema_version
+        ));
+    }
+    if raw.plugins.len() > MAX_REPO_PLUGINS {
+        return Err(format!(
+            "插件仓库索引的插件数量不能超过 {MAX_REPO_PLUGINS}"
+        ));
+    }
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut plugins = Vec::with_capacity(raw.plugins.len());
+    for raw_plugin in raw.plugins {
+        let id = raw_plugin.id.trim().to_string();
+        validate_id(&id)
+            .map_err(|err| format!("插件仓库索引条目 id {id:?} 不合法: {err}"))?;
+        if !seen_ids.insert(id.clone()) {
+            return Err(format!("插件仓库索引中插件 id 重复: {id}"));
+        }
+        let name = raw_plugin.name.trim();
+        if name.is_empty() || name.chars().count() > 60 || name.chars().any(|c| c.is_control()) {
+            return Err(format!(
+                "插件仓库索引 {id} 的 name 必须为 1–60 个字符且不含控制字符"
+            ));
+        }
+        let summary = raw_plugin.summary.trim();
+        if summary.chars().count() > MAX_REPO_SUMMARY_CHARS
+            || summary.chars().any(|c| c.is_control())
+        {
+            return Err(format!(
+                "插件仓库索引 {id} 的 summary 不能超过 {MAX_REPO_SUMMARY_CHARS} 个字符或包含控制字符"
+            ));
+        }
+        let icon = normalize_optional_repo_url(raw_plugin.icon.as_deref(), &format!("{id}.icon"))?;
+        let homepage = normalize_optional_repo_url(
+            raw_plugin.homepage.as_deref(),
+            &format!("{id}.homepage"),
+        )?;
+        if raw_plugin.versions.is_empty() {
+            return Err(format!("插件仓库索引 {id} 缺少 versions"));
+        }
+        if raw_plugin.versions.len() > MAX_REPO_VERSIONS {
+            return Err(format!(
+                "插件仓库索引 {id} 的版本数量不能超过 {MAX_REPO_VERSIONS}"
+            ));
+        }
+        let mut seen_versions: HashSet<String> = HashSet::new();
+        let mut versions: Vec<RepoVersionCatalog> =
+            Vec::with_capacity(raw_plugin.versions.len());
+        for raw_version in raw_plugin.versions {
+            let version_raw = raw_version.version.trim();
+            let parsed = Version::parse(version_raw).map_err(|err| {
+                format!("插件仓库索引 {id} 的版本号不合法（{version_raw}）: {err}")
+            })?;
+            let normalized_version = parsed.to_string();
+            if !seen_versions.insert(normalized_version.clone()) {
+                return Err(format!(
+                    "插件仓库索引 {id} 的版本 {normalized_version} 重复"
+                ));
+            }
+            let sdk_raw = raw_version.sdk.trim();
+            let sdk = VersionReq::parse(sdk_raw).map_err(|err| {
+                format!(
+                    "插件仓库索引 {id} 的版本 {normalized_version} 的 sdk 范围不合法: {err}"
+                )
+            })?;
+            let download = raw_version.download.trim();
+            if download.chars().count() > MAX_REPO_URL_CHARS {
+                return Err(format!(
+                    "插件仓库索引 {id} 的版本 {normalized_version} 的 download 过长"
+                ));
+            }
+            validate_https_url(download, &format!("{id}[{normalized_version}].download"))?;
+            let sha256 = normalize_sha256(Some(raw_version.sha256))
+                .map_err(|err| {
+                    format!("插件仓库索引 {id} 的版本 {normalized_version}: {err}")
+                })?
+                .ok_or_else(|| {
+                    format!("插件仓库索引 {id} 的版本 {normalized_version} 缺少 sha256")
+                })?;
+            if let Some(size) = raw_version.size {
+                if size == 0 || size > MAX_PACKAGE_BYTES {
+                    return Err(format!(
+                        "插件仓库索引 {id} 的版本 {normalized_version} 的 size 必须在 1–{MAX_PACKAGE_BYTES} 字节之间"
+                    ));
+                }
+            }
+            let published_at = match raw_version.published_at.as_deref().map(str::trim) {
+                None | Some("") => None,
+                Some(value) => {
+                    if value.chars().count() > 64 || value.chars().any(|c| c.is_control()) {
+                        return Err(format!(
+                            "插件仓库索引 {id} 的版本 {normalized_version} 的 publishedAt 不合法"
+                        ));
+                    }
+                    Some(value.to_string())
+                }
+            };
+            let mut permissions: Vec<String> = Vec::new();
+            for raw_permission in &raw_version.permissions {
+                let permission = raw_permission.trim();
+                if !PERMISSIONS.contains(&permission) {
+                    return Err(format!(
+                        "插件仓库索引 {id} 的版本 {normalized_version} 包含未知权限: {raw_permission}"
+                    ));
+                }
+                if !permissions.iter().any(|known| known == permission) {
+                    permissions.push(permission.to_string());
+                }
+            }
+            let mut net: Vec<String> = Vec::new();
+            for raw_host in &raw_version.net {
+                let host = normalize_net_host(raw_host).map_err(|err| {
+                    format!("插件仓库索引 {id} 的版本 {normalized_version}: {err}")
+                })?;
+                if !net.iter().any(|known| known == &host) {
+                    net.push(host);
+                }
+            }
+            if net.len() > MAX_NET_HOSTS {
+                return Err(format!(
+                    "插件仓库索引 {id} 的版本 {normalized_version} 的 net 最多 {MAX_NET_HOSTS} 项"
+                ));
+            }
+            versions.push(RepoVersionCatalog {
+                info: ExtRepoVersionInfo {
+                    version: normalized_version,
+                    sdk: sdk_raw.to_string(),
+                    download: download.to_string(),
+                    sha256,
+                    size: raw_version.size,
+                    published_at,
+                    permissions,
+                    net,
+                },
+                parsed,
+                sdk,
+            });
+        }
+        versions.sort_by(|a, b| b.parsed.cmp(&a.parsed));
+        plugins.push(RepoPluginCatalog {
+            id,
+            name: name.to_string(),
+            summary: summary.to_string(),
+            icon,
+            homepage,
+            versions,
+        });
+    }
+    Ok(plugins)
+}
+
+fn is_newer_version(candidate: &str, installed: &str) -> bool {
+    match (Version::parse(candidate), Version::parse(installed)) {
+        (Ok(candidate), Ok(installed)) => candidate > installed,
+        _ => false,
+    }
+}
+
+fn repo_plugin_info(
+    plugin: RepoPluginCatalog,
+    installed_version: Option<&str>,
+    source: &str,
+    official: bool,
+) -> ExtRepoPluginInfo {
+    let host_sdk = Version::parse(SDK_VERSION).ok();
+    let latest = host_sdk.as_ref().and_then(|host| {
+        plugin
+            .versions
+            .iter()
+            .find(|version| version.sdk.matches(host))
+            .map(|version| version.info.clone())
+    });
+    let update_available = match (latest.as_ref(), installed_version) {
+        (Some(latest), Some(installed)) => is_newer_version(&latest.version, installed),
+        _ => false,
+    };
+    let versions = plugin.versions.into_iter().map(|item| item.info).collect();
+    ExtRepoPluginInfo {
+        id: plugin.id,
+        name: plugin.name,
+        summary: plugin.summary,
+        icon: plugin.icon,
+        homepage: plugin.homepage,
+        versions,
+        latest,
+        installed_version: installed_version.map(str::to_string),
+        update_available,
+        source: source.to_string(),
+        official,
+    }
+}
+
 /* ---------------- 工具 ---------------- */
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -4771,5 +5335,152 @@ mod tests {
         bad_name["auth"]["cookieBridge"][0]["names"] = serde_json::json!(["bad name;=x"]);
         let parsed: ExtManifest = serde_json::from_value(bad_name).unwrap();
         assert!(validate_and_normalize(parsed, None).is_err());
+    }
+
+    #[test]
+    fn repo_url_normalization_accepts_https_and_github_shorthand() {
+        assert_eq!(
+            normalize_repo_url("https://raw.githubusercontent.com/q310550690/VBox-plugins/main/catalog/index.json")
+                .unwrap(),
+            "https://raw.githubusercontent.com/q310550690/VBox-plugins/main/catalog/index.json"
+        );
+        for raw in [
+            "https://github.com/q310550690/VBox-plugins",
+            "  https://github.com/q310550690/VBox-plugins/  ",
+            "https://github.com/q310550690/VBox-plugins.git",
+        ] {
+            assert_eq!(
+                normalize_repo_url(raw).unwrap(),
+                OFFICIAL_PLUGIN_REPO_URL
+            );
+        }
+        assert!(normalize_repo_url("http://github.com/a/b").is_err());
+        assert!(normalize_repo_url("https://user:pass@example.com/index.json").is_err());
+        assert!(normalize_repo_url("").is_err());
+        assert!(normalize_repo_url("https://example.com/index.json").is_ok());
+    }
+
+    fn repo_index_json() -> serde_json::Value {
+        serde_json::json!({
+            "schemaVersion": 1,
+            "plugins": [{
+                "id": "com.example.demo",
+                "name": "演示插件",
+                "summary": "演示仓库条目",
+                "homepage": "https://github.com/example/demo",
+                "versions": [
+                    {
+                        "version": "1.2.0",
+                        "sdk": "^1.1.0",
+                        "download": "https://github.com/example/demo/releases/download/v1.2.0/demo-1.2.0.vboxpkg",
+                        "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                        "size": 12345,
+                        "permissions": ["net", "storage", "net"],
+                        "net": ["API.Example.com", "*.cdn.example.com"]
+                    },
+                    {
+                        "version": "2.0.0",
+                        "sdk": "^2.0.0",
+                        "download": "https://github.com/example/demo/releases/download/v2.0.0/demo-2.0.0.vboxpkg",
+                        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    },
+                    {
+                        "version": "1.0.0",
+                        "sdk": "^1.0.0",
+                        "download": "https://github.com/example/demo/releases/download/v1.0.0/demo-1.0.0.vboxpkg",
+                        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                    }
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn repo_index_selects_latest_compatible_and_detects_updates() {
+        let text = repo_index_json().to_string();
+        let catalog = parse_repo_index_json(&text).unwrap();
+        assert_eq!(catalog.len(), 1);
+        let plugin = catalog.into_iter().next().unwrap();
+        let info = repo_plugin_info(plugin, Some("1.0.0"), OFFICIAL_PLUGIN_REPO_URL, true);
+        assert_eq!(
+            info.versions.iter().map(|v| v.version.as_str()).collect::<Vec<_>>(),
+            vec!["2.0.0", "1.2.0", "1.0.0"]
+        );
+        let latest = info.latest.expect("latest compatible");
+        assert_eq!(latest.version, "1.2.0");
+        assert_eq!(latest.sha256, "a".repeat(64));
+        assert_eq!(latest.permissions, vec!["net", "storage"]);
+        assert_eq!(latest.net, vec!["api.example.com", "*.cdn.example.com"]);
+        assert_eq!(info.installed_version.as_deref(), Some("1.0.0"));
+        assert!(info.update_available);
+
+        let plugin = parse_repo_index_json(&text).unwrap().remove(0);
+        let up_to_date = repo_plugin_info(plugin, Some("1.2.0"), "custom", false);
+        assert!(!up_to_date.update_available);
+        assert_eq!(up_to_date.latest.expect("latest").version, "1.2.0");
+
+        let plugin = parse_repo_index_json(&text).unwrap().remove(0);
+        let fresh = repo_plugin_info(plugin, None, "custom", false);
+        assert_eq!(fresh.installed_version, None);
+        assert!(!fresh.update_available);
+    }
+
+    #[test]
+    fn repo_index_rejects_invalid_and_unknown_versions() {
+        let mut bad_version = repo_index_json();
+        bad_version["schemaVersion"] = serde_json::json!(2);
+        assert!(parse_repo_index_json(&bad_version.to_string()).is_err());
+
+        let mut bad_download = repo_index_json();
+        bad_download["plugins"][0]["versions"][0]["download"] =
+            serde_json::json!("http://example.com/demo.vboxpkg");
+        assert!(parse_repo_index_json(&bad_download.to_string()).is_err());
+
+        let mut bad_sha = repo_index_json();
+        bad_sha["plugins"][0]["versions"][0]["sha256"] = serde_json::json!("1234");
+        assert!(parse_repo_index_json(&bad_sha.to_string()).is_err());
+
+        let mut bad_permission = repo_index_json();
+        bad_permission["plugins"][0]["versions"][0]["permissions"] =
+            serde_json::json!(["root"]);
+        assert!(parse_repo_index_json(&bad_permission.to_string()).is_err());
+
+        let mut duplicate = repo_index_json();
+        duplicate["plugins"][0]["versions"][2]["version"] = serde_json::json!("1.2.0");
+        assert!(parse_repo_index_json(&duplicate.to_string()).is_err());
+
+        let mut duplicate_id = repo_index_json();
+        let second = duplicate_id["plugins"][0].clone();
+        duplicate_id["plugins"].as_array_mut().unwrap().push(second);
+        assert!(parse_repo_index_json(&duplicate_id.to_string()).is_err());
+
+        let mut empty_versions = repo_index_json();
+        empty_versions["plugins"][0]["versions"] = serde_json::json!([]);
+        assert!(parse_repo_index_json(&empty_versions.to_string()).is_err());
+    }
+
+    #[test]
+    fn repo_config_persists_custom_sources() {
+        let dir = temp_dir("repo-state");
+        let store = ExtStore::new(&dir.0);
+        assert!(store
+            .add_repo("https://github.com/example/extensions")
+            .is_ok());
+        assert!(store
+            .add_repo("https://github.com/example/extensions")
+            .is_err());
+        assert!(store.add_repo(OFFICIAL_PLUGIN_REPO_URL).is_err());
+
+        let reloaded = ExtStore::new(&dir.0);
+        let repos = lock(&reloaded.state).repos.clone();
+        assert_eq!(
+            repos,
+            vec!["https://raw.githubusercontent.com/example/extensions/main/catalog/index.json"]
+        );
+        assert!(reloaded
+            .remove_repo("https://raw.githubusercontent.com/example/extensions/main/catalog/index.json")
+            .is_ok());
+        assert!(lock(&reloaded.state).repos.is_empty());
+        assert!(reloaded.remove_repo(OFFICIAL_PLUGIN_REPO_URL).is_err());
     }
 }
