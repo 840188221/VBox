@@ -1264,14 +1264,24 @@
   white-space: nowrap;
 }
 
-.vbox-search-results > .vbox-empty--plain {
+.vbox-search-results .vbox-search-result-scroll {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.vbox-search-result-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.vbox-search-result-body > .vbox-empty--plain {
   flex: 1 1 auto;
   justify-content: center;
   padding: var(--space-6) var(--space-4);
-}
-
-.vbox-search-results > .vbox-poster-grid {
-  flex: 1 1 auto;
 }
 
 .vbox-search-footer {
@@ -1281,11 +1291,6 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) 0 var(--space-3);
-}
-
-.vbox-search-more-btn {
-  min-width: 184px;
-  min-height: 40px;
 }
 
 .vbox-search-more-error {
