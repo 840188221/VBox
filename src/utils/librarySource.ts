@@ -1,19 +1,21 @@
 // 收藏 / 历史 / 下载共用的「来源」定义与过滤规则。
-// 内置来源：点播 / 直播 / 云盘；插件记录使用 siteKey = plugin:<pluginId>。
+// 内置来源：点播 / 云盘 / 直播；插件记录使用 siteKey = plugin:<pluginId>。
+import type { SolarIconName } from '@/icons/solar'
 
 export type LibrarySourceKind = 'vod' | 'live' | 'cloud' | 'plugin'
 
 export interface LibrarySourceOption {
   key: string
   label: string
+  icon: SolarIconName
   kind: LibrarySourceKind
   pluginId?: string
 }
 
 export const LIBRARY_BUILTIN_SOURCES: LibrarySourceOption[] = [
-  { key: 'vod', label: '点播', kind: 'vod' },
-  { key: 'cloud', label: '云盘', kind: 'cloud' },
-  { key: 'live', label: '直播', kind: 'live' },
+  { key: 'vod', label: '点播', icon: 'clapperboard', kind: 'vod' },
+  { key: 'cloud', label: '云盘', icon: 'cloud-storage', kind: 'cloud' },
+  { key: 'live', label: '直播', icon: 'videocamera', kind: 'live' },
 ]
 
 export function pluginSourceKey(pluginId: string): string {

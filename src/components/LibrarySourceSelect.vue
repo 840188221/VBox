@@ -1,6 +1,8 @@
-/** 来源下拉框：点播 / 直播 / 云盘 + 已安装（或开发中）插件名称。 */
+/** 来源下拉框：点播 / 云盘 / 直播 + 已安装（或开发中）插件名称。 */
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
+import SolarIcon from '@/components/SolarIcon.vue'
+import { solarIcons, type SolarIconName } from '@/icons/solar'
 import { usePluginsStore } from '@/store/plugins'
 import {
   LIBRARY_BUILTIN_SOURCES,
@@ -19,6 +21,10 @@ const emit = defineEmits<{
 
 const plugins = usePluginsStore()
 
+function pluginIcon(icon: string | null | undefined): SolarIconName {
+  return icon && icon in solarIcons ? (icon as SolarIconName) : 'box'
+}
+
 const options = computed<LibrarySourceOption[]>(() => {
   const list = [...LIBRARY_BUILTIN_SOURCES]
   const seen = new Set<string>()
@@ -28,6 +34,7 @@ const options = computed<LibrarySourceOption[]>(() => {
     list.push({
       key: pluginSourceKey(plugin.id),
       label: plugin.name || plugin.id,
+      icon: pluginIcon(plugin.nav[0]?.icon),
       kind: 'plugin',
       pluginId: plugin.id,
     })
@@ -38,12 +45,17 @@ const options = computed<LibrarySourceOption[]>(() => {
     list.push({
       key: pluginSourceKey(dev.pluginId),
       label: dev.name || dev.pluginId,
+      icon: pluginIcon(dev.contributes.nav[0]?.icon),
       kind: 'plugin',
       pluginId: dev.pluginId,
     })
   }
   return list
 })
+
+const selectedOption = computed<LibrarySourceOption>(
+  () => options.value.find((option) => option.key === props.modelValue) ?? options.value[0],
+)
 
 function onChange(value: unknown) {
   const next = String(value ?? '')
@@ -62,12 +74,23 @@ onMounted(() => {
     :aria-label="ariaLabel || '选择来源'"
     @update:model-value="onChange"
   >
+    <template #label>
+      <span class="library-source-option">
+        <SolarIcon class="library-source-icon" :name="selectedOption.icon" :size="15" />
+        <span class="library-source-label">{{ selectedOption.label }}</span>
+      </span>
+    </template>
     <el-option
       v-for="option in options"
       :key="option.key"
       :label="option.label"
       :value="option.key"
-    />
+    >
+      <span class="library-source-option">
+        <SolarIcon class="library-source-icon" :name="option.icon" :size="15" />
+        <span class="library-source-label">{{ option.label }}</span>
+      </span>
+    </el-option>
   </el-select>
 </template>
 
@@ -142,5 +165,24 @@ onMounted(() => {
 
 .library-source-select :deep(.el-select__caret) {
   color: var(--text-muted);
+}
+
+.library-source-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.library-source-icon {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.library-source-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
