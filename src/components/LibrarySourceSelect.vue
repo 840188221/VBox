@@ -75,18 +75,18 @@ onMounted(() => {
 .library-source-select {
   flex: none;
   width: max-content;
-  min-width: 132px;
-  max-width: 260px;
+  min-width: 96px;
+  max-width: 240px;
 }
 
 .library-source-select :deep(.el-select__wrapper) {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 4px;
   height: 40px;
   min-height: 40px;
-  padding: 0 28px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--surface-card);
@@ -105,7 +105,6 @@ onMounted(() => {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  justify-content: center;
   min-width: 0;
   height: 100%;
   gap: 4px;
@@ -115,7 +114,6 @@ onMounted(() => {
 .library-source-select :deep(.el-select__selected-item) {
   display: flex;
   align-items: center;
-  justify-content: center;
   color: var(--text-muted);
   font-size: 12.5px;
   font-weight: 500;
@@ -123,22 +121,22 @@ onMounted(() => {
 }
 
 .library-source-select :deep(.el-select__placeholder) {
-  left: 0;
+  position: static;
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: none;
   line-height: 1;
 }
 
 .library-source-select :deep(.el-select__suffix) {
-  position: absolute;
-  top: 50%;
-  right: 12px;
   display: flex;
+  flex: none;
   align-items: center;
-  transform: translateY(-50%);
   line-height: 1;
 }
 
