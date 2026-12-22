@@ -9,6 +9,7 @@ import { navTarget } from '@/router/navMemory'
 import TitleBar from './components/TitleBar.vue'
 import SideNav from './components/SideNav.vue'
 import NoticeToast from './components/NoticeToast.vue'
+import PluginHost from '@/views/plugin/PluginHost.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -90,6 +91,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
               <component :is="Component" />
             </KeepAlive>
           </RouterView>
+          <PluginHost />
         </main>
       </div>
     </div>

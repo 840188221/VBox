@@ -113,6 +113,20 @@ interface PluginMessage {
   params?: Record<string, unknown>
 }
 
+const props = withDefaults(
+  defineProps<{
+    /** 常驻宿主传入的插件 key；留空时回退到当前路由参数（兼容独立插件窗口） */
+    pluginKey?: string
+    pluginPage?: string
+    /** 宿主页面是否可见：隐藏时只暂停并关闭视频洞，不销毁 iframe 和会话 */
+    active?: boolean
+    floating?: boolean
+    /** 浮窗拖动 / 缩放 / 显隐时递增，用于触发视频洞重新同步 */
+    layoutTick?: number
+  }>(),
+  { pluginKey: '', pluginPage: '', active: true, floating: false, layoutTick: 0 },
+)
+
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
@@ -120,8 +134,8 @@ const playback = usePlaybackStore()
 const plugins = usePluginsStore()
 const embeddedPlayer = usePlayer()
 
-const key = computed(() => String(route.params.key ?? ''))
-const page = computed(() => String(route.params.page ?? ''))
+const key = computed(() => props.pluginKey || String(route.params.key ?? ''))
+const page = computed(() => props.pluginPage || String(route.params.page ?? ''))
 const session = ref<ExtSessionInfo | null>(null)
 const localBase = ref('')
 const loading = ref(true)
@@ -166,9 +180,11 @@ let embedResumeHandleId = ''
 let embedVisibility: Promise<void> = Promise.resolve()
 
 function setEmbedVisible(visible: boolean): Promise<void> {
+  // 宿主页隐藏时无论内部调用方请求什么都保持原生画面关闭
+  const allowed = visible && props.active
   const task = embedVisibility.then(
-    () => embeddedPlayer.setVisible(visible),
-    () => embeddedPlayer.setVisible(visible),
+    () => embeddedPlayer.setVisible(allowed),
+    () => embeddedPlayer.setVisible(allowed),
   )
   embedVisibility = task.catch(() => {})
   return task
@@ -384,6 +400,107 @@ function replyError(id: string | number, error: unknown) {
 function sendEvent(event: string, payload: unknown) {
   sendToPlugin({ source: 'vbox-host', type: 'event', event, payload })
 }
+
+/* ---------------- 宿主页面显隐保活（不销毁 iframe/session） ---------------- */
+
+let resumeOnHostActivate = false
+let hostVisibilityOp: Promise<void> = Promise.resolve()
+let hostActiveToken = 0
+
+async function deactivatePluginHost(): Promise<void> {
+  const token = ++hostActiveToken
+  resetEmbedFreeze()
+  resumeOnHostActivate = false
+  const snap = playback.snapshot
+  const shouldResume =
+    !!activeHandle &&
+    (snap.status === 'playing' || snap.status === 'buffering' || snap.status === 'opening') &&
+    !snap.paused
+  if (shouldResume) resumeOnHostActivate = true
+  if (pluginFullscreen.value) {
+    if (api.isTauri) void getCurrentWindow().setFullscreen(false).catch(() => {})
+    if (document.fullscreenElement === pluginPageEl.value) {
+      void document.exitFullscreen().catch(() => {})
+    }
+    applyPluginFullscreenChrome(false)
+    clearPluginFullscreenTimers()
+  }
+  if (shouldResume) {
+    try {
+      await embeddedPlayer.pause()
+    } catch {
+      // 暂停失败由状态事件兜底
+    }
+  }
+  if (token !== hostActiveToken) return
+  if (embeddedActive) {
+    try {
+      await setEmbedVisible(false)
+    } catch {
+      // 原生窗口可能已不可用
+    }
+  }
+  pluginControlsVisible.value = false
+  sendControlsVisible()
+}
+
+async function activatePluginHost(): Promise<void> {
+  const token = ++hostActiveToken
+  await nextTick()
+  await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+  if (token !== hostActiveToken || !props.active) return
+  refreshEmbeddedRect()
+  if (embeddedActive) {
+    try {
+      await setEmbedVisible(true)
+    } catch {
+      // 原生窗口可能已不可用
+    }
+  }
+  if (sdkReady) {
+    sendTheme()
+    sendFullscreenState()
+    sendControlsVisible()
+  }
+  if (resumeOnHostActivate) {
+    resumeOnHostActivate = false
+    if (activeHandle && props.active) {
+      const snap = playback.snapshot
+      if (snap.status !== 'idle' && snap.status !== 'ended' && snap.status !== 'error') {
+        try {
+          await embeddedPlayer.play()
+        } catch {
+          // 恢复播放失败时保持暂停态
+        }
+      }
+    }
+  }
+}
+
+function handleHostActive(active: boolean): void {
+  hostVisibilityOp = hostVisibilityOp
+    .then(() => (active ? activatePluginHost() : deactivatePluginHost()))
+    .catch(() => {})
+}
+
+const pluginOverlayActive = computed(() => pluginEmbeddedActive.value && props.active)
+
+watch(
+  () => props.active,
+  (active) => {
+    handleHostActive(active)
+  },
+)
+
+watch(
+  () => props.layoutTick,
+  () => {
+    if (!props.active) return
+    window.requestAnimationFrame(() => {
+      refreshEmbeddedRect()
+    })
+  },
+)
 
 /* ---------------- 主题 token 同步 ---------------- */
 
@@ -654,6 +771,7 @@ function isEmbeddedMode(mode: PlayerHandle['mode']): boolean {
 }
 
 async function stopPluginPlayback(notifySdk: boolean): Promise<void> {
+  resumeOnHostActivate = false
   resetEmbedFreeze()
   const handle = activeHandle
   const wasSurface = handle?.mode === 'surface'
@@ -776,6 +894,79 @@ function intersectCssRect(
   return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) }
 }
 
+interface CornerRadii {
+  tl: number
+  tr: number
+  br: number
+  bl: number
+}
+
+function readCornerRadii(el: HTMLElement): CornerRadii {
+  try {
+    const cs = window.getComputedStyle(el)
+    const parse = (value: string) => {
+      const n = parseFloat(value)
+      return Number.isFinite(n) && n > 0 ? n : 0
+    }
+    return {
+      tl: parse(cs.borderTopLeftRadius),
+      tr: parse(cs.borderTopRightRadius),
+      br: parse(cs.borderBottomRightRadius),
+      bl: parse(cs.borderBottomLeftRadius),
+    }
+  } catch {
+    return { tl: 0, tr: 0, br: 0, bl: 0 }
+  }
+}
+
+function defaultEmbeddedRadius(): number {
+  try {
+    const raw = window.getComputedStyle(document.documentElement).getPropertyValue('--radius-lg')
+    const value = parseFloat(raw)
+    if (Number.isFinite(value) && value > 0) return value
+  } catch {
+    // 读取失败时退回默认圆角
+  }
+  return 12
+}
+
+/**
+ * 视频洞四角圆角：非全屏时默认圆角（--radius-lg）；
+ * 贴着宿主内容区 / 浮窗面板的角时跟随容器轮廓（例如停靠态只圆左侧两角）；
+ * 全屏时全部直角（全屏视频铺满窗口，直角）。
+ */
+function embeddedHoleRadii(
+  full: { x: number; y: number; width: number; height: number },
+  reportedRadius: number,
+): CornerRadii {
+  if (pluginFullscreen.value) return { tl: 0, tr: 0, br: 0, bl: 0 }
+  const fallback = reportedRadius > 0 ? reportedRadius : defaultEmbeddedRadius()
+  const radii: CornerRadii = { tl: fallback, tr: fallback, br: fallback, bl: fallback }
+  const page = pluginPageEl.value
+  const hostEl = props.floating
+    ? page?.closest<HTMLElement>('.plugin-host-panel')
+    : page?.closest<HTMLElement>('.app-content')
+  if (!hostEl) return radii
+  const hostRect = hostEl.getBoundingClientRect()
+  const hostRadii = readCornerRadii(hostEl)
+  const eps = 1.5
+  const right = full.x + full.width
+  const bottom = full.y + full.height
+  if (Math.abs(full.x - hostRect.left) <= eps && Math.abs(full.y - hostRect.top) <= eps) {
+    radii.tl = Math.max(hostRadii.tl, reportedRadius)
+  }
+  if (Math.abs(right - hostRect.right) <= eps && Math.abs(full.y - hostRect.top) <= eps) {
+    radii.tr = Math.max(hostRadii.tr, reportedRadius)
+  }
+  if (Math.abs(right - hostRect.right) <= eps && Math.abs(bottom - hostRect.bottom) <= eps) {
+    radii.br = Math.max(hostRadii.br, reportedRadius)
+  }
+  if (Math.abs(full.x - hostRect.left) <= eps && Math.abs(bottom - hostRect.bottom) <= eps) {
+    radii.bl = Math.max(hostRadii.bl, reportedRadius)
+  }
+  return radii
+}
+
 function resetEmbeddedStage(): void {
   embeddedVisibleRatio = 0
   const stage = embedStageEl.value
@@ -837,7 +1028,7 @@ function applyEmbeddedRect(rect: Record<string, unknown> | null): void {
       ? (visibleClip.width * visibleClip.height) / (full.width * full.height)
       : 0
   const rawRadius = Number(rect.radius)
-  const radius = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 0
+  const reportedRadius = Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 0
 
   stage.style.left = `${full.x}px`
   stage.style.top = `${full.y}px`
@@ -855,7 +1046,11 @@ function applyEmbeddedRect(rect: Record<string, unknown> | null): void {
     stage.style.clipPath = 'inset(100%)'
     stage.style.setProperty('-webkit-clip-path', 'inset(100%)')
   }
-  embeddedPlayer.syncRect(stage, { full, clip: visibleClip, radius })
+  embeddedPlayer.syncRect(stage, {
+    full,
+    clip: visibleClip,
+    radii: embeddedHoleRadii(full, reportedRadius),
+  })
   evaluateSurfaceAutoPause()
 }
 
@@ -867,6 +1062,7 @@ function evaluateSurfaceAutoPause(): void {
   const frame = iframeEl.value
   const frameRect = frame?.getBoundingClientRect()
   const visibleInHost =
+    props.active &&
     document.visibilityState !== 'hidden' &&
     !!frameRect &&
     frameRect.width >= 1 &&
@@ -883,7 +1079,7 @@ function evaluateSurfaceAutoPause(): void {
 }
 
 function refreshEmbeddedRect() {
-  if (!embeddedActive) return
+  if (!embeddedActive || !props.active) return
   applyEmbeddedRect(lastEmbeddedRect)
 }
 
@@ -1915,7 +2111,7 @@ function handlePlayerRect(params: Record<string, unknown>): void {
   if (!rect) return
   lastEmbeddedRect = rect
   if (pluginSurface && pluginSurface.id === handle.id) pluginSurface.rect = rect
-  applyEmbeddedRect(rect)
+  if (props.active) applyEmbeddedRect(rect)
 }
 
 function stalePlayerHandleError(handleId: string): RpcError {
@@ -2840,7 +3036,7 @@ watch(iframeEl, (el, prev) => {
       v-if="pluginDanmaku"
       :danmaku-id="pluginDanmaku.id"
       :config="pluginDanmaku.config"
-      :active="pluginEmbeddedActive"
+      :active="pluginOverlayActive"
     />
 
     <PluginPlayerControls
@@ -2848,7 +3044,7 @@ watch(iframeEl, (el, prev) => {
       :controls-id="pluginControls.id"
       :plugin-id="session ? session.pluginId || session.key : ''"
       :config="pluginControls.config"
-      :active="pluginEmbeddedActive"
+      :active="pluginOverlayActive"
       :fullscreen="pluginFullscreen"
       :activity-tick="pluginControlsTick"
       @action="handlePluginControlsAction"
