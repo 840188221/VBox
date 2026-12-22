@@ -177,21 +177,49 @@ const emit = defineEmits<{
 
 /* ---------------- 窄屏折叠：左右各一个「更多」 ---------------- */
 
-/** 左侧从右往左收起：片尾 → 片头 → 循环 → 重播（播放/上一集/下一集/选集保留） */
-const LEFT_COLLAPSE_ORDER = ['outro', 'intro', 'loop', 'replay'] as const
-/** 右侧按原有顺序从内侧收起，音量/全屏始终保留 */
-const RIGHT_COLLAPSE_ORDER = ['danmaku', 'enhance', 'rate'] as const
+/** 左侧从右往左收起：片尾 → 片头 → 循环 → 重播 → 选集（播放/上一集/下一集保留） */
+const LEFT_COLLAPSE_ORDER = ['outro', 'intro', 'loop', 'replay', 'episodes'] as const
+/** 右侧从内侧收起，音量/全屏始终保留 */
+const RIGHT_COLLAPSE_ORDER = [
+  'danmaku',
+  'enhance',
+  'rate',
+  'mini-progress',
+  'quality',
+  'download',
+  'pip',
+  'subtitle',
+  'audio',
+] as const
 type LeftCollapseKey = (typeof LEFT_COLLAPSE_ORDER)[number]
 type RightCollapseKey = (typeof RIGHT_COLLAPSE_ORDER)[number]
+/** 控制栏可用宽度低于该值时进入最简布局：左仅上一集/播放/下一集，右仅音量/全屏（其余收进两侧更多菜单） */
+const NARROW_CORE_WIDTH = 360
+type MoreRightSub = 'danmaku' | 'enhance' | 'rate' | 'quality' | 'download' | 'subtitle' | 'audio'
 
 const rootRef = ref<HTMLElement | null>(null)
 const barWidth = ref(0)
 const moreLeftOpen = ref(false)
 const moreRightOpen = ref(false)
 /** 「更多」菜单内联展开的二级选项，避免关闭菜单后弹层锚点失效导致漂移 */
-const moreDanmakuOpen = ref(false)
-const moreEnhanceOpen = ref(false)
-const moreRateOpen = ref(false)
+const moreEpisodesOpen = ref(false)
+const moreRightSub = ref<MoreRightSub | null>(null)
+function subModel(key: MoreRightSub) {
+  return computed<boolean>({
+    get: () => moreRightSub.value === key,
+    set: (visible: boolean) => {
+      if (visible) moreRightSub.value = key
+      else if (moreRightSub.value === key) moreRightSub.value = null
+    },
+  })
+}
+const moreDanmakuOpen = subModel('danmaku')
+const moreEnhanceOpen = subModel('enhance')
+const moreRateOpen = subModel('rate')
+const moreQualityOpen = subModel('quality')
+const moreDownloadOpen = subModel('download')
+const moreSubtitleOpen = subModel('subtitle')
+const moreAudioOpen = subModel('audio')
 
 /** 按钮白名单（未声明时显示原版全部按钮） */
 const buttonSet = computed(() => (Array.isArray(props.buttons) ? new Set(props.buttons) : null))
@@ -299,29 +327,20 @@ const collapsePlan = computed<CollapsePlan>(() => {
   const rightCandidates = RIGHT_COLLAPSE_ORDER.filter((key) => rightKeys.includes(key))
   const rowFixed = rowGap * 2 + spacerMin
 
-  for (
-    let total = 0;
-    total <= leftCandidates.length + rightCandidates.length;
-    total += 1
-  ) {
-    let chosen: { left: number; right: number } | null = null
-    const minLeft = Math.max(0, total - rightCandidates.length)
-    const maxLeft = Math.min(total, leftCandidates.length)
-    for (let left = minLeft; left <= maxLeft; left += 1) {
-      const right = total - left
-      const leftHidden = new Set<string>(leftCandidates.slice(0, left))
-      const rightHidden = new Set<string>(rightCandidates.slice(0, right))
-      const needed =
-        groupWidth(leftKeys, leftHidden) + groupWidth(rightKeys, rightHidden) + rowFixed
-      if (needed <= width + 0.5 && (!chosen || right > chosen.right)) {
-        chosen = { left, right }
-      }
-    }
-    if (chosen) {
-      return {
-        left: new Set(leftCandidates.slice(0, chosen.left)),
-        right: new Set(rightCandidates.slice(0, chosen.right)),
-      }
+  // 最窄布局：两边只保留核心按钮，其余全部收进「更多操作」
+  if (width <= NARROW_CORE_WIDTH) {
+    return { left: new Set(leftCandidates), right: new Set(rightCandidates) }
+  }
+
+  // 其余宽度按等级同时从两侧收起，尽量保持左右平衡
+  const maxLevel = Math.max(leftCandidates.length, rightCandidates.length)
+  for (let level = 0; level <= maxLevel; level += 1) {
+    const leftHidden = new Set<string>(leftCandidates.slice(0, level))
+    const rightHidden = new Set<string>(rightCandidates.slice(0, level))
+    const needed =
+      groupWidth(leftKeys, leftHidden) + groupWidth(rightKeys, rightHidden) + rowFixed
+    if (needed <= width + 0.5) {
+      return { left: leftHidden, right: rightHidden }
     }
   }
   return { left: new Set(leftCandidates), right: new Set(rightCandidates) }
@@ -519,7 +538,10 @@ watch(compact, (isCompact) => {
 watch(
   () => leftCollapsed.value.size,
   (size) => {
-    if (!size) moreLeftOpen.value = false
+    if (!size) {
+      moreLeftOpen.value = false
+      moreEpisodesOpen.value = false
+    }
   },
 )
 watch(
@@ -527,46 +549,24 @@ watch(
   (size) => {
     if (!size) {
       moreRightOpen.value = false
-      moreDanmakuOpen.value = false
-      moreEnhanceOpen.value = false
-      moreRateOpen.value = false
+      moreRightSub.value = null
     }
   },
 )
 
 /** 二级浮层互斥：打开一个时收起其余的 */
-watch(moreDanmakuOpen, (open) => {
-  if (open) {
-    moreEnhanceOpen.value = false
-    moreRateOpen.value = false
-  }
+watch(moreEpisodesOpen, (open) => {
+  if (open) moreLeftOpen.value = true
 })
-watch(moreEnhanceOpen, (open) => {
-  if (open) {
-    moreDanmakuOpen.value = false
-    moreRateOpen.value = false
-  }
+watch(moreLeftOpen, (open) => {
+  if (!open) moreEpisodesOpen.value = false
 })
-watch(moreRateOpen, (open) => {
-  if (open) {
-    moreDanmakuOpen.value = false
-    moreEnhanceOpen.value = false
-  }
-})
-
-/** 打开「更多」时先关掉已展开的弹层；关闭时重置二级浮层 */
 watch(moreRightOpen, (open) => {
   if (open) {
     enhanceOpen.value = false
     rateOpen.value = false
-    moreDanmakuOpen.value = false
-    moreEnhanceOpen.value = false
-    moreRateOpen.value = false
-  } else {
-    moreDanmakuOpen.value = false
-    moreEnhanceOpen.value = false
-    moreRateOpen.value = false
   }
+  moreRightSub.value = null
 })
 
 /** 弹层统一深色半透明（inline style 兜底，避免 popper 默认白底） */
@@ -594,7 +594,8 @@ const anyPanelOpen = computed(
     volumeOpen.value ||
     downloadOpen.value ||
     danmakuOpen.value ||
-    moreDanmakuOpen.value ||
+    moreEpisodesOpen.value ||
+    moreRightSub.value !== null ||
     moreLeftOpen.value ||
     moreRightOpen.value,
 )
@@ -604,11 +605,13 @@ watch(anyPanelOpen, (open) => emit('panel-toggle', open))
 function onSelectEpisode(index: number) {
   emit('select-episode', index)
   episodesOpen.value = false
+  moreEpisodesOpen.value = false
 }
 
 function onSelectQuality(id: string) {
   emit('select-quality', id)
   qualityOpen.value = false
+  moreRightSub.value = null
 }
 
 const activeQualityLabel = computed(
@@ -618,23 +621,27 @@ const activeQualityLabel = computed(
 function onSelectSubtitle(id: string) {
   emit('select-subtitle', id)
   subtitleOpen.value = false
+  moreRightSub.value = null
 }
 
 /** 加载本地外挂字幕：关闭弹层并交给父组件开原生文件对话框 */
 function onLoadSubtitle() {
   emit('load-subtitle')
   subtitleOpen.value = false
+  moreRightSub.value = null
 }
 
 /** 在线搜索字幕：关闭弹层并交给父组件打开搜索弹窗 */
 function onSearchOnlineSubtitle() {
   emit('search-online-subtitle')
   subtitleOpen.value = false
+  moreRightSub.value = null
 }
 
 function onSelectAudio(id: string) {
   emit('select-audio', id)
   audioOpen.value = false
+  moreRightSub.value = null
 }
 
 /* ---------------- 画质增强（Anime4K 超分） ---------------- */
@@ -763,6 +770,7 @@ const currentRate = computed(() => {
 function onSelectRate(value: number) {
   emit('rate', value)
   rateOpen.value = false
+  moreRightSub.value = null
 }
 
 function episodeText(episode: Episode, index: number): string {
@@ -922,6 +930,51 @@ function episodeText(episode: Episode, index: number): string {
               <SolarIcon name="close" :size="14" />
               <span class="track-text">清除片尾</span>
             </button>
+            <el-popover
+              v-if="hasButton('episodes') && isLeftCollapsed('episodes')"
+              v-model:visible="moreEpisodesOpen"
+              placement="right"
+              :width="260"
+              :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
+              trigger="click"
+              :teleported="false"
+              :popper-style="POPOVER_STYLE"
+              :show-arrow="false"
+              popper-class="player-popover"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="track-item"
+                  :disabled="disabled || !hasEpisodes"
+                  aria-label="选集"
+                  title="选集"
+                >
+                  <SolarIcon name="playlist" :size="14" />
+                  <span class="track-text">选集</span>
+                  <span class="track-lang">{{ episodes.length }} 集</span>
+                </button>
+              </template>
+              <div class="pop-head">
+                <span>选集</span>
+                <span class="pop-count">共 {{ episodes.length }} 集</span>
+              </div>
+              <el-scrollbar max-height="240px">
+                <div class="ep-list">
+                  <button
+                    v-for="(episode, index) in episodes"
+                    :key="index"
+                    type="button"
+                    class="ep-item"
+                    :class="{ 'is-current': index === activeEpisode }"
+                    @click="onSelectEpisode(index)"
+                  >
+                    <span class="ep-item-text ellipsis-1">{{ episodeText(episode, index) }}</span>
+                  </button>
+                  <p v-if="!episodes.length" class="pop-empty">该线路暂无可播放剧集</p>
+                </div>
+              </el-scrollbar>
+            </el-popover>
           </div>
         </el-popover>
 
@@ -1006,7 +1059,7 @@ function episodeText(episode: Episode, index: number): string {
 
         <!-- 选集（弹层） -->
         <el-popover
-          v-if="hasButton('episodes')"
+          v-if="hasButton('episodes') && !isLeftCollapsed('episodes')"
           v-model:visible="episodesOpen"
           placement="top"
           :width="260"
@@ -1123,7 +1176,7 @@ function episodeText(episode: Episode, index: number): string {
         <!-- 下载 / 保存：把「保存本集」（一次性动作）和「本片边下边播」（本片策略）合并到一个入口，
              避免两个下载系图标并排、用户分不清哪个是「现在存」哪个是「边看边自动存」。 -->
         <el-popover
-          v-if="hasButton('download') && (hasEpisodes || canSave)"
+          v-if="hasButton('download') && (hasEpisodes || canSave) && !isRightCollapsed('download')"
           v-model:visible="downloadOpen"
           placement="top"
           :width="252"
@@ -1367,7 +1420,7 @@ function episodeText(episode: Episode, index: number): string {
 
         <!-- 迷你进度条开关（仅插件显式声明时显示） -->
         <button
-          v-if="buttons?.includes('mini-progress')"
+          v-if="buttons?.includes('mini-progress') && !isRightCollapsed('mini-progress')"
           type="button"
           class="pc-btn mini-progress-btn"
           :class="{ 'is-active': miniProgress }"
@@ -1386,7 +1439,7 @@ function episodeText(episode: Episode, index: number): string {
 
         <!-- 字幕 -->
         <el-popover
-          v-if="hasButton('subtitle')"
+          v-if="hasButton('subtitle') && !isRightCollapsed('subtitle')"
           v-model:visible="subtitleOpen"
           placement="top"
           :width="220"
@@ -1487,7 +1540,7 @@ function episodeText(episode: Episode, index: number): string {
 
         <!-- 音轨 -->
         <el-popover
-          v-if="hasButton('audio')"
+          v-if="hasButton('audio') && !isRightCollapsed('audio')"
           v-model:visible="audioOpen"
           placement="top"
           :width="220"
@@ -1545,7 +1598,7 @@ function episodeText(episode: Episode, index: number): string {
 
         <!-- 分辨率 -->
         <el-popover
-          v-if="hasButton('quality') && qualities.length"
+          v-if="hasButton('quality') && qualities.length && !isRightCollapsed('quality')"
           v-model:visible="qualityOpen"
           placement="top"
           :width="236"
@@ -1780,7 +1833,7 @@ function episodeText(episode: Episode, index: number): string {
 
         <!-- 小窗：收回内嵌。普通独立窗口：缩回置顶小窗 -->
         <button
-          v-if="hasButton('pip') && allowPip"
+          v-if="hasButton('pip') && allowPip && !isRightCollapsed('pip')"
           type="button"
           class="pc-btn"
           :disabled="disabled"
@@ -1795,7 +1848,7 @@ function episodeText(episode: Episode, index: number): string {
 
         <!-- 弹窗播放 / 收回内嵌。小窗已由上面的按钮收回，这里不再重复 -->
         <button
-          v-if="hasButton('pip') && (allowPopOut || allowPopIn) && !(allowPip && pip)"
+          v-if="hasButton('pip') && (allowPopOut || allowPopIn) && !(allowPip && pip) && !isRightCollapsed('pip')"
           type="button"
           class="pc-btn"
           :disabled="disabled"
@@ -2154,6 +2207,298 @@ function episodeText(episode: Episode, index: number): string {
                 </button>
               </div>
             </el-popover>
+
+            <!-- 下载与保存：收进更多菜单后仍可保存本集 / 切换本片边下边播 -->
+            <el-popover
+              v-if="hasButton('download') && isRightCollapsed('download') && (hasEpisodes || canSave)"
+              v-model:visible="moreDownloadOpen"
+              placement="left"
+              :width="252"
+              :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
+              trigger="click"
+              :teleported="false"
+              :popper-style="POPOVER_STYLE"
+              :show-arrow="false"
+              popper-class="player-popover"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="track-item"
+                  :class="{ 'is-current': autoSave }"
+                  :disabled="disabled"
+                  aria-label="下载与保存"
+                >
+                  <SolarIcon
+                    :name="saveIcon"
+                    :size="14"
+                    :class="{ 'is-spinning': saveState === 'saving' }"
+                  />
+                  <span class="track-text">下载与保存</span>
+                  <span class="track-lang">{{ saveTip }}</span>
+                </button>
+              </template>
+              <div class="pop-head">
+                <span>下载与保存</span>
+                <span class="pop-count">{{ activeEpisode >= 0 ? `第 ${activeEpisode + 1} 集` : '当前集' }}</span>
+              </div>
+              <button
+                v-if="canSave"
+                type="button"
+                class="track-item"
+                :disabled="disabled"
+                @click="moreRightOpen = false; emit('save-episode')"
+              >
+                <SolarIcon
+                  :name="saveIcon"
+                  :size="14"
+                  :class="{ 'is-spinning': saveState === 'saving' }"
+                />
+                <span class="track-text ellipsis-1">{{ saveTip }}</span>
+              </button>
+              <p v-else class="pop-empty">当前播放源不支持直接保存（本地文件）</p>
+              <div v-if="hasEpisodes" class="autosave-row">
+                <div class="autosave-text">
+                  <span class="autosave-title">本片边下边播</span>
+                  <span class="autosave-desc">看剧时自动保存每一集 · 仅本片，覆盖设置页「播放时自动保存」</span>
+                </div>
+                <el-switch
+                  class="autosave-switch"
+                  :model-value="autoSave"
+                  size="small"
+                  :disabled="disabled"
+                  aria-label="本片边下边播"
+                  @update:model-value="emit('toggle-auto-save')"
+                />
+              </div>
+            </el-popover>
+
+            <!-- 迷你进度条 -->
+            <button
+              v-if="buttons?.includes('mini-progress') && isRightCollapsed('mini-progress')"
+              type="button"
+              class="track-item"
+              :class="{ 'is-current': miniProgress }"
+              :disabled="disabled"
+              @click="emit('toggle-mini-progress')"
+            >
+              <SolarIcon
+                name="panel-bottom"
+                :size="14"
+                :weight="miniProgress ? 'line-duotone' : 'linear'"
+              />
+              <span class="track-text">迷你进度条</span>
+              <span class="track-lang">{{ miniProgress ? '已开启' : '已关闭' }}</span>
+            </button>
+
+            <!-- 字幕 -->
+            <el-popover
+              v-if="hasButton('subtitle') && isRightCollapsed('subtitle')"
+              v-model:visible="moreSubtitleOpen"
+              placement="left"
+              :width="236"
+              :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
+              trigger="click"
+              :teleported="false"
+              :popper-style="POPOVER_STYLE"
+              :show-arrow="false"
+              popper-class="player-popover"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="track-item"
+                  :class="{ 'is-current': Boolean(activeSubtitle) }"
+                  :disabled="disabled"
+                  aria-label="字幕"
+                >
+                  <SolarIcon name="subtitles" :size="14" />
+                  <span class="track-text">字幕</span>
+                  <span class="track-lang">{{ subtitleTracks.length ? `${subtitleTracks.length} 条` : '默认' }}</span>
+                </button>
+              </template>
+              <div class="pop-head">
+                <span>字幕</span>
+                <span class="pop-count">{{ subtitleTracks.length ? `${subtitleTracks.length} 条` : '默认' }}</span>
+              </div>
+              <el-scrollbar max-height="240px">
+                <div class="track-list">
+                  <button
+                    type="button"
+                    class="track-item"
+                    :class="{ 'is-current': !activeSubtitle }"
+                    @click="onSelectSubtitle('')"
+                  >
+                    <SolarIcon v-if="!activeSubtitle" name="check-circle" :size="14" />
+                    <span class="track-text ellipsis-1">关闭字幕</span>
+                  </button>
+                  <button
+                    v-for="track in subtitleTracks"
+                    :key="track.id"
+                    type="button"
+                    class="track-item"
+                    :class="{ 'is-current': track.id === activeSubtitle }"
+                    @click="onSelectSubtitle(track.id)"
+                  >
+                    <SolarIcon
+                      v-if="track.id === activeSubtitle"
+                      name="check-circle"
+                      :size="14"
+                    />
+                    <span class="track-text ellipsis-1">{{ track.label }}</span>
+                    <span v-if="track.lang" class="track-lang">{{ track.lang }}</span>
+                    <span v-if="track.external" class="track-tag">外挂</span>
+                  </button>
+                  <p v-if="!subtitleTracks.length" class="pop-empty">暂无可用字幕</p>
+                </div>
+              </el-scrollbar>
+              <button
+                type="button"
+                class="track-add"
+                :disabled="disabled"
+                title="选择本地字幕文件（srt / ass / vtt 等）"
+                @click="onLoadSubtitle"
+              >
+                <SolarIcon name="add" :size="14" />
+                <span class="track-text">加载本地字幕文件</span>
+              </button>
+              <button
+                type="button"
+                class="track-add"
+                :disabled="disabled"
+                title="在线搜索字幕（SubHD）"
+                @click="onSearchOnlineSubtitle"
+              >
+                <SolarIcon name="magnifier" :size="14" />
+                <span class="track-text">在线搜索字幕</span>
+              </button>
+            </el-popover>
+
+            <!-- 音轨 -->
+            <el-popover
+              v-if="hasButton('audio') && isRightCollapsed('audio')"
+              v-model:visible="moreAudioOpen"
+              placement="left"
+              :width="220"
+              :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
+              trigger="click"
+              :teleported="false"
+              :popper-style="POPOVER_STYLE"
+              :show-arrow="false"
+              popper-class="player-popover"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="track-item"
+                  :class="{ 'is-current': Boolean(activeAudio) }"
+                  :disabled="disabled"
+                  aria-label="音轨"
+                >
+                  <SolarIcon name="music-note-slider" :size="14" />
+                  <span class="track-text">音轨</span>
+                  <span class="track-lang">{{ audioTracks.length ? `${audioTracks.length} 条` : '默认' }}</span>
+                </button>
+              </template>
+              <div class="pop-head">
+                <span>音轨</span>
+                <span class="pop-count">{{ audioTracks.length ? `${audioTracks.length} 条` : '默认' }}</span>
+              </div>
+              <el-scrollbar max-height="240px">
+                <div class="track-list">
+                  <button
+                    v-for="track in audioTracks"
+                    :key="track.id"
+                    type="button"
+                    class="track-item"
+                    :class="{ 'is-current': track.id === activeAudio }"
+                    @click="onSelectAudio(track.id)"
+                  >
+                    <SolarIcon
+                      v-if="track.id === activeAudio"
+                      name="check-circle"
+                      :size="14"
+                    />
+                    <span class="track-text ellipsis-1">{{ track.label }}</span>
+                    <span v-if="track.lang" class="track-lang">{{ track.lang }}</span>
+                  </button>
+                  <p v-if="!audioTracks.length" class="pop-empty">暂无其它音轨</p>
+                </div>
+              </el-scrollbar>
+            </el-popover>
+
+            <!-- 分辨率 -->
+            <el-popover
+              v-if="hasButton('quality') && isRightCollapsed('quality') && qualities.length"
+              v-model:visible="moreQualityOpen"
+              placement="left"
+              :width="236"
+              :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
+              trigger="click"
+              :teleported="false"
+              :popper-style="POPOVER_STYLE"
+              :show-arrow="false"
+              popper-class="player-popover"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="track-item"
+                  :class="{ 'is-current': Boolean(activeQuality) }"
+                  :disabled="disabled"
+                  aria-label="分辨率"
+                >
+                  <SolarIcon name="monitor" :size="14" />
+                  <span class="track-text">分辨率</span>
+                  <span class="track-lang">{{ activeQualityLabel }}</span>
+                </button>
+              </template>
+              <div class="pop-head">
+                <span>分辨率</span>
+                <span class="pop-count">{{ qualities.length }} 档</span>
+              </div>
+              <div class="track-list">
+                <button
+                  v-for="item in qualities"
+                  :key="item.id"
+                  type="button"
+                  class="track-item"
+                  :class="{ 'is-current': item.id === activeQuality }"
+                  @click="onSelectQuality(item.id)"
+                >
+                  <SolarIcon
+                    v-if="item.id === activeQuality"
+                    name="check-circle"
+                    :size="14"
+                  />
+                  <span class="track-text ellipsis-1">{{ item.label }}</span>
+                  <span v-if="item.badge" class="track-tag">{{ item.badge }}</span>
+                  <span v-if="item.detail" class="track-lang">{{ item.detail }}</span>
+                </button>
+              </div>
+            </el-popover>
+
+            <!-- 小窗 / 收回内嵌 -->
+            <button
+              v-if="hasButton('pip') && allowPip && isRightCollapsed('pip')"
+              type="button"
+              class="track-item"
+              :disabled="disabled"
+              @click="moreRightOpen = false; onPipButton()"
+            >
+              <MorphIcon :name="pip ? 'quit-pip' : 'to-pip'" :size="14" />
+              <span class="track-text">{{ pip ? '收回内嵌' : '小窗播放' }}</span>
+            </button>
+            <button
+              v-if="hasButton('pip') && (allowPopOut || allowPopIn) && !(allowPip && pip) && isRightCollapsed('pip')"
+              type="button"
+              class="track-item"
+              :disabled="disabled"
+              @click="moreRightOpen = false; onPopToggle()"
+            >
+              <MorphIcon :name="allowPopIn ? 'quit-pip' : 'to-pip'" :size="14" />
+              <span class="track-text">{{ allowPopIn ? '收回内嵌播放' : '小窗播放' }}</span>
+            </button>
           </div>
         </el-popover>
       </div>
