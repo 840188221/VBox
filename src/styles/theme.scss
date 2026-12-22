@@ -109,9 +109,9 @@ html.dark { color-scheme: dark; }
 @mixin layout-light {
   /* 接触影（近）+ 环境影（远）：有偏移才有离地感。
      2026-11-28 整体调轻：亮色主题原本的环境影在大面积面板上偏重，压得页面发闷 */
-  --el-box-shadow-lighter: 0 0px 10px rgba(23, 31, 18, .05);
-  --el-box-shadow-light: 0 1px 3px rgba(23,31,18,.05), 0 10px 24px -12px rgba(23,31,18,.14);
-  --el-box-shadow: 0 4px 12px rgba(23,31,18,.05), 0 18px 44px -18px rgba(23,31,18,.18);
+  --el-box-shadow-lighter: 0 1px 3px rgba(23, 31, 18, .07), 0 8px 18px -10px rgba(23, 31, 18, .18);
+  --el-box-shadow-light: 0 2px 6px rgba(23,31,18,.08), 0 14px 30px -14px rgba(23,31,18,.22);
+  --el-box-shadow: 0 4px 12px rgba(23,31,18,.08), 0 22px 48px -18px rgba(23,31,18,.26);
   --el-box-shadow-dark: 0px 16px 48px 16px rgba(0,0,0,0.08), 0px 12px 32px rgba(0,0,0,0.1), 0px 8px 16px -8px rgba(0,0,0,0.1);
   /* 实心按钮底色 = 主题主色本身，不混色；字色与悬停方向由每套主题按对比度指定 */
   --accent-solid: var(--el-color-primary);
@@ -155,9 +155,9 @@ html.dark { color-scheme: dark; }
 @mixin layout-dark {
   /* 暗色投影几乎不可见，必须补"顶部内高光"当抬升信号。
      2026-11-28 与亮色同步调轻：原来三层叠加（.5/.45/.7）在深色底上过于厚重 */
-  --el-box-shadow-lighter: inset 0 1px 0 rgba(255,255,255,.04), 0 0 12px rgba(0,0,0,.28);
-  --el-box-shadow-light: inset 0 1px 0 rgba(255,255,255,.05), 0 8px 24px rgba(0,0,0,.34);
-  --el-box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 20px 56px rgba(0,0,0,.46);
+  --el-box-shadow-lighter: inset 0 1px 0 rgba(255,255,255,.05), 0 2px 8px rgba(0,0,0,.32);
+  --el-box-shadow-light: inset 0 1px 0 rgba(255,255,255,.06), 0 10px 26px rgba(0,0,0,.40);
+  --el-box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 22px 58px rgba(0,0,0,.52);
   --el-box-shadow-dark: 0px 16px 48px 16px #000000b8, 0px 12px 32px #000, 0px 8px 16px -8px #000;
   /* 暗色主色本身够亮：实心底 = 主色本身，字用深色（白字只有 2.16–3.22:1） */
   --accent-solid: var(--el-color-primary);
