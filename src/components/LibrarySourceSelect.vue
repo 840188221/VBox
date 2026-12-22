@@ -166,23 +166,29 @@ onMounted(() => {
 .library-source-select :deep(.el-select__caret) {
   color: var(--text-muted);
 }
+</style>
 
+<style>
 .library-source-option {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  line-height: 1;
 }
 
-.library-source-icon {
+.library-source-option .library-source-icon {
   flex: none;
+  width: 15px;
+  height: 15px;
   color: var(--text-muted);
 }
 
-.library-source-label {
+.library-source-option .library-source-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 15px;
 }
 </style>
