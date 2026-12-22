@@ -268,8 +268,10 @@ interface VBoxUi {
   /**
    * 创建与 VBox 首页一致的海报卡片 DOM（结构使用 SDK 注入的 vbox-ui-kit 样式）。
    * 插件侧组件也可以直接使用公开类名：
-   * .vbox-card / .vbox-panel / .vbox-tag / .vbox-toolbar / .vbox-icon-btn /
-   * .vbox-segmented（--inset / --wrap）/ .vbox-segmented__item / .vbox-btn（--primary / --danger / --quiet / --sm / --lg / --circle）/
+   * .vbox-card / .vbox-panel（--inset）/ .vbox-tag / .vbox-toolbar / .vbox-icon-btn /
+   * .vbox-segmented（--inset / --wrap / is-scrollable）/ .vbox-segmented__viewport /
+   * .vbox-segmented__item（is-active / is-muted）/ .vbox-segmented__count（--alert）/
+   * .vbox-btn（--primary / --danger / --quiet / --sm / --lg / --circle）/
    * .vbox-icon-btn--soft / .vbox-sr-only / .vbox-input-wrap /
    * .vbox-notice / .vbox-empty / .vbox-stat-grid / .vbox-page-header /
    * .vbox-search-page / .vbox-search-top / .vbox-search-bar / .vbox-search-history /

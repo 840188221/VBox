@@ -633,7 +633,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="settings-cards">
-    <section class="settings-card panel plugin-manager" aria-labelledby="settings-app-plugins">
+    <section class="settings-card vbox-panel plugin-manager" aria-labelledby="settings-app-plugins">
     <header class="section-head">
       <div class="section-head-text">
         <div class="section-heading">
@@ -804,7 +804,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <section class="settings-card panel" aria-labelledby="settings-plugin-store">
+    <section class="settings-card vbox-panel" aria-labelledby="settings-plugin-store">
       <header class="section-head">
         <div class="section-head-text">
           <div class="section-heading">
@@ -916,7 +916,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <section class="settings-card panel" aria-labelledby="settings-plugin-dev">
+    <section class="settings-card vbox-panel" aria-labelledby="settings-plugin-dev">
       <header class="section-head">
         <div class="section-head-text">
           <div class="section-heading">

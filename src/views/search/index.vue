@@ -700,7 +700,7 @@ function goBack() {
     <!-- 顶部：紧凑模式（msearch 进入：返回 + 剧名 + 刷新）/ 常规模式（搜索框 + 历史 + 热搜） -->
     <section
       v-if="compactMode"
-      class="search-top search-top-compact panel"
+      class="search-top search-top-compact vbox-panel"
     >
       <el-button
         circle
@@ -740,7 +740,7 @@ function goBack() {
     </section>
     <section v-else class="search-top">
       <div class="search-left">
-        <section class="search-bar panel">
+        <section class="search-bar vbox-panel">
           <el-button
             circle
             aria-label="返回点播首页"
@@ -775,7 +775,7 @@ function goBack() {
     <!-- 结果：3/7 布局（左站点 / 右当前站点卡片） -->
     <section class="search-results">
       <!-- 左：站点列表 -->
-      <aside class="site-nav panel" aria-label="搜索站点">
+      <aside class="site-nav vbox-panel" aria-label="搜索站点">
         <el-scrollbar
           ref="siteScrollRef"
           class="site-scroll"
@@ -810,7 +810,7 @@ function goBack() {
       </aside>
 
       <!-- 右：当前站点结果 -->
-      <section class="result-pane panel" aria-label="搜索结果">
+      <section class="result-pane vbox-panel" aria-label="搜索结果">
         <!-- 紧凑模式顶部已显示剧名/状态，结果区不再重复一行；子分类（folder）仍保留返回上一级 -->
         <header v-if="!compactMode || inFolder" class="result-head">
           <div class="result-title">
@@ -1113,11 +1113,11 @@ function goBack() {
   min-height: 0;
 }
 
-.panel {
+.vbox-panel {
   min-height: 0;
 }
 
-/* 左：站点列表（内边距跟 .panel 一致，12px） */
+/* 左：站点列表（内边距跟 .vbox-panel 一致，12px） */
 .site-nav {
   display: flex;
   flex-direction: column;

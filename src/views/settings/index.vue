@@ -132,7 +132,7 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-subscription"
         class="settings-cards"
       >
-        <div class="settings-card panel"><SubscriptionSection /></div>
+        <div class="settings-card vbox-panel"><SubscriptionSection /></div>
         <SourceHealthSection />
       </div>
 
@@ -143,7 +143,7 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-runtime"
         class="settings-cards"
       >
-        <div class="settings-card panel"><RuntimeSection /></div>
+        <div class="settings-card vbox-panel"><RuntimeSection /></div>
       </div>
 
       <!-- 播放与下载：播放 / 下载 / 播放缓存 -->
@@ -153,9 +153,9 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-playback"
         class="settings-cards"
       >
-        <div class="settings-card panel"><PlaybackSection /></div>
-        <div class="settings-card panel"><DownloadSection /></div>
-        <div class="settings-card panel"><PlaybackCacheSection /></div>
+        <div class="settings-card vbox-panel"><PlaybackSection /></div>
+        <div class="settings-card vbox-panel"><DownloadSection /></div>
+        <div class="settings-card vbox-panel"><PlaybackCacheSection /></div>
       </div>
 
       <!-- 搜索与历史：云盘搜索 / 站内搜索 / 历史记录 -->
@@ -165,9 +165,9 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-search"
         class="settings-cards"
       >
-        <div class="settings-card panel"><CloudSearchSection /></div>
-        <div class="settings-card panel"><SearchSection /></div>
-        <div class="settings-card panel"><HistorySection /></div>
+        <div class="settings-card vbox-panel"><CloudSearchSection /></div>
+        <div class="settings-card vbox-panel"><SearchSection /></div>
+        <div class="settings-card vbox-panel"><HistorySection /></div>
       </div>
 
       <!-- 滤镜：GLSL 着色器包 / lavfi 滤镜包 -->
@@ -197,7 +197,7 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-appearance"
         class="settings-cards"
       >
-        <div class="settings-card panel"><AppearanceSection /></div>
+        <div class="settings-card vbox-panel"><AppearanceSection /></div>
       </div>
 
       <!-- 网络与日志：网络与抓包 / 运行日志 -->
@@ -207,8 +207,8 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-network"
         class="settings-cards"
       >
-        <div class="settings-card panel"><NetworkSection /></div>
-        <div class="settings-card panel"><LogsSection /></div>
+        <div class="settings-card vbox-panel"><NetworkSection /></div>
+        <div class="settings-card vbox-panel"><LogsSection /></div>
       </div>
 
       <!-- 关于 -->
@@ -218,7 +218,7 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-about"
         class="settings-cards"
       >
-        <div class="settings-card panel"><AboutSection /></div>
+        <div class="settings-card vbox-panel"><AboutSection /></div>
       </div>
     </div>
   </PageScroll>

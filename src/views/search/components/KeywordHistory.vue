@@ -13,7 +13,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section class="keyword-history panel" aria-labelledby="search-history-title">
+  <section class="keyword-history vbox-panel" aria-labelledby="search-history-title">
     <header class="head">
       <h2 id="search-history-title" class="label">搜索历史</h2>
       <el-button

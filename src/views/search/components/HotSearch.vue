@@ -20,7 +20,7 @@ function heatColor(index: number): string {
 </script>
 
 <template>
-  <section class="hot-panel panel" aria-labelledby="search-hot-title">
+  <section class="hot-panel vbox-panel" aria-labelledby="search-hot-title">
     <header class="hot-head">
       <h2 id="search-hot-title" class="hot-title">热搜</h2>
       <span v-if="loading" class="hot-loading">更新中…</span>

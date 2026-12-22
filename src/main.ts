@@ -8,12 +8,13 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 
 // 样式加载顺序不可调换：
 // 1) Element Plus 基础样式  2) 官方暗色变量  3) 听墨多主题  4) 设计 token / 全局基础
-// 5) Element Plus 用户覆盖层（输入框/下拉框等自定义样式，必须最后加载）
+// 5) 共享 VBox UI Kit（原生组件与插件 iframe 同一份样式源）  6) Element Plus 用户覆盖层（必须最后加载）
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import './styles/theme.scss'
 import './styles/tokens.css'
 import './styles/base.css'
+import './styles/vbox-ui-kit.css'
 import './styles/element-user.scss'
 
 import { getCurrentWindow } from '@tauri-apps/api/window'

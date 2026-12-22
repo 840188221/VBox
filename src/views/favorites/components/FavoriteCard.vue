@@ -39,7 +39,7 @@ const ariaLabel = computed(
     <template #actions>
       <button
         type="button"
-        class="action-btn"
+        class="vbox-poster-card__action"
         :aria-label="`查看 ${item.name} 的详情`"
         @click.stop="emit('open', item)"
       >
@@ -47,7 +47,7 @@ const ariaLabel = computed(
       </button>
       <button
         type="button"
-        class="action-btn"
+        class="vbox-poster-card__action"
         :aria-label="`取消收藏 ${item.name}`"
         @click.stop="emit('remove', item)"
       >

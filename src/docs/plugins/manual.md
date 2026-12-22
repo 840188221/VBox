@@ -210,7 +210,7 @@ const off = vbox.theme.onChange((mode) => {
 
 ### 3.4 使用 SDK UI Kit（SDK 1.3.0）
 
-宿主随 SDK 注入公开样式 `<style id="vbox-ui-kit">`，提供与 VBox 首页一致的卡片样式，插件不需要复制一份：
+宿主随 SDK 注入公开样式 `<style id="vbox-ui-kit">`，提供与 VBox 首页一致的卡片样式，插件不需要复制一份。该样式与 VBox 前端共用同一份源文件（`src/styles/vbox-ui-kit.css`），原生组件也直接使用这些 `.vbox-*` 类：
 
 ```html
 <!-- 也可以直接用 vbox.ui.posterCard() 创建同样结构的 DOM -->
@@ -246,7 +246,7 @@ grid.appendChild(
 )
 ```
 
-- 公开类名：`vbox-card`、`vbox-tag`、`vbox-toolbar`、`vbox-icon-btn`、`vbox-segmented`（配合 `vbox-segmented__item` / `.is-active`）、`vbox-poster-grid`、`vbox-poster-card` 及其 BEM 元素（`__cover` / `__img` / `__fallback` / `__badge` / `__actions` / `__action` / `__progress` / `__progress-fill` / `__meta` / `__title` / `__line` / `__line--desc`）、`vbox-poster-skeleton`（`__cover` / `__line` / `__line--short`）、`vbox-skeleton`。样式完全由 token 驱动，自动适配亮/暗主题；`.vbox-toolbar` 内的 `.vbox-icon-btn` 自动使用 32px 紧凑样式。
+- 公开类名：`vbox-card`、`vbox-panel`（`--inset`）、`vbox-tag`、`vbox-toolbar`、`vbox-icon-btn`、`vbox-segmented`（`--inset` / `--wrap` / `.is-scrollable`，配合 `vbox-segmented__viewport`、`vbox-segmented__item` / `.is-active` / `.is-muted`、`vbox-segmented__count` / `--alert`）、`vbox-poster-grid`、`vbox-poster-card` 及其 BEM 元素（`__cover` / `__img` / `__fallback` / `__badge` / `__actions` / `__action` / `__progress` / `__progress-fill` / `__meta` / `__title` / `__line` / `__line--desc`）、`vbox-poster-skeleton`（`__cover` / `__line` / `__line--short`）、`vbox-skeleton`。样式完全由 token 驱动，自动适配亮/暗主题；`.vbox-toolbar` 内的 `.vbox-icon-btn` 自动使用 32px 紧凑样式。
 - `vbox.ui.kitVersion` 返回 UI Kit 版本（当前 `1.0.0`）；`vbox.supports('ui.kit')` 用于检测宿主是否支持。
 
 ## 4. 开发期预览与 mock

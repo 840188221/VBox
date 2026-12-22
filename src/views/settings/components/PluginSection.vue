@@ -225,7 +225,7 @@ onMounted(() => {
 
 <template>
   <div class="settings-cards">
-    <section class="settings-card panel" aria-labelledby="settings-plugins">
+    <section class="settings-card vbox-panel" aria-labelledby="settings-plugins">
       <header class="section-head">
         <div class="section-heading">
           <h2 id="settings-plugins" class="section-title">滤镜</h2>
@@ -297,7 +297,7 @@ onMounted(() => {
       <section
         v-for="group in pluginGroups"
         :key="group.key"
-        class="settings-card panel plugin-group"
+        class="settings-card vbox-panel plugin-group"
         :aria-labelledby="`settings-plugin-${group.key}`"
       >
         <header class="section-head">

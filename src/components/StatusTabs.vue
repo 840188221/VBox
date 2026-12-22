@@ -85,8 +85,8 @@ defineExpose({ updateArrows })
 
 <template>
   <div
-    class="status-tabs"
-    :class="{ 'is-scrollable': scrollable }"
+    class="status-tabs vbox-segmented"
+    :class="{ 'is-scrollable': scrollable, 'vbox-segmented--wrap': wrap }"
     @wheel="onWheel"
   >
     <el-button
@@ -104,8 +104,7 @@ defineExpose({ updateArrows })
 
     <div
       ref="viewport"
-      class="tabs-viewport"
-      :class="{ 'is-wrap': wrap }"
+      class="tabs-viewport vbox-segmented__viewport"
       role="tablist"
       :aria-label="ariaLabel"
       @scroll.passive="updateArrows"
@@ -114,7 +113,7 @@ defineExpose({ updateArrows })
         v-for="item in items"
         :key="item.value"
         type="button"
-        class="status-tab"
+        class="status-tab vbox-segmented__item"
         :class="{ 'is-active': item.value === modelValue, 'is-muted': item.muted }"
         role="tab"
         :aria-selected="item.value === modelValue"
@@ -124,7 +123,7 @@ defineExpose({ updateArrows })
         {{ item.label }}
         <span
           v-if="item.badge"
-          class="status-tab-badge"
+          class="status-tab-badge vbox-segmented__count vbox-segmented__count--alert"
         >{{ item.badge }}</span>
       </button>
     </div>
@@ -145,59 +144,8 @@ defineExpose({ updateArrows })
 </template>
 
 <style scoped>
-/* T1 分段器：卡片托底 + 阴影，选中 = 实心主色胶囊。
-   6 处调用（设置页分区 / 点播分类 / 下载 / 历史 / 收藏 / 云盘筛选）共用同一套，不做 variant。 */
-.status-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 4px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--surface-card);
-  box-shadow: var(--shadow-1);
-  transition: box-shadow .18s var(--ease);
-}
-
-/* 可滚动：胶囊自己撑满调用方给的最大宽度，内部视口吃掉剩余空间 */
-.status-tabs.is-scrollable {
-  position: relative;
-  display: flex;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.tabs-viewport {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-.tabs-viewport.is-wrap {
-  flex-wrap: wrap;
-}
-
-.status-tabs.is-scrollable .tabs-viewport {
-  flex: 1 1 auto;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.status-tabs.is-scrollable .tabs-viewport::-webkit-scrollbar {
-  display: none;
-}
-
-.status-tabs.is-scrollable .status-tab {
-  flex: none;
-}
-
-/* 边界箭头：浮在标签之上的圆钮（不占位、不挤压标签），滚到尽头淡出收起；
-   ::before 是同底色渐隐罩，让被压住的标签自然淡出而不是硬切。
-   按钮本体复用 el-button circle（软底 + 40px 命中区），这里只管定位与显隐。 */
+/* 胶囊与选项视觉来自共享 UI Kit（.vbox-segmented / .vbox-segmented__item），
+   这里只保留横向滚动时的边界箭头定位。 */
 .tabs-arrow {
   position: absolute;
   top: 50%;
@@ -211,93 +159,17 @@ defineExpose({ updateArrows })
     color .16s var(--ease);
 }
 
-.tabs-arrow::before {
-  content: '';
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  z-index: -1;
-  width: 44px;
-  pointer-events: none;
-}
-
 .tabs-arrow.is-left {
   left: 4px;
 }
-
-/* .tabs-arrow.is-left::before {
-  left: -4px;
-  background: linear-gradient(90deg, var(--surface-card) 38%, transparent);
-} */
 
 .tabs-arrow.is-right {
   right: 4px;
 }
 
-/* .tabs-arrow.is-right::before {
-  right: -4px;
-  background: linear-gradient(270deg, var(--surface-card) 38%, transparent);
-} */
-
 .tabs-arrow.is-hidden {
   opacity: 0;
   transform: translateY(-50%) scale(.9);
   pointer-events: none;
-}
-
-.status-tab {
-  height: 32px;
-  padding: 0 var(--space-3);
-  border: none;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color .16s var(--ease),
-    color .16s var(--ease),
-    box-shadow .16s var(--ease);
-}
-
-.status-tab:hover {
-  background: var(--fill-1);
-  color: var(--text);
-}
-
-.status-tab:focus-visible {
-  outline: none;
-  box-shadow: var(--ring);
-}
-
-.status-tab.is-active {
-  background: var(--accent-solid);
-  color: var(--accent-on);
-  font-weight: 600;
-  /* box-shadow: 0 1px 2px rgba(0, 0, 0, .2), inset 0 1px 0 rgba(255, 255, 255, .14); */
-}
-
-/* 过期/不可用项：降低不透明度（云盘过期凭据胶囊） */
-.status-tab.is-muted {
-  opacity: .68;
-}
-
-.status-tab-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  margin-left: 5px;
-  border-radius: 50%;
-  background: var(--warning);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
 }
 </style>
