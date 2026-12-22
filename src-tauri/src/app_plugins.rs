@@ -1053,7 +1053,8 @@ const MAX_NET_BODY_BYTES: usize = 10 * 1024 * 1024;
 const MAX_NET_REDIRECTS: usize = 5;
 const SDK_SOURCE: &str = include_str!("plugin_sdk.js");
 const CRYPTO_SOURCE: &str = include_str!("plugin_crypto.js");
-const UI_KIT_SOURCE: &str = include_str!("plugin_ui_kit.css");
+// 与 Host 前端共用同一份样式源（src/main.ts 直接 import），避免原生与插件两套 UI 漂移。
+const UI_KIT_SOURCE: &str = include_str!("../../src/styles/vbox-ui-kit.css");
 
 fn coded_error(code: &str, message: impl Into<String>) -> String {
     format!("{code}: {}", message.into())

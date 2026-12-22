@@ -173,18 +173,10 @@ img {
   overflow: hidden;
 }
 
-/* —— 通用面板（页面可在 scoped 样式里覆盖） —— */
-/* L2 大容器：只给"块"，不给线 —— 面积足够大，卡片底与内容底的色差就够读。
-   小卡片（PosterCard 等 160px 级）仍然保留 1px 描边，那是另一种尺度问题 */
-.panel {
-  background: var(--surface-card);
-  border: 0;
-  border-radius: var(--radius-lg);
-  padding: var(--space-3);
-  box-shadow: var(--shadow-1);
-}
-.panel .el-scrollbar,
-.panel .el-scrollbar__wrap{
+/* —— 通用面板：视觉由共享 UI Kit（src/styles/vbox-ui-kit.css）的 .vbox-panel 提供 —— */
+/* 这里只保留面板内 Element Plus 滚动条的负边距补偿（Host 专属布局规则） */
+.vbox-panel .el-scrollbar,
+.vbox-panel .el-scrollbar__wrap{
   margin-left: calc(var(--space-3) * -1);
   margin-right: calc(var(--space-3) * -1);
   padding-left: var(--space-3);
@@ -443,13 +435,6 @@ html.acrylic-on .el-dropdown__popper {
 .el-overlay {
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
-}
-
-/* 面板分级：.panel 是"内容卡"；嵌在卡里的小块用 .panel--inset（凹陷，不再叠阴影） */
-.panel--inset {
-  background: var(--surface-inset);
-  border-color: var(--edge);
-  box-shadow: none;
 }
 
 /* ============================================================

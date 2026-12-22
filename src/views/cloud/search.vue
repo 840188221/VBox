@@ -280,7 +280,7 @@ onActivated(() => {
   <div class="page cloud-search-page">
       <header class="search-top">
         <div class="search-left">
-          <section class="search-bar panel">
+          <section class="search-bar vbox-panel">
             <el-button
               circle
               aria-label="返回云盘"

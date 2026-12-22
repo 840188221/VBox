@@ -65,7 +65,7 @@ const ariaLabel = computed(
     <template #actions>
       <button
         type="button"
-        class="action-btn"
+        class="vbox-poster-card__action"
         :aria-label="`继续观看 ${item.name}`"
         @click.stop="emit('play', item)"
       >
@@ -73,7 +73,7 @@ const ariaLabel = computed(
       </button>
       <button
         type="button"
-        class="action-btn"
+        class="vbox-poster-card__action"
         :aria-label="`删除 ${item.name} 的观看记录`"
         @click.stop="emit('remove', item)"
       >

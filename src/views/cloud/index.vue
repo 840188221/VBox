@@ -757,7 +757,7 @@ watch(accountsOpen, (open) => {
 }
 
 /* 当前轮播到的海报：沿用首页 hover 的抬升/大阴影，再补一圈主色描边做选中态 */
-.douban-slide.is-active :deep(.poster-card) {
+.douban-slide.is-active :deep(.vbox-poster-card) {
   box-shadow:
     var(--shadow-2),
     0 0 0 2px var(--accent);

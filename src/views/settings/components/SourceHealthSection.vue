@@ -125,7 +125,7 @@ onMounted(() => {
 
 <template>
   <section class="settings-cards" aria-labelledby="settings-source-health">
-    <div class="settings-card panel">
+    <div class="settings-card vbox-panel">
     <header class="section-head">
       <div class="section-head-text">
         <h2 id="settings-source-health" class="section-title">源健康</h2>
@@ -211,7 +211,7 @@ onMounted(() => {
 
     <div class="health-stats-grid">
 
-      <div v-if="dailyStats.length" class="settings-card panel">
+      <div v-if="dailyStats.length" class="settings-card vbox-panel">
         <header class="health-stat-head"><SolarIcon name="chart-2" :size="15" /><span>近 7 天成败</span></header>
         <el-scrollbar class="health-stat-scroll" max-height="200px">
         <ul class="health-daily-list">
@@ -227,7 +227,7 @@ onMounted(() => {
       </el-scrollbar>
     </div>
 
-      <div v-if="recentEvents.length" class="settings-card panel">
+      <div v-if="recentEvents.length" class="settings-card vbox-panel">
         <header class="health-stat-head"><SolarIcon name="danger-triangle" :size="15" /><span>最近失败事件</span></header>
         <el-scrollbar class="health-stat-scroll" max-height="200px">
         <ul class="health-event-list">
@@ -240,7 +240,7 @@ onMounted(() => {
       </el-scrollbar>
     </div>
 
-      <div v-if="codeStats.length" class="settings-card panel health-codes-card">
+      <div v-if="codeStats.length" class="settings-card vbox-panel health-codes-card">
         <header class="health-stat-head"><SolarIcon name="code-square" :size="15" /><span>错误码分布</span><span class="health-stat-hint">最近一次失败</span></header>
         <el-scrollbar class="health-stat-scroll" max-height="152px">
         <ul class="health-code-list">
@@ -252,7 +252,7 @@ onMounted(() => {
       </el-scrollbar>
     </div>
 
-      <div v-if="apiFailures.length" class="settings-card panel health-api-card">
+      <div v-if="apiFailures.length" class="settings-card vbox-panel health-api-card">
         <header class="health-stat-head"><SolarIcon name="ranking" :size="15" /><span>Top 失败来源</span><span class="health-stat-hint">按 api</span></header>
         <el-scrollbar class="health-stat-scroll" max-height="224px">
         <ul class="health-api-list">

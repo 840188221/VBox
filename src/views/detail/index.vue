@@ -1520,7 +1520,7 @@ function goList() {
 
           <!-- 选集：紧贴播放器下方，吃掉左列剩余高度（解析面板出现时同列并排） -->
           <section class="episodes" :class="{ 'has-parse': parseVisible }">
-            <div class="episodes-main panel">
+            <div class="episodes-main vbox-panel">
               <div v-if="!hasEpisodes" class="no-episodes muted">该资源暂无可播放线路</div>
               <template v-else>
                 <div class="episodes-head">
@@ -1589,7 +1589,7 @@ function goList() {
           </section>
         </div>
 
-        <aside class="info-panel panel">
+        <aside class="info-panel vbox-panel">
           <el-scrollbar class="info-scroll">
             <DetailHero
               :detail="detail"
@@ -1736,7 +1736,7 @@ function goList() {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  /* 内边距交给 .panel 默认的 --space-3：全局 `.panel .el-scrollbar` 用 -space-3 负 margin
+  /* 内边距交给 .vbox-panel 默认的 --space-3：全局 `.vbox-panel .el-scrollbar` 用 -space-3 负 margin
      把滚动条贴到面板右缘，这里改小内边距会把滚动条推出面板、被 overflow:hidden 裁掉 */
   /* 整列内容超出面板高度时，由内部 el-scrollbar 兜底滚动；栏本身不再原生滚动 */
   overflow: hidden;
