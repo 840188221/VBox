@@ -34,6 +34,105 @@
   white-space: nowrap;
 }
 
+/* 工具条 / 分段筛选 / 圆形按钮：与 VBox 下载页等页面头部一致（卡片底 + 阴影） */
+.vbox-toolbar,
+.vbox-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+}
+
+.vbox-segmented {
+  gap: 2px;
+}
+
+.vbox-segmented__item {
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.16s var(--ease, ease),
+    color 0.16s var(--ease, ease),
+    box-shadow 0.16s var(--ease, ease);
+}
+
+.vbox-segmented__item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.vbox-segmented__item:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.vbox-segmented__item.is-active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+
+.vbox-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface-card);
+  color: var(--text-regular);
+  font: inherit;
+  cursor: pointer;
+  box-shadow: var(--shadow-1);
+  transition:
+    background-color 0.16s var(--ease, ease),
+    color 0.16s var(--ease, ease),
+    box-shadow 0.16s var(--ease, ease),
+    transform 0.16s var(--ease, ease);
+}
+
+.vbox-icon-btn:hover {
+  background: var(--surface-2);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-2);
+}
+
+.vbox-icon-btn:active {
+  transform: scale(0.96);
+}
+
+.vbox-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.vbox-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  box-shadow: none;
+}
+
+.vbox-icon-btn.is-active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
 /* 海报网格：与 VBox 点播/搜索/收藏/历史的 VideoGrid 一致 */
 .vbox-poster-grid {
   display: grid;
@@ -306,7 +405,9 @@
   .vbox-poster-card,
   .vbox-poster-card__actions,
   .vbox-poster-card__action,
-  .vbox-poster-card__progress-fill {
+  .vbox-poster-card__progress-fill,
+  .vbox-segmented__item,
+  .vbox-icon-btn {
     transition: none;
   }
 
