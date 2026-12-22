@@ -193,8 +193,6 @@ const RIGHT_COLLAPSE_ORDER = [
 ] as const
 type LeftCollapseKey = (typeof LEFT_COLLAPSE_ORDER)[number]
 type RightCollapseKey = (typeof RIGHT_COLLAPSE_ORDER)[number]
-/** 控制栏可用宽度低于该值时进入最简布局：左仅上一集/播放/下一集，右仅音量/全屏（其余收进两侧更多菜单） */
-const NARROW_CORE_WIDTH = 360
 type MoreRightSub = 'danmaku' | 'enhance' | 'rate' | 'quality' | 'download' | 'subtitle' | 'audio'
 
 const rootRef = ref<HTMLElement | null>(null)
@@ -327,20 +325,30 @@ const collapsePlan = computed<CollapsePlan>(() => {
   const rightCandidates = RIGHT_COLLAPSE_ORDER.filter((key) => rightKeys.includes(key))
   const rowFixed = rowGap * 2 + spacerMin
 
-  // 最窄布局：两边只保留核心按钮，其余全部收进「更多操作」
-  if (width <= NARROW_CORE_WIDTH) {
-    return { left: new Set(leftCandidates), right: new Set(rightCandidates) }
-  }
-
-  // 其余宽度按等级同时从两侧收起，尽量保持左右平衡
-  const maxLevel = Math.max(leftCandidates.length, rightCandidates.length)
-  for (let level = 0; level <= maxLevel; level += 1) {
-    const leftHidden = new Set<string>(leftCandidates.slice(0, level))
-    const rightHidden = new Set<string>(rightCandidates.slice(0, level))
-    const needed =
-      groupWidth(leftKeys, leftHidden) + groupWidth(rightKeys, rightHidden) + rowFixed
-    if (needed <= width + 0.5) {
-      return { left: leftHidden, right: rightHidden }
+  // 只有在当前宽度确实放不下时才继续收起按钮，优先收右侧再收左侧
+  for (
+    let total = 0;
+    total <= leftCandidates.length + rightCandidates.length;
+    total += 1
+  ) {
+    let chosen: { left: number; right: number } | null = null
+    const minLeft = Math.max(0, total - rightCandidates.length)
+    const maxLeft = Math.min(total, leftCandidates.length)
+    for (let left = minLeft; left <= maxLeft; left += 1) {
+      const right = total - left
+      const leftHidden = new Set<string>(leftCandidates.slice(0, left))
+      const rightHidden = new Set<string>(rightCandidates.slice(0, right))
+      const needed =
+        groupWidth(leftKeys, leftHidden) + groupWidth(rightKeys, rightHidden) + rowFixed
+      if (needed <= width + 0.5 && (!chosen || right > chosen.right)) {
+        chosen = { left, right }
+      }
+    }
+    if (chosen) {
+      return {
+        left: new Set(leftCandidates.slice(0, chosen.left)),
+        right: new Set(rightCandidates.slice(0, chosen.right)),
+      }
     }
   }
   return { left: new Set(leftCandidates), right: new Set(rightCandidates) }
