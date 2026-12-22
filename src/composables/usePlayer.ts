@@ -216,14 +216,40 @@ function roundedHolePoints(
   return points.join(', ')
 }
 
+/** 四角圆角半径（CSS px） */
+interface CornerRadii {
+  tl: number
+  tr: number
+  br: number
+  bl: number
+}
+
+function normalizeCornerRadii(
+  radii: number | Partial<CornerRadii> | null | undefined,
+): CornerRadii {
+  if (typeof radii === 'number') {
+    const value = Math.max(0, Number.isFinite(radii) ? radii : 0)
+    return { tl: value, tr: value, br: value, bl: value }
+  }
+  const clamp = (value: unknown) => {
+    const n = Number(value)
+    return Number.isFinite(n) ? Math.max(0, n) : 0
+  }
+  return {
+    tl: clamp(radii?.tl),
+    tr: clamp(radii?.tr),
+    br: clamp(radii?.br),
+    bl: clamp(radii?.bl),
+  }
+}
+
 /** 被可视区域裁掉的边不再保留圆角（圆角只在元素原始四角上出现）。 */
 function cornerRadii(
   full: { x: number; y: number; width: number; height: number },
   clip: { x: number; y: number; width: number; height: number },
-  radius: number,
-): { tl: number; tr: number; br: number; bl: number } {
-  const r = Math.max(0, Number.isFinite(radius) ? radius : 0)
-  if (r < 0.01) return { tl: 0, tr: 0, br: 0, bl: 0 }
+  radius: number | Partial<CornerRadii>,
+): CornerRadii {
+  const r = normalizeCornerRadii(radius)
   const eps = 0.5
   const fullRight = full.x + full.width
   const fullBottom = full.y + full.height
@@ -234,10 +260,10 @@ function cornerRadii(
   const topFull = clip.y <= full.y + eps
   const bottomFull = clipBottom >= fullBottom - eps
   return {
-    tl: leftFull && topFull ? r : 0,
-    tr: rightFull && topFull ? r : 0,
-    br: rightFull && bottomFull ? r : 0,
-    bl: leftFull && bottomFull ? r : 0,
+    tl: leftFull && topFull ? r.tl : 0,
+    tr: rightFull && topFull ? r.tr : 0,
+    br: rightFull && bottomFull ? r.br : 0,
+    bl: leftFull && bottomFull ? r.bl : 0,
   }
 }
 
@@ -514,8 +540,8 @@ export function usePlayer() {
   let wantsVisible = false
   /** 上一次实际下发的可见性（与 wantsVisible/矩形可见性合成后） */
   let lastVisible = false
-  /** 外部直接提供的完整矩形与可见裁剪矩形（插件 iframe 上报时使用） */
-  let manualRect: { full: CssRect | null; clip: CssRect | null; radius: number } | null = null
+  /** 外部直接提供的完整矩形、可见裁剪矩形与四角圆角（插件 iframe 上报时使用） */
+  let manualRect: { full: CssRect | null; clip: CssRect | null; radii: CornerRadii } | null = null
 
   /** 元素完整矩形（CSS px / 视口坐标，允许负数或超出视口） */
   function fullCssRect(el: HTMLElement): CssRect | null {
@@ -668,8 +694,16 @@ export function usePlayer() {
       wantsVisible &&
       state.value.videoReady &&
       HOLE_STATUSES.includes(state.value.status)
-    const radius = manualRect ? manualRect.radius : elementCornerRadius(el)
-    const radii = holeOn && clip && full ? cornerRadii(full, clip, radius) : radius
+    let radii: number | CornerRadii
+    if (manualRect) {
+      radii =
+        holeOn && clip && full
+          ? cornerRadii(full, clip, manualRect.radii)
+          : manualRect.radii
+    } else {
+      const radius = elementCornerRadius(el)
+      radii = holeOn && clip && full ? cornerRadii(full, clip, radius) : radius
+    }
     applyHole(holeOn ? clip : null, radii)
     setVideoRect(holeOn ? clip : null)
 
@@ -730,7 +764,12 @@ export function usePlayer() {
    */
   function syncRect(
     el: HTMLElement | null,
-    manual?: { full: CssRect | null; clip: CssRect | null; radius?: number },
+    manual?: {
+      full: CssRect | null
+      clip: CssRect | null
+      radius?: number
+      radii?: Partial<CornerRadii>
+    },
   ): void {
     if (!api.isTauri) return
     if (!el) {
@@ -751,7 +790,13 @@ export function usePlayer() {
       scrollEl?.addEventListener('scroll', scheduleRect, { passive: true, capture: true })
     }
     manualRect = manual
-      ? { full: manual.full, clip: manual.clip, radius: manual.radius ?? 0 }
+      ? {
+          full: manual.full,
+          clip: manual.clip,
+          radii: manual.radii
+            ? normalizeCornerRadii(manual.radii)
+            : normalizeCornerRadii(manual.radius ?? 0),
+        }
       : null
     // 同一元素也可能因滚动/布局变化改了位置：强制重算
     lastRect = null

@@ -46,7 +46,9 @@ const DownloadsView = () => import('@/views/downloads/index.vue')
 const LogWindowView = () => import('@/views/log-window/index.vue')
 const PlayerWindowView = () => import('@/views/player-window/index.vue')
 const SettingsView = () => import('@/views/settings/index.vue')
-const PluginView = () => import('@/views/plugin/index.vue')
+// /plugin/... 只匹配路由；真正的插件页面由 DefaultLayout 中常驻的 PluginHost 渲染，
+// 这样切到收藏/历史/下载再回来不会卸载 iframe 与会话。
+const PluginRoutePlaceholder = () => import('@/views/plugin/placeholder.vue')
 const PluginWindowView = () => import('@/views/plugin-window/index.vue')
 
 const routes: RouteRecordRaw[] = [
@@ -186,7 +188,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/plugin/:key/:page?',
     name: 'plugin',
-    component: PluginView,
+    component: PluginRoutePlaceholder,
     meta: { title: '插件', nav: 'plugin' },
   },
   // 插件独立窗口（由侧栏弹窗按钮通过 Tauri 创建，不套主布局）
