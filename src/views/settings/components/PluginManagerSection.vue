@@ -30,6 +30,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   storage: '本地存储',
   auth: '账号登录',
   files: '本地文件',
+  library: '收藏与历史',
 }
 
 const ui = useUiStore()
@@ -138,6 +139,28 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
+function storeStatusText(entry: AppPluginRepoPlugin): string {
+  if (!entry.latest) return '无兼容版本'
+  if (entry.updateAvailable) return `可更新至 v${entry.latest.version}`
+  if (entry.installedVersion) return `已安装 v${entry.installedVersion}`
+  return '未安装'
+}
+
+function storeStatusClass(entry: AppPluginRepoPlugin): string {
+  if (!entry.latest) return 'is-error'
+  if (entry.updateAvailable) return 'is-update'
+  if (entry.installedVersion) return 'is-on'
+  return ''
+}
+
+function storeMetaText(entry: AppPluginRepoPlugin): string {
+  const latest = entry.latest
+  if (!latest) return '当前 VBox SDK 没有兼容版本'
+  const parts = [`v${latest.version}`, `SDK ${latest.sdk}`]
+  if (latest.size != null) parts.push(formatSize(latest.size))
+  return parts.join(' · ')
 }
 
 function isNewPermission(permission: string): boolean {
@@ -609,7 +632,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="settings-section plugin-manager" aria-labelledby="settings-app-plugins">
+  <div class="settings-cards">
+    <section class="settings-card panel plugin-manager" aria-labelledby="settings-app-plugins">
     <header class="section-head">
       <div class="section-head-text">
         <div class="section-heading">
@@ -627,6 +651,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="plugin-head-actions">
+        <el-button
+          :loading="busy === 'dir'"
+          :disabled="!overview.root || !!busy"
+          @click="openDir"
+        >
+          <template #icon><SolarIcon name="folder-open" /></template>
+          打开插件目录
+        </el-button>
         <el-button :loading="busy === 'pick'" :disabled="!!busy" @click="openLocalInstall">
           <template #icon><SolarIcon name="folder-open" /></template>
           本地安装
@@ -649,227 +681,6 @@ onBeforeUnmount(() => {
       </HintBar>
 
       <HintBar v-if="overview.lastError" variant="error">{{ overview.lastError }}</HintBar>
-
-      <div class="plugin-store-card">
-        <div class="plugin-dev-head">
-          <div class="plugin-dev-heading">
-            <p class="plugin-dev-title">插件仓库</p>
-            <span class="plugin-dev-badge">官方源 · 安装与更新</span>
-          </div>
-          <div class="plugin-store-actions">
-            <el-button
-              :loading="repoLoading"
-              :disabled="!!busy || !!repoBusy"
-              @click="loadRepos(true)"
-            >
-              <template #icon><SolarIcon name="refresh" /></template>
-              刷新列表
-            </el-button>
-            <el-button
-              :disabled="!!busy || !!repoBusy || repoLoading"
-              @click="openRepoDialog"
-            >
-              <template #icon><SolarIcon name="add" /></template>
-              添加仓库
-            </el-button>
-          </div>
-        </div>
-        <p class="plugin-dev-desc">
-          从已配置的插件仓库索引读取插件列表；检测到新版本时可直接更新。默认提供 VBox
-          官方插件库，也可添加自定义 HTTPS 索引或 GitHub 仓库地址。
-        </p>
-        <HintBar v-if="repoError" variant="error">{{ repoError }}</HintBar>
-        <div v-if="repoLoading && !repoOverview" class="plugin-loading">正在读取插件仓库…</div>
-        <template v-else-if="repoOverview">
-          <div v-for="repo in repoOverview.repos" :key="repo.url" class="plugin-repo">
-            <div class="plugin-repo-head">
-              <div class="plugin-repo-source">
-                <span class="plugin-repo-name">{{ repo.official ? 'VBox 插件库' : '自定义仓库' }}</span>
-                <span class="plugin-repo-url" :title="repo.url">{{ repo.url }}</span>
-              </div>
-              <el-button
-                v-if="!repo.official"
-                link
-                type="danger"
-                :disabled="!!busy || !!repoBusy || repoLoading"
-                @click="removeRepo(repo)"
-              >
-                移除
-              </el-button>
-            </div>
-            <HintBar v-if="repo.error" variant="error">{{ repo.error }}</HintBar>
-            <ul v-else-if="repo.plugins.length" class="plugin-store-list">
-              <li
-                v-for="entry in repo.plugins"
-                :key="`${repo.url}#${entry.id}`"
-                class="plugin-store-row"
-              >
-                <div class="plugin-icon">
-                  <img v-if="entry.icon" :src="entry.icon" :alt="entry.name" />
-                  <SolarIcon v-else name="box" :size="24" />
-                </div>
-                <div class="plugin-store-main">
-                  <div class="plugin-title-line">
-                    <span class="plugin-name">{{ entry.name }}</span>
-                    <span v-if="entry.latest" class="plugin-version">
-                      v{{ entry.latest.version }}
-                    </span>
-                    <span v-if="entry.installedVersion" class="plugin-badge">
-                      已安装 v{{ entry.installedVersion }}
-                    </span>
-                    <span
-                      v-if="entry.updateAvailable && entry.latest"
-                      class="plugin-badge is-update"
-                    >
-                      可更新至 v{{ entry.latest.version }}
-                    </span>
-                    <span v-if="!entry.latest" class="plugin-badge is-off">无兼容版本</span>
-                    <button
-                      v-if="entry.homepage"
-                      type="button"
-                      class="plugin-home"
-                      :title="entry.homepage"
-                      @click="openUrl(entry.homepage)"
-                    >
-                      <SolarIcon name="square-arrow-right-up" :size="12" />
-                      主页
-                    </button>
-                  </div>
-                  <p v-if="entry.summary" class="plugin-desc">{{ entry.summary }}</p>
-                  <div v-if="entry.latest?.permissions.length" class="plugin-tags">
-                    <span
-                      v-for="permission in entry.latest.permissions"
-                      :key="permission"
-                      class="plugin-tag"
-                    >
-                      {{ permissionLabel(permission) }}
-                    </span>
-                  </div>
-                </div>
-                <div class="plugin-store-slot">
-                  <el-button
-                    v-if="entry.latest && (!entry.installedVersion || entry.updateAvailable)"
-                    type="primary"
-                    size="small"
-                    :loading="repoBusy === repoInstallKey(entry)"
-                    :disabled="
-                      !!busy ||
-                      (!!repoBusy && repoBusy !== repoInstallKey(entry)) ||
-                      repoLoading
-                    "
-                    @click="installFromRepo(entry)"
-                  >
-                    {{ entry.installedVersion ? '更新' : '安装' }}
-                  </el-button>
-                  <span v-else-if="entry.latest" class="plugin-store-state">已是最新</span>
-                  <span v-else class="plugin-store-state">需要更高版本 VBox</span>
-                </div>
-              </li>
-            </ul>
-            <p v-else class="plugin-dev-empty">该仓库暂无插件。</p>
-          </div>
-        </template>
-      </div>
-
-      <div class="plugin-dev-card">
-        <div class="plugin-dev-head">
-          <div class="plugin-dev-heading">
-            <p class="plugin-dev-title">开发者模式</p>
-            <span class="plugin-dev-badge">持久化 · Vite Dev Server</span>
-          </div>
-          <el-button
-            :loading="devBusy === 'pick'"
-            :disabled="!!busy || !!devBusy"
-            @click="openAddDevDialog"
-          >
-            <template #icon><SolarIcon name="folder-open" /></template>
-            添加开发插件
-          </el-button>
-        </div>
-        <p class="plugin-dev-desc">
-          登记包含 <code>plugin.json</code> 的本机目录（可一次选择多个目录），重启 VBox 后仍会保留。填写 Vite
-          等开发服务器地址（如 <code>http://localhost:5173</code>）时直接从 dev server
-          加载并保留 HMR，无需每次 build；留空则读取目录中的构建产物。保存
-          <code>plugin.json</code> 或重新构建入口后会自动刷新清单并重载插件页。
-        </p>
-        <HintBar v-if="devError" variant="error">读取开发插件失败：{{ devError }}</HintBar>
-        <ul v-if="devSessions.length" class="plugin-dev-list">
-          <li v-for="dev in devSessions" :key="dev.key" class="plugin-dev-row">
-            <div class="plugin-dev-main">
-              <div class="plugin-title-line">
-                <span class="plugin-name">{{ dev.name || '（清单不可用）' }}</span>
-                <span v-if="dev.version" class="plugin-version">v{{ dev.version }}</span>
-                <span class="plugin-badge">开发中</span>
-                <span v-if="dev.devServer" class="plugin-badge">Vite · {{ dev.devServer }}</span>
-                <span v-if="!dev.enabled" class="plugin-badge is-off">已停用</span>
-                <span v-if="!dev.available" class="plugin-badge is-off">不可用</span>
-                <span v-if="dev.contributes.nav.length" class="plugin-badge">
-                  {{ dev.contributes.nav.length }} 个导航入口
-                </span>
-              </div>
-              <p class="plugin-dev-meta">
-                {{ dev.pluginId || '—' }} · {{ dev.entry || '—' }} ·
-                {{ dev.devServer ? '开发服务器模式（HMR）' : '目录静态文件模式' }}
-              </p>
-              <p class="plugin-dev-path" :title="dev.root">{{ dev.root }}</p>
-              <HintBar v-if="dev.error" variant="error">{{ dev.error }}</HintBar>
-              <div v-if="dev.permissions.length" class="plugin-tags">
-                <span v-for="permission in dev.permissions" :key="permission" class="plugin-tag">
-                  {{ permissionLabel(permission) }}
-                </span>
-              </div>
-            </div>
-            <div class="plugin-dev-row-actions">
-              <el-button
-                link
-                type="primary"
-                :disabled="!dev.enabled || !dev.available"
-                @click="openDev(dev)"
-              >
-                <template #icon><SolarIcon name="square-arrow-right-up" /></template>
-                打开
-              </el-button>
-              <el-button
-                link
-                :disabled="!!busy || !!devBusy"
-                @click="openEditDevDialog(dev)"
-              >
-                开发地址
-              </el-button>
-              <el-button
-                link
-                :loading="devBusy === `refresh:${dev.key}`"
-                :disabled="!!busy || !!devBusy"
-                @click="refreshDev(dev)"
-              >
-                刷新清单
-              </el-button>
-              <el-button
-                link
-                type="danger"
-                :loading="devBusy === `close:${dev.key}`"
-                :disabled="!!busy || !!devBusy"
-                @click="closeDev(dev)"
-              >
-                移除
-              </el-button>
-              <div class="plugin-switch">
-                <span class="plugin-switch-label">{{ dev.enabled ? '启用中' : '已停用' }}</span>
-                <el-switch
-                  :model-value="dev.enabled"
-                  :disabled="overview.disabled || !!busy || !!devBusy"
-                  :aria-label="`启用或停用 ${dev.name || dev.root}`"
-                  @change="(value) => toggleDevEnabled(dev, Boolean(value))"
-                />
-              </div>
-            </div>
-          </li>
-        </ul>
-        <p v-else class="plugin-dev-empty">
-          还没有开发中的插件。点击「添加开发插件」，选择包含 <code>plugin.json</code>
-          的文件夹（可多选）；如果使用 Vite，请填写 <code>npm run dev</code> 的本地地址。
-        </p>
-      </div>
 
       <div v-if="loading && !overview.plugins.length" class="plugin-loading">读取插件列表…</div>
 
@@ -990,27 +801,225 @@ onBeforeUnmount(() => {
           </div>
         </li>
       </ul>
-
-      <div class="plugin-foot">
-        <p class="plugin-root">
-          {{ overview.root ? `插件目录：${overview.root}` : '浏览器预览：不读写本机插件目录' }}
-        </p>
-        <el-button
-          text
-          :loading="busy === 'dir'"
-          :disabled="!overview.root || !!busy"
-          @click="openDir"
-        >
-          <template #icon><SolarIcon name="folder-open" /></template>
-          打开插件目录
-        </el-button>
       </div>
+    </section>
 
-      <p class="section-note">
-        插件页面运行在沙箱 iframe 中，只能通过宿主注入的 <code>window.vbox</code>
-        调用经过权限校验的能力；左侧导航入口由插件清单声明。本地开发可使用上方开发者模式直接调试。
-      </p>
-    </div>
+    <section class="settings-card panel" aria-labelledby="settings-plugin-store">
+      <header class="section-head">
+        <div class="section-head-text">
+          <div class="section-heading">
+            <h2 id="settings-plugin-store" class="section-title">插件仓库</h2>
+            <span class="plugin-dev-badge">官方源 · 安装与更新</span>
+          </div>
+        </div>
+        <div class="plugin-store-actions">
+            <el-button
+              :loading="repoLoading"
+              :disabled="!!busy || !!repoBusy"
+              @click="loadRepos(true)"
+            >
+              <template #icon><SolarIcon name="refresh" /></template>
+              刷新列表
+            </el-button>
+            <el-button
+              :disabled="!!busy || !!repoBusy || repoLoading"
+              @click="openRepoDialog"
+            >
+              <template #icon><SolarIcon name="add" /></template>
+              添加仓库
+            </el-button>
+        </div>
+      </header>
+      <div class="plugin-manage">
+        <p class="plugin-dev-desc">
+          从已配置的插件仓库索引读取插件列表；检测到新版本时可直接更新。默认提供 VBox
+          官方插件库，也可添加自定义 HTTPS 索引或 GitHub 仓库地址。
+        </p>
+        <HintBar v-if="repoError" variant="error">{{ repoError }}</HintBar>
+        <div v-if="repoLoading && !repoOverview" class="plugin-loading">正在读取插件仓库…</div>
+        <template v-else-if="repoOverview">
+          <div v-for="repo in repoOverview.repos" :key="repo.url" class="plugin-repo">
+            <div class="plugin-repo-head">
+              <div class="plugin-repo-source">
+                <span class="plugin-repo-name">{{ repo.official ? 'VBox 插件库' : '自定义仓库' }}</span>
+                <span class="plugin-repo-url" :title="repo.url">{{ repo.url }}</span>
+              </div>
+              <el-button
+                v-if="!repo.official"
+                link
+                type="danger"
+                :disabled="!!busy || !!repoBusy || repoLoading"
+                @click="removeRepo(repo)"
+              >
+                移除
+              </el-button>
+            </div>
+            <HintBar v-if="repo.error" variant="error">{{ repo.error }}</HintBar>
+            <ul v-else-if="repo.plugins.length" class="plugin-store-list">
+              <li
+                v-for="entry in repo.plugins"
+                :key="`${repo.url}#${entry.id}`"
+                class="plugin-store-row"
+              >
+                <div class="plugin-store-main">
+                  <div class="plugin-store-head">
+                    <span class="plugin-store-name">{{ entry.name }}</span>
+                    <button
+                      v-if="entry.homepage"
+                      type="button"
+                      class="plugin-home"
+                      :title="entry.homepage"
+                      @click="openUrl(entry.homepage)"
+                    >
+                      <SolarIcon name="square-arrow-right-up" :size="12" />
+                      项目地址
+                    </button>
+                    <span class="plugin-status" :class="storeStatusClass(entry)">
+                      <span class="plugin-status-dot" />
+                      {{ storeStatusText(entry) }}
+                    </span>
+                  </div>
+                  <p class="plugin-store-meta">{{ storeMetaText(entry) }}</p>
+                  <p v-if="entry.summary" class="plugin-store-desc">{{ entry.summary }}</p>
+                  <div v-if="entry.latest?.permissions.length" class="plugin-tags">
+                    <span
+                      v-for="permission in entry.latest.permissions"
+                      :key="permission"
+                      class="plugin-tag"
+                    >
+                      {{ permissionLabel(permission) }}
+                    </span>
+                  </div>
+                </div>
+                <div class="plugin-store-side">
+                  <el-button
+                    v-if="entry.latest && (!entry.installedVersion || entry.updateAvailable)"
+                    type="primary"
+                    size="small"
+                    :loading="repoBusy === repoInstallKey(entry)"
+                    :disabled="
+                      !!busy ||
+                      (!!repoBusy && repoBusy !== repoInstallKey(entry)) ||
+                      repoLoading
+                    "
+                    @click="installFromRepo(entry)"
+                  >
+                    {{ entry.installedVersion ? '更新' : '安装' }}
+                  </el-button>
+                  <span v-else-if="entry.latest" class="plugin-store-state">已是最新</span>
+                </div>
+              </li>
+            </ul>
+            <p v-else class="plugin-dev-empty">该仓库暂无插件。</p>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <section class="settings-card panel" aria-labelledby="settings-plugin-dev">
+      <header class="section-head">
+        <div class="section-head-text">
+          <div class="section-heading">
+            <h2 id="settings-plugin-dev" class="section-title">开发者模式</h2>
+            <span class="plugin-dev-badge">持久化 · Vite Dev Server</span>
+          </div>
+        </div>
+        <el-button
+            :loading="devBusy === 'pick'"
+            :disabled="!!busy || !!devBusy"
+            @click="openAddDevDialog"
+          >
+            <template #icon><SolarIcon name="folder-open" /></template>
+            添加开发插件
+        </el-button>
+      </header>
+      <div class="plugin-manage">
+        <p class="plugin-dev-desc">
+          登记包含 <code>plugin.json</code> 的本机目录（可一次选择多个目录），重启 VBox 后仍会保留。填写 Vite
+          等开发服务器地址（如 <code>http://localhost:5173</code>）时直接从 dev server
+          加载并保留 HMR，无需每次 build；留空则读取目录中的构建产物。保存
+          <code>plugin.json</code> 或重新构建入口后会自动刷新清单并重载插件页。
+        </p>
+        <HintBar v-if="devError" variant="error">读取开发插件失败：{{ devError }}</HintBar>
+        <ul v-if="devSessions.length" class="plugin-dev-list">
+          <li v-for="dev in devSessions" :key="dev.key" class="plugin-dev-row">
+            <div class="plugin-dev-main">
+              <div class="plugin-title-line">
+                <span class="plugin-name">{{ dev.name || '（清单不可用）' }}</span>
+                <span v-if="dev.version" class="plugin-version">v{{ dev.version }}</span>
+                <span class="plugin-badge">开发中</span>
+                <span v-if="dev.devServer" class="plugin-badge">Vite · {{ dev.devServer }}</span>
+                <span v-if="!dev.enabled" class="plugin-badge is-off">已停用</span>
+                <span v-if="!dev.available" class="plugin-badge is-off">不可用</span>
+                <span v-if="dev.contributes.nav.length" class="plugin-badge">
+                  {{ dev.contributes.nav.length }} 个导航入口
+                </span>
+              </div>
+              <p class="plugin-dev-meta">
+                {{ dev.pluginId || '—' }} · {{ dev.entry || '—' }} ·
+                {{ dev.devServer ? '开发服务器模式（HMR）' : '目录静态文件模式' }}
+              </p>
+              <p class="plugin-dev-path" :title="dev.root">{{ dev.root }}</p>
+              <HintBar v-if="dev.error" variant="error">{{ dev.error }}</HintBar>
+              <div v-if="dev.permissions.length" class="plugin-tags">
+                <span v-for="permission in dev.permissions" :key="permission" class="plugin-tag">
+                  {{ permissionLabel(permission) }}
+                </span>
+              </div>
+            </div>
+            <div class="plugin-dev-row-actions">
+              <el-button
+                link
+                type="primary"
+                :disabled="!dev.enabled || !dev.available"
+                @click="openDev(dev)"
+              >
+                <template #icon><SolarIcon name="square-arrow-right-up" /></template>
+                打开
+              </el-button>
+              <el-button
+                link
+                :disabled="!!busy || !!devBusy"
+                @click="openEditDevDialog(dev)"
+              >
+                开发地址
+              </el-button>
+              <el-button
+                link
+                :loading="devBusy === `refresh:${dev.key}`"
+                :disabled="!!busy || !!devBusy"
+                @click="refreshDev(dev)"
+              >
+                刷新清单
+              </el-button>
+              <el-button
+                link
+                type="danger"
+                :loading="devBusy === `close:${dev.key}`"
+                :disabled="!!busy || !!devBusy"
+                @click="closeDev(dev)"
+              >
+                移除
+              </el-button>
+              <div class="plugin-switch">
+                <span class="plugin-switch-label">{{ dev.enabled ? '启用中' : '已停用' }}</span>
+                <el-switch
+                  :model-value="dev.enabled"
+                  :disabled="overview.disabled || !!busy || !!devBusy"
+                  :aria-label="`启用或停用 ${dev.name || dev.root}`"
+                  @change="(value) => toggleDevEnabled(dev, Boolean(value))"
+                />
+              </div>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="plugin-dev-empty">
+          还没有开发中的插件。点击「添加开发插件」，选择包含 <code>plugin.json</code>
+          的文件夹（可多选）；如果使用 Vite，请填写 <code>npm run dev</code> 的本地地址。
+        </p>
+      </div>
+    </section>
+
 
     <el-dialog
       v-model="docsOpen"
@@ -1274,7 +1283,7 @@ onBeforeUnmount(() => {
         </el-button>
       </template>
     </el-dialog>
-  </section>
+  </div>
 </template>
 
 <style scoped>
@@ -1346,16 +1355,6 @@ onBeforeUnmount(() => {
   font-size: 11.5px;
 }
 
-.plugin-store-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
 .plugin-store-actions {
   display: flex;
   align-items: center;
@@ -1405,9 +1404,6 @@ onBeforeUnmount(() => {
 }
 
 .plugin-store-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1416,64 +1412,93 @@ onBeforeUnmount(() => {
 .plugin-store-row {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-lighter);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-lighter);
+}
+
+.plugin-store-row:last-child {
+  border-bottom: none;
 }
 
 .plugin-store-main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 5px;
   min-width: 0;
+  flex: 1;
 }
 
-.plugin-store-slot {
+.plugin-store-head {
   display: flex;
   align-items: center;
-  flex: none;
-  min-height: 24px;
-}
-
-.plugin-store-state {
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.plugin-dev-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-
-.plugin-dev-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-.plugin-dev-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.plugin-dev-title {
-  margin: 0;
+.plugin-store-name {
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-strong);
+  color: var(--text);
+}
+
+.plugin-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.plugin-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.plugin-status.is-on {
+  color: var(--success);
+}
+
+.plugin-status.is-update {
+  color: var(--accent);
+}
+
+.plugin-status.is-error {
+  color: var(--danger);
+}
+
+.plugin-store-meta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.plugin-store-desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.plugin-store-row .plugin-tags {
+  margin-top: 6px;
+}
+
+.plugin-store-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.plugin-store-state {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .plugin-dev-badge {
@@ -1491,7 +1516,6 @@ onBeforeUnmount(() => {
 
 .plugin-dev-desc {
   margin: 0;
-  max-width: 86ch;
   font-size: 12px;
   line-height: 1.65;
   color: var(--text-muted);
@@ -1501,7 +1525,6 @@ onBeforeUnmount(() => {
 .plugin-dev-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1512,11 +1535,28 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-lighter);
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-lighter);
+}
+
+.plugin-dev-row:last-child {
+  border-bottom: none;
+}
+
+.plugin-dev-row .plugin-badge {
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.plugin-dev-row .plugin-badge.is-off {
+  color: var(--warning);
 }
 
 .plugin-dev-main {
@@ -1815,22 +1855,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border-lighter);
   border-radius: var(--radius-md);
   background: var(--surface);
-}
-
-.plugin-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-}
-
-.plugin-root {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
 }
 
 .plugin-docs-dialog-body {

@@ -1,6 +1,6 @@
 # VBox 插件开发手册
 
-本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.1.1）。
+本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.2.0）。
 
 > 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed` / `player.surface`）、宿主控制条（`player.controls`）、字幕/音轨轨道（`player.tracks`）、弹幕（`danmaku`）、统一文件选择（`files.pick`）、图片批量预取（`media.prefetch`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式均已实现。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
 
@@ -652,6 +652,36 @@ async function loadHistory() {
 - 存储按插件 `id` 隔离，更新插件时保留，卸载时删除。
 - 存储不加密，不要存密码、令牌、Cookie 等敏感数据；登录态由宿主管理。
 - 不要用 `localStorage` / `IndexedDB`：沙箱是不透明源，它们不可用。
+
+## 9.1 收藏与历史：`vbox.history` / `vbox.favorites`（SDK 1.2.0，`library` 权限）
+
+插件可以把收藏和观看历史同步到 VBox 的「收藏 / 历史记录 / 下载」统一页面，用户在对应页面按来源下拉框（点播 / 直播 / 云盘 / 插件名）筛选管理。
+
+```ts
+// 记录/更新观看历史（同一 id 覆盖；记录归属当前插件）
+await vbox.history.record({
+  id: 'series-123',
+  name: '示例短剧',
+  cover: 'https://example.com/cover.jpg',
+  epIndex: 2,
+  epTitle: '第 3 集',
+  positionSec: 95,
+  durationSec: 1200,
+})
+const history = await vbox.history.list()
+await vbox.history.remove('series-123')
+
+// 收藏
+await vbox.favorites.add({ id: 'series-123', name: '示例短剧', cover: 'https://example.com/cover.jpg' })
+const favorites = await vbox.favorites.list()
+const liked = await vbox.favorites.check('series-123')
+await vbox.favorites.remove('series-123')
+```
+
+- 需要在 `plugin.json` 的 `permissions` 中声明 `library`；未声明时调用返回 `E_PERMISSION_DENIED`。
+- 调用前可用 `vbox.supports('history')` / `vbox.supports('favorites')` 检测宿主能力并准备降级。
+- 记录存储在 VBox 宿主的收藏 / 历史 SQLite 中，来源为 `plugin:<插件 id>`；卸载插件不会自动删除这些记录；插件只能读写自己的记录。
+- 点击插件来源的收藏/历史记录时，VBox 会打开对应插件页面。
 
 ## 10. 登录（`auth.login`，已实现）
 

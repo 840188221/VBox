@@ -10,6 +10,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import HintBar from '@/components/HintBar.vue'
 import StatusTabs from '@/components/StatusTabs.vue'
 import PageHead from '@/components/PageHead.vue'
+import LibrarySourceSelect from '@/components/LibrarySourceSelect.vue'
 import DownloadGroup from './components/DownloadGroup.vue'
 import CacheList from './components/CacheList.vue'
 import { buildDownloadGroups } from './components/downloadGroups'
@@ -20,6 +21,7 @@ import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import { useDownloadsStore } from '@/store/downloads'
 import { useUiStore } from '@/store/ui'
 import { formatSpeed } from '@/utils/format'
+import { matchesLibrarySource } from '@/utils/librarySource'
 import type { SolarIconName } from '@/icons/solar'
 import type { CachedEpisode, DownloadAction, DownloadTask } from '@/types'
 
@@ -47,6 +49,18 @@ const TABS: { value: StatusTab; label: string }[] = [
 ]
 
 const activeTab = ref<StatusTab>('all')
+/** 下载来源：点播 / 直播 / 云盘 / 插件 */
+const sourceKey = ref('vod')
+
+const sourceTasks = computed(() =>
+  store.tasks.filter((task) => matchesLibrarySource(task.siteKey, sourceKey.value)),
+)
+
+const sourceCounts = computed(() => ({
+  downloading: sourceTasks.value.filter((task) => task.status === 'downloading').length,
+  completed: sourceTasks.value.filter((task) => task.status === 'completed').length,
+  failed: sourceTasks.value.filter((task) => task.status === 'failed').length,
+}))
 
 /** 播放缓存筛选：全部 / 完整 / 部分（与下载页共用 StatusTabs 样式） */
 type CacheTab = 'all' | 'complete' | 'partial'
@@ -141,28 +155,32 @@ async function onCacheRemove(entry: CachedEpisode) {
   }
 }
 
-/** 先按状态过滤任务，再聚合成剧集卡片（卡片统计随筛选变化） */
+/** 先按来源与状态过滤任务，再聚合成剧集卡片（卡片统计随筛选变化） */
 const filteredTasks = computed<DownloadTask[]>(() => {
   switch (activeTab.value) {
     case 'completed':
-      return store.tasks.filter((task) => task.status === 'completed')
+      return sourceTasks.value.filter((task) => task.status === 'completed')
     case 'downloading':
-      return store.tasks.filter(
+      return sourceTasks.value.filter(
         (task) => task.status === 'downloading' || task.status === 'queued',
       )
     case 'paused':
-      return store.tasks.filter((task) => task.status === 'paused')
+      return sourceTasks.value.filter((task) => task.status === 'paused')
     default:
-      return store.tasks
+      return sourceTasks.value
   }
 })
 
 const groups = computed(() => buildDownloadGroups(filteredTasks.value))
 
-/** 全部下载任务的实时总速度（页头展示；暂停任务不贡献速度） */
-const totalSpeedText = computed(() =>
-  store.totalSpeedBps > 0 ? `↓ ${formatSpeed(store.totalSpeedBps)}` : '',
-)
+/** 当前来源下载任务的实时总速度（页头展示；暂停任务不贡献速度） */
+const totalSpeedText = computed(() => {
+  const speed = sourceTasks.value.reduce(
+    (sum, task) => sum + (task.status === 'downloading' ? (task.speedBps ?? 0) : 0),
+    0,
+  )
+  return speed > 0 ? `↓ ${formatSpeed(speed)}` : ''
+})
 
 /** 卡片展开状态：首次出现的组有进行中任务时默认展开，其余默认收起；用户点过后保留选择 */
 const expanded = ref<Record<string, boolean>>({})
@@ -194,18 +212,21 @@ const confirmMessage = computed(() => {
   return `确认删除「${task.name} · ${task.epTitle}」的下载记录？勾选下方选项可一起删除本地文件。`
 })
 
-/** 「全部暂停」仅在存在可暂停任务时可用 */
+/** 「全部暂停」仅在当前来源存在可暂停任务时可用 */
 const canPauseAll = computed(() =>
-  store.tasks.some((task) => task.status === 'downloading' || task.status === 'queued'),
+  sourceTasks.value.some((task) => task.status === 'downloading' || task.status === 'queued'),
 )
 
-/** 「全部下载」：有暂停或失败任务时可用（继续/重试） */
+/** 「全部下载」：当前来源有暂停或失败任务时可用（继续/重试） */
 const canDownloadAll = computed(() =>
-  store.tasks.some((task) => task.status === 'paused' || task.status === 'failed'),
+  sourceTasks.value.some((task) => task.status === 'paused' || task.status === 'failed'),
 )
 
-/** 当前筛选下是否一个任务都没有 */
-const filterEmpty = computed(() => !store.isEmpty && groups.value.length === 0)
+/** 当前来源下是否一个任务都没有 */
+const sourceEmpty = computed(() => sourceTasks.value.length === 0)
+
+/** 当前来源 + 状态筛选下是否没有任务 */
+const filterEmpty = computed(() => !sourceEmpty.value && groups.value.length === 0)
 
 async function onOpenDir() {
   if (isDemo) {
@@ -305,15 +326,23 @@ function onPlay(task: DownloadTask) {
 }
 
 async function onPauseAll() {
-  const ok = await store.pauseAll()
-  if (ok) ui.notify('已暂停全部下载任务', 'info')
+  const ids = sourceTasks.value
+    .filter((task) => task.status === 'downloading' || task.status === 'queued')
+    .map((task) => task.id)
+  if (!ids.length) return
+  const ok = await store.controlMany(ids, 'pause')
+  if (ok) ui.notify('已暂停当前来源的全部下载任务', 'info')
   else ui.notify('暂停失败：' + (store.error || '未知错误'), 'error')
 }
 
-/** 全部下载：继续所有已暂停 + 重试所有失败 */
+/** 全部下载：继续当前来源所有已暂停任务 + 重试所有失败任务 */
 async function onDownloadAll() {
-  const ok = await store.downloadAll()
-  if (ok) ui.notify('已继续/重试全部可下载任务', 'info')
+  const ids = sourceTasks.value
+    .filter((task) => task.status === 'paused' || task.status === 'failed')
+    .map((task) => task.id)
+  if (!ids.length) return
+  const ok = await store.downloadMany(ids)
+  if (ok) ui.notify('已继续/重试当前来源的可下载任务', 'info')
   else ui.notify('操作失败：' + (store.error || '未知错误'), 'error')
 }
 
@@ -352,6 +381,11 @@ onActivated(() => {
     <!-- 页头：标题 + 状态筛选 tab + 统计/目录 + 全局圆形操作 -->
     <PageHead class="downloads-head" wrap>
       <div class="header-left">
+        <LibrarySourceSelect
+          v-if="viewMode === 'downloads'"
+          v-model="sourceKey"
+          aria-label="下载来源"
+        />
         <StatusTabs
           v-if="viewMode === 'downloads'"
           v-model="activeTab"
@@ -369,8 +403,8 @@ onActivated(() => {
         <div class="page-toolbar page-toolbar--meta">
             <span class="stats">
               <template v-if="viewMode === 'downloads'">
-                共 {{ groups.length }} 部 · 下载中 {{ store.counts.downloading }} · 已完成
-                {{ store.counts.completed }} · 失败 {{ store.counts.failed }}
+                共 {{ groups.length }} 部 · 下载中 {{ sourceCounts.downloading }} · 已完成
+                {{ sourceCounts.completed }} · 失败 {{ sourceCounts.failed }}
                 <template v-if="totalSpeedText"> · <span class="stats-speed">{{ totalSpeedText }}</span></template>
               </template>
               <template v-else>缓存 {{ cacheEntries.length }} 集</template>
@@ -447,6 +481,13 @@ onActivated(() => {
       />
 
       <EmptyState
+        v-else-if="sourceEmpty"
+        fill
+        title="当前来源下没有下载任务"
+        desc="切换上方来源，或去点播页添加下载。"
+      />
+
+      <EmptyState
         v-else-if="filterEmpty"
         fill
         title="当前筛选下没有任务"
@@ -518,6 +559,14 @@ onActivated(() => {
   flex: 0 1 auto;
   flex-wrap: wrap;
   justify-content: flex-end;
+  min-width: 0;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   min-width: 0;
 }
 

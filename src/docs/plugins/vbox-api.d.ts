@@ -1,5 +1,5 @@
 /**
- * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.1.1）
+ * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.2.0）
  *
  * 用法：把本文件复制到插件工程的 src/vbox-api.d.ts（保持 .d.ts 后缀即可），
  * TypeScript 会自动获得 window.vbox 的类型；不需要 import。
@@ -31,6 +31,8 @@ interface VBoxSdk {
   readonly download: VBoxDownload
   readonly filters: VBoxFilters
   readonly storage: VBoxStorage
+  readonly history: VBoxHistory
+  readonly favorites: VBoxFavorites
   readonly auth: VBoxAuth
   readonly files: VBoxFiles
   /** 宿主是否实现某能力（不代表已授予对应权限） */
@@ -65,6 +67,8 @@ type VBoxCapability =
   | 'download'
   | 'filters'
   | 'storage'
+  | 'history'
+  | 'favorites'
   | 'auth.login'
   | 'files.pick'
   | 'ui'
@@ -780,6 +784,49 @@ interface VBoxStorage {
   remove(key: string): Promise<void>
   clear(): Promise<void>
   keys(): Promise<string[]>
+}
+
+/* ---------------- 收藏与历史（v1.2 · library 权限） ---------------- */
+
+interface VBoxHistoryItem {
+  /** 插件内稳定的记录 id（同一 id 覆盖更新） */
+  id: string
+  name: string
+  cover?: string
+  epIndex?: number
+  epTitle?: string
+  positionSec?: number
+  durationSec?: number
+  /** 毫秒时间戳；不传时由宿主使用当前时间 */
+  updatedAt?: number
+}
+
+interface VBoxHistory {
+  /** 记录/更新一条观看历史（同一 id 覆盖），返回宿主保存后的记录 */
+  record(item: VBoxHistoryItem): Promise<VBoxHistoryItem>
+  /** 读取本插件的全部观看历史（按 updatedAt 倒序） */
+  list(): Promise<VBoxHistoryItem[]>
+  remove(id: string): Promise<void>
+  clear(): Promise<void>
+}
+
+interface VBoxFavoriteItem {
+  /** 插件内稳定的收藏 id（同一 id 覆盖更新） */
+  id: string
+  name: string
+  cover?: string
+  year?: string
+  area?: string
+  remark?: string
+  /** 毫秒时间戳；不传时由宿主使用当前时间 */
+  createdAt?: number
+}
+
+interface VBoxFavorites {
+  list(): Promise<VBoxFavoriteItem[]>
+  add(item: VBoxFavoriteItem): Promise<VBoxFavoriteItem>
+  remove(id: string): Promise<void>
+  check(id: string): Promise<boolean>
 }
 
 /* ---------------- 登录（v1.1 · auth.login 能力） ---------------- */

@@ -7,6 +7,7 @@
 // ============================================================
 import * as core from './core'
 import { translateCatvodError } from '@/utils/catvodErrors'
+import { matchesLibrarySource } from '@/utils/librarySource'
 import type {
   AddResult,
   AppPluginInfo,
@@ -91,6 +92,7 @@ import {
   loadHistory,
   loadHistorySettings,
   removeHistory,
+  saveHistory,
   saveHistorySettings,
   upsertHistory,
 } from '@/mock/history'
@@ -983,7 +985,7 @@ function demoAppPluginOverview(): AppPluginOverview {
   return {
     root: '',
     dataRoot: '',
-    sdkVersion: '1.1.1',
+    sdkVersion: '1.2.0',
     disabled: false,
     lastError: '',
     plugins,
@@ -1405,9 +1407,16 @@ export async function historyRemove(siteKey: string, id: string): Promise<Histor
   return core.historyRemove(siteKey, id)
 }
 
-export async function historyClear(): Promise<HistoryItem[]> {
-  if (demoMode) return clearHistory()
-  return core.historyClear()
+export async function historyClear(sourceKey?: string): Promise<HistoryItem[]> {
+  if (demoMode) {
+    if (!sourceKey) return clearHistory()
+    const remaining = loadHistory().filter(
+      (item) => !matchesLibrarySource(item.siteKey, sourceKey),
+    )
+    saveHistory(remaining)
+    return remaining
+  }
+  return core.historyClear(sourceKey)
 }
 
 /** 保留策略：retentionDays=0 永久，maxItems=0 不限 */

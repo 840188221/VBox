@@ -23,6 +23,8 @@ import type {
   ExtFileFilter,
   ExtFilePickOptions,
   ExtSessionInfo,
+  FavoriteItem,
+  HistoryItem,
   PlayerState,
   PlayerTrack,
   PluginInfo,
@@ -2081,6 +2083,130 @@ async function handleFilesCall(
   return multiple ? files : files[0] ?? null
 }
 
+/* ---------------- 收藏 / 历史桥接（library 权限） ---------------- */
+
+function libraryText(value: unknown, field: string, max: number, required = false): string {
+  const text = asString(value).trim()
+  if (required && !text) throw rpcError('E_INVALID_ARGUMENT', `${field} 不能为空`)
+  if (text.length > max) throw rpcError('E_INVALID_ARGUMENT', `${field} 不能超过 ${max} 个字符`)
+  if (/[\u0000-\u001f\u007f]/.test(text)) {
+    throw rpcError('E_INVALID_ARGUMENT', `${field} 不能包含控制字符`)
+  }
+  return text
+}
+
+function libraryInt(value: unknown, fallback = 0, max = 1_000_000_000): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.max(0, Math.min(max, Math.floor(parsed)))
+}
+
+function libraryTimestamp(value: unknown): number | null {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null
+}
+
+function toSdkHistoryItem(item: HistoryItem): Record<string, unknown> {
+  return {
+    id: item.id,
+    name: item.name,
+    cover: item.cover ?? '',
+    epIndex: item.epIndex,
+    epTitle: item.epTitle,
+    positionSec: item.positionSec,
+    durationSec: item.durationSec,
+    updatedAt: item.updatedAt,
+  }
+}
+
+function toSdkFavoriteItem(item: FavoriteItem): Record<string, unknown> {
+  return {
+    id: item.vodId,
+    name: item.name,
+    cover: item.cover ?? '',
+    year: item.year ?? '',
+    area: item.area ?? '',
+    remark: item.remark ?? '',
+    createdAt: item.createdAt,
+  }
+}
+
+async function handleLibraryCall(
+  method: string,
+  params: Record<string, unknown>,
+): Promise<unknown> {
+  const current = requirePermission('library')
+  const siteKey = pluginSiteKey(current)
+
+  if (method === 'history.record') {
+    const raw = asRecord(params.item) ?? {}
+    const id = libraryText(raw.id, 'id', 200, true)
+    const name = libraryText(raw.name ?? raw.title, 'name', 200) || id
+    const item: HistoryItem = {
+      siteKey,
+      siteName: current.name,
+      id,
+      name,
+      cover: libraryText(raw.cover, 'cover', 2048) || undefined,
+      epIndex: libraryInt(raw.epIndex, 0, 100_000),
+      epTitle: libraryText(raw.epTitle, 'epTitle', 200),
+      positionSec: libraryInt(raw.positionSec, 0, 100_000_000),
+      durationSec: libraryInt(raw.durationSec, 0, 100_000_000),
+      updatedAt: libraryTimestamp(raw.updatedAt) ?? Date.now(),
+    }
+    const list = await api.historyUpsert(item)
+    const saved = list.find((entry) => entry.siteKey === siteKey && entry.id === id) ?? item
+    return toSdkHistoryItem(saved)
+  }
+  if (method === 'history.list') {
+    const list = await api.historyList()
+    return list.filter((entry) => entry.siteKey === siteKey).map(toSdkHistoryItem)
+  }
+  if (method === 'history.remove') {
+    const id = libraryText(params.id, 'id', 200, true)
+    await api.historyRemove(siteKey, id)
+    return undefined
+  }
+  if (method === 'history.clear') {
+    await api.historyClear(siteKey)
+    return undefined
+  }
+  if (method === 'favorites.list') {
+    const list = await api.favoriteList()
+    return list.filter((entry) => entry.siteKey === siteKey).map(toSdkFavoriteItem)
+  }
+  if (method === 'favorites.add') {
+    const raw = asRecord(params.item) ?? {}
+    const id = libraryText(raw.id, 'id', 200, true)
+    const name = libraryText(raw.name ?? raw.title, 'name', 200) || id
+    const item: FavoriteItem = {
+      siteKey,
+      siteName: current.name,
+      vodId: id,
+      name,
+      cover: libraryText(raw.cover, 'cover', 2048) || undefined,
+      year: libraryText(raw.year, 'year', 32) || undefined,
+      area: libraryText(raw.area, 'area', 32) || undefined,
+      remark: libraryText(raw.remark, 'remark', 200) || undefined,
+      createdAt: libraryTimestamp(raw.createdAt) ?? Date.now(),
+    }
+    const list = await api.favoriteAdd(item)
+    const saved =
+      list.find((entry) => entry.siteKey === siteKey && entry.vodId === id) ?? item
+    return toSdkFavoriteItem(saved)
+  }
+  if (method === 'favorites.remove') {
+    const id = libraryText(params.id, 'id', 200, true)
+    await api.favoriteRemove(siteKey, id)
+    return undefined
+  }
+  if (method === 'favorites.check') {
+    const id = libraryText(params.id, 'id', 200, true)
+    return api.favoriteCheck(siteKey, id)
+  }
+  throw rpcError('E_NOT_SUPPORTED', `${method} 尚未支持`)
+}
+
 /* ---------------- 下载桥接 ---------------- */
 
 function pluginSiteKey(current: ExtSessionInfo) {
@@ -2429,6 +2555,15 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
     case 'download.get':
     case 'download.control':
       return handleDownloadCall(method.split('.')[1], params)
+    case 'history.record':
+    case 'history.list':
+    case 'history.remove':
+    case 'history.clear':
+    case 'favorites.list':
+    case 'favorites.add':
+    case 'favorites.remove':
+    case 'favorites.check':
+      return handleLibraryCall(method, params)
     case 'filters.list':
     case 'filters.apply':
     case 'filters.clear':

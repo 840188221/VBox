@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import * as api from '@/api'
 import type { HistoryFilter, HistoryItem, HistorySettings } from '@/types'
 import { isWithinWeek } from '@/utils/format'
+import { matchesLibrarySource, sourceKeyForSiteKey } from '@/utils/librarySource'
 
 /** 保留策略默认值（与后端一致：永久保存、最多 200 条） */
 const DEFAULT_SETTINGS: HistorySettings = { retentionDays: 0, maxItems: 200 }
@@ -74,6 +75,7 @@ export const useHistoryStore = defineStore('history', {
     items: [] as HistoryItem[],
     /** 历史记录保留策略（设置页「历史记录」分区读写） */
     settings: { ...DEFAULT_SETTINGS } as HistorySettings,
+    source: 'vod',
     filter: 'all' as HistoryFilter,
     loading: false,
     settingsLoading: false,
@@ -82,16 +84,31 @@ export const useHistoryStore = defineStore('history', {
   }),
 
   getters: {
-    /** 按筛选条件过滤后的列表（时间倒序） */
+    /** 当前来源下的历史记录（时间倒序） */
+    sourceItems(state): HistoryItem[] {
+      return [...state.items]
+        .filter((item) => matchesLibrarySource(item.siteKey, state.source))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    },
+    /** 当前来源 + 筛选条件过滤后的列表（时间倒序） */
     filteredItems(state): HistoryItem[] {
-      const list = [...state.items].sort((a, b) => b.updatedAt - a.updatedAt)
+      const list = [...state.items]
+        .filter((item) => matchesLibrarySource(item.siteKey, state.source))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
       if (state.filter === 'week') return list.filter((it) => isWithinWeek(it.updatedAt))
       if (state.filter === 'earlier') return list.filter((it) => !isWithinWeek(it.updatedAt))
       return list
     },
-    /** 继续观看（最多 6 条，可按需在点播页顶部复用） */
+    /** 当前来源下的历史记录总数 */
+    sourceTotal(state): number {
+      return state.items.filter((item) => matchesLibrarySource(item.siteKey, state.source)).length
+    },
+    /** 继续观看（最多 6 条点播历史，可按需在点播页顶部复用） */
     continueItems(state): HistoryItem[] {
-      return [...state.items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 6)
+      return [...state.items]
+        .filter((item) => sourceKeyForSiteKey(item.siteKey) === 'vod')
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 6)
     },
     /** 某影片最近一次观看记录 */
     continueItem(state) {
@@ -144,6 +161,10 @@ export const useHistoryStore = defineStore('history', {
       this.filter = filter
     },
 
+    setSource(source: string) {
+      this.source = source
+    },
+
     /**
      * 更新保留策略（保存后后端立即裁剪）：
      * 同步 settings，并重新拉取列表以反映被清理掉的记录。
@@ -178,8 +199,8 @@ export const useHistoryStore = defineStore('history', {
       this.items = normalizeHistoryItems(await api.historyRemove(siteKey, id))
     },
 
-    async clear() {
-      this.items = normalizeHistoryItems(await api.historyClear())
+    async clear(sourceKey?: string) {
+      this.items = normalizeHistoryItems(await api.historyClear(sourceKey))
     },
   },
 })
