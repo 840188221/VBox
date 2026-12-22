@@ -2,7 +2,7 @@
      桌面端数据来自 Rust SQLite 后端；浏览器预览为 mock + localStorage（页头标注「本地演示数据」）。
      后端语义：每个「站点 + 影片」只保留一行，新集覆盖旧行。 -->
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import SolarIcon from '@/components/SolarIcon.vue'
 import * as api from '@/api'
@@ -13,11 +13,18 @@ import PageScroll from '@/components/PageScroll.vue'
 import HintBar from '@/components/HintBar.vue'
 import StatusTabs from '@/components/StatusTabs.vue'
 import PageHead from '@/components/PageHead.vue'
+import LibrarySourceSelect from '@/components/LibrarySourceSelect.vue'
 import HistoryCard from './components/HistoryCard.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import { useConfigStore } from '@/store/config'
 import { useHistoryStore } from '@/store/history'
+import { usePluginsStore } from '@/store/plugins'
 import { useUiStore } from '@/store/ui'
+import { usePluginRecordNavigation } from '@/composables/usePluginRecordNavigation'
+import {
+  builtinSourceLabel,
+  pluginIdFromSourceKey,
+} from '@/utils/librarySource'
 import type { HistoryFilter, HistoryItem } from '@/types'
 
 defineOptions({ name: 'HistoryView' })
@@ -26,6 +33,18 @@ const router = useRouter()
 const ui = useUiStore()
 const config = useConfigStore()
 const store = useHistoryStore()
+const plugins = usePluginsStore()
+const { openPluginRecord } = usePluginRecordNavigation()
+
+const sourceLabel = computed(() => {
+  if (store.source === 'vod' || store.source === 'live' || store.source === 'cloud') {
+    return builtinSourceLabel(store.source)
+  }
+  const pluginId = pluginIdFromSourceKey(store.source)
+  const installed = plugins.installed.find((plugin) => plugin.id === pluginId)
+  const dev = plugins.dev.find((item) => item.pluginId === pluginId)
+  return installed?.name || dev?.name || '当前来源'
+})
 
 /** 浏览器预览模式：历史来自 mock + localStorage，需要明确标注 */
 const isDemo = api.demoMode
@@ -50,6 +69,7 @@ function onFilterChange(val: string) {
  * 兜底路由跳回首页（用户感知就是「点了没反应 / 跳首页」），这里提前提示并忽略；
  * 记录本身仍可通过右上角删除按钮清掉。 */
 function onPlay(item: HistoryItem) {
+  if (openPluginRecord(item.siteKey)) return
   const siteKey = (item.siteKey || '').trim()
   const id = (item.id || '').trim()
   if (!siteKey || !id) {
@@ -87,12 +107,12 @@ async function onRemove(item: HistoryItem) {
   }
 }
 
-/** 清空全部历史（ConfirmDialog 确认后执行） */
+/** 清空当前来源的历史（ConfirmDialog 确认后执行） */
 async function onClearConfirm() {
   try {
-    await store.clear()
+    await store.clear(store.source)
     clearOpen.value = false
-    ui.notify('已清空观看历史', 'success')
+    ui.notify(`已清空「${sourceLabel.value}」观看历史`, 'success')
   } catch (e) {
     ui.notify('清空失败：' + api.formatError(e), 'error')
   }
@@ -116,6 +136,7 @@ onMounted(() => {
   <PageScroll fill>
     <div class="page page--fill history-page">
     <PageHead class="list-toolbar" wrap>
+      <LibrarySourceSelect v-model="store.source" aria-label="历史来源" />
       <StatusTabs
         :model-value="store.filter"
         :items="FILTER_TABS"
@@ -130,12 +151,12 @@ onMounted(() => {
           保留：{{ store.retentionLabel }}
         </span>
         <span v-if="isDemo" class="demo-tag">本地演示数据</span>
-        <span class="muted total">共 {{ store.total }} 条</span>
+        <span class="muted total">共 {{ store.sourceTotal }} 条</span>
         <span class="page-toolbar__sep" aria-hidden="true" />
         <el-button
           circle
           type="danger"
-          :disabled="store.isEmpty || store.loading"
+          :disabled="!store.sourceItems.length || store.loading"
           aria-label="清空历史记录"
           @click="clearOpen = true"
         >
@@ -167,6 +188,15 @@ onMounted(() => {
     />
 
     <EmptyState
+      v-else-if="!store.sourceItems.length"
+      fill
+      title="当前来源下没有历史记录"
+      desc="切换来源，或去点播页观看后再回来。"
+      action-text="查看点播历史"
+      @action="store.setSource('vod')"
+    />
+
+    <EmptyState
       v-else-if="!store.filteredItems.length"
       fill
       title="当前筛选下没有记录"
@@ -194,8 +224,8 @@ onMounted(() => {
     <!-- 清空历史二次确认 -->
     <ConfirmDialog
       :open="clearOpen"
-      title="清空观看历史"
-      message="确认清空全部历史？此操作不可撤销"
+      :title="`清空${sourceLabel}历史`"
+      :message="`确认清空「${sourceLabel}」的全部历史记录？此操作不可撤销`"
       confirm-text="清空"
       cancel-text="取消"
       danger

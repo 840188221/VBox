@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
-pub const SDK_VERSION: &str = "1.1.1";
+pub const SDK_VERSION: &str = "1.2.0";
 
 const ROOT_NAME: &str = "extensions";
 const DATA_ROOT_NAME: &str = "extensions-data";
@@ -56,7 +56,7 @@ const REPO_TIMEOUT_SECS: u64 = 20;
 const MAX_REPO_SUMMARY_CHARS: usize = 300;
 const MAX_REPO_URL_CHARS: usize = 2048;
 
-const PERMISSIONS: &[&str] = &["net", "media", "player", "download", "filters", "storage", "auth", "files"];
+const PERMISSIONS: &[&str] = &["net", "media", "player", "download", "filters", "storage", "auth", "files", "library"];
 
 /// 明确不允许出现在插件包里的可执行文件 / 原生库 / 安装脚本后缀。
 const BLOCKED_EXTENSIONS: &[&str] = &[
@@ -4728,8 +4728,9 @@ mod tests {
 
     #[test]
     fn sdk_version_is_bumped_with_capabilities() {
-        assert_eq!(SDK_VERSION, "1.1.1");
+        assert_eq!(SDK_VERSION, "1.2.0");
         assert!(PERMISSIONS.contains(&"files"));
+        assert!(PERMISSIONS.contains(&"library"));
     }
 
     #[test]

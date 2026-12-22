@@ -11,10 +11,12 @@ import PageScroll from '@/components/PageScroll.vue'
 import HintBar from '@/components/HintBar.vue'
 import StatusTabs from '@/components/StatusTabs.vue'
 import PageHead from '@/components/PageHead.vue'
+import LibrarySourceSelect from '@/components/LibrarySourceSelect.vue'
 import FavoriteCard from './components/FavoriteCard.vue'
 import SkeletonGrid from '@/components/SkeletonGrid.vue'
 import { useFavoritesStore } from '@/store/favorites'
 import { useUiStore } from '@/store/ui'
+import { usePluginRecordNavigation } from '@/composables/usePluginRecordNavigation'
 import type { FavoriteFilter, FavoriteItem } from '@/types'
 
 defineOptions({ name: 'FavoritesView' })
@@ -22,6 +24,7 @@ defineOptions({ name: 'FavoritesView' })
 const router = useRouter()
 const ui = useUiStore()
 const store = useFavoritesStore()
+const { openPluginRecord } = usePluginRecordNavigation()
 
 /** 浏览器预览模式：收藏来自 mock + localStorage，需要明确标注 */
 const isDemo = api.demoMode
@@ -39,8 +42,9 @@ function onFilterChange(val: string) {
   }
 }
 
-/** 打开详情（路由参数需 encodeURIComponent） */
+/** 打开详情（插件记录跳到插件页面） */
 function onOpen(item: FavoriteItem) {
+  if (openPluginRecord(item.siteKey)) return
   void router.push({
     name: 'favorites-detail',
     params: { site: item.siteKey, id: item.vodId },
@@ -78,6 +82,7 @@ onMounted(() => {
   <PageScroll fill>
     <div class="page page--fill favorites-page">
     <PageHead class="list-toolbar" wrap>
+      <LibrarySourceSelect v-model="store.source" aria-label="收藏来源" />
       <StatusTabs
         :model-value="store.filter"
         :items="FILTER_TABS"
@@ -88,7 +93,7 @@ onMounted(() => {
       <template #tools>
       <div class="page-toolbar page-toolbar--meta">
         <span v-if="isDemo" class="demo-tag">本地演示数据</span>
-        <span class="muted total">共 {{ store.total }} 部</span>
+        <span class="muted total">共 {{ store.sourceTotal }} 部</span>
         <span class="page-toolbar__sep" aria-hidden="true" />
         <el-button
           circle
@@ -126,6 +131,17 @@ onMounted(() => {
       desc="在详情页点「收藏」，喜欢的影片会出现在这里。"
       action-text="去点播"
       @action="goVod"
+    >
+      <template #icon><SolarIcon name="star" :size="34" /></template>
+    </EmptyState>
+
+    <EmptyState
+      v-else-if="!store.sourceItems.length"
+      fill
+      title="当前来源下没有收藏"
+      desc="切换来源，或去点播页收藏喜欢的影片/短剧。"
+      action-text="查看点播收藏"
+      @action="store.setSource('vod')"
     >
       <template #icon><SolarIcon name="star" :size="34" /></template>
     </EmptyState>

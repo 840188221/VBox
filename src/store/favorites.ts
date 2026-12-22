@@ -1,13 +1,17 @@
 // 收藏状态（Pinia）：桌面端走 Rust SQLite 后端；浏览器预览走 mock + localStorage
 // 后端语义：按「站点 + 影片」唯一（同 key UPSERT），列表按 createdAt 倒序。
+// 来源筛选与时间筛选互相独立：source 选择内置来源或已安装插件。
 import { defineStore } from 'pinia'
 import * as api from '@/api'
 import type { FavoriteFilter, FavoriteItem } from '@/types'
 import { isWithinWeek } from '@/utils/format'
+import { matchesLibrarySource } from '@/utils/librarySource'
 
 export const useFavoritesStore = defineStore('favorites', {
   state: () => ({
     items: [] as FavoriteItem[],
+    /** 收藏来源：vod / live / cloud / plugin:<id> */
+    source: 'vod',
     /** 收藏筛选：全部 / 本周 / 更早（按 createdAt） */
     filter: 'all' as FavoriteFilter,
     loading: false,
@@ -16,18 +20,26 @@ export const useFavoritesStore = defineStore('favorites', {
   }),
 
   getters: {
-    /** 收藏总数 */
-    total(state): number {
-      return state.items.length
+    /** 当前来源下的收藏（createdAt 倒序） */
+    sourceItems(state): FavoriteItem[] {
+      return [...state.items]
+        .filter((item) => matchesLibrarySource(item.siteKey, state.source))
+        .sort((a, b) => b.createdAt - a.createdAt)
     },
-    /** 按筛选条件过滤后的收藏（createdAt 倒序） */
+    /** 当前来源 + 时间筛选后的收藏 */
     filteredItems(state): FavoriteItem[] {
-      const list = [...state.items].sort((a, b) => b.createdAt - a.createdAt)
+      const list = [...state.items]
+        .filter((item) => matchesLibrarySource(item.siteKey, state.source))
+        .sort((a, b) => b.createdAt - a.createdAt)
       if (state.filter === 'week') return list.filter((it) => isWithinWeek(it.createdAt))
       if (state.filter === 'earlier') return list.filter((it) => !isWithinWeek(it.createdAt))
       return list
     },
-    /** 是否为空（空态判定用） */
+    /** 当前来源下的收藏总数 */
+    sourceTotal(state): number {
+      return state.items.filter((item) => matchesLibrarySource(item.siteKey, state.source)).length
+    },
+    /** 是否为空（全部来源，空态判定用） */
     isEmpty(state): boolean {
       return state.items.length === 0
     },
@@ -41,6 +53,10 @@ export const useFavoritesStore = defineStore('favorites', {
   actions: {
     setFilter(filter: FavoriteFilter) {
       this.filter = filter
+    },
+
+    setSource(source: string) {
+      this.source = source
     },
 
     /** 拉取收藏列表（失败只记录错误，不抛，页面展示错误态） */

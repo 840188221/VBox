@@ -1,0 +1,41 @@
+// 收藏 / 历史 / 下载共用的「来源」定义与过滤规则。
+// 内置来源：点播 / 直播 / 云盘；插件记录使用 siteKey = plugin:<pluginId>。
+
+export type LibrarySourceKind = 'vod' | 'live' | 'cloud' | 'plugin'
+
+export interface LibrarySourceOption {
+  key: string
+  label: string
+  kind: LibrarySourceKind
+  pluginId?: string
+}
+
+export const LIBRARY_BUILTIN_SOURCES: LibrarySourceOption[] = [
+  { key: 'vod', label: '点播', kind: 'vod' },
+  { key: 'live', label: '直播', kind: 'live' },
+  { key: 'cloud', label: '云盘', kind: 'cloud' },
+]
+
+export function pluginSourceKey(pluginId: string): string {
+  return `plugin:${pluginId}`
+}
+
+export function pluginIdFromSourceKey(sourceKey: string): string {
+  return sourceKey.startsWith('plugin:') ? sourceKey.slice('plugin:'.length) : ''
+}
+
+export function sourceKeyForSiteKey(siteKey: string): string {
+  const value = (siteKey || '').trim()
+  if (value.startsWith('plugin:')) return value
+  if (value.startsWith('cloud:')) return 'cloud'
+  if (value.startsWith('live:')) return 'live'
+  return 'vod'
+}
+
+export function matchesLibrarySource(siteKey: string, sourceKey: string): boolean {
+  return sourceKeyForSiteKey(siteKey) === sourceKey
+}
+
+export function builtinSourceLabel(sourceKey: string): string {
+  return LIBRARY_BUILTIN_SOURCES.find((source) => source.key === sourceKey)?.label ?? '来源'
+}

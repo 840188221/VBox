@@ -187,7 +187,7 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-app-plugins"
         class="settings-cards"
       >
-        <div class="settings-card panel"><PluginManagerSection /></div>
+        <PluginManagerSection />
       </div>
 
       <!-- 外观：主题 / 亚克力 / 配色 -->

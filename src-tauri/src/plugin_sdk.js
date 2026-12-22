@@ -9,7 +9,7 @@
     pluginId: '',
     name: '',
     version: '',
-    sdkVersion: '1.1.1',
+    sdkVersion: '1.2.0',
     hostVersion: '',
     isDev: false,
     permissions: [],
@@ -45,6 +45,8 @@
     'download',
     'filters',
     'storage',
+    'history',
+    'favorites',
     'auth.login',
     'files.pick',
     'ui',
@@ -1364,6 +1366,40 @@
     },
   }
 
+  var history = {
+    record: function (item) {
+      return rpc('history.record', { item: item || {} })
+    },
+    list: function () {
+      return rpc('history.list', {}).then(function (result) {
+        return Array.isArray(result) ? result : []
+      })
+    },
+    remove: function (id) {
+      return rpc('history.remove', { id: String(id) }).then(function () {})
+    },
+    clear: function () {
+      return rpc('history.clear', {}).then(function () {})
+    },
+  }
+
+  var favorites = {
+    list: function () {
+      return rpc('favorites.list', {}).then(function (result) {
+        return Array.isArray(result) ? result : []
+      })
+    },
+    add: function (item) {
+      return rpc('favorites.add', { item: item || {} })
+    },
+    remove: function (id) {
+      return rpc('favorites.remove', { id: String(id) }).then(function () {})
+    },
+    check: function (id) {
+      return rpc('favorites.check', { id: String(id) }).then(Boolean)
+    },
+  }
+
   var auth = {
     /** 打开登录窗口，Promise  resolves { success: boolean }。Cookie 由宿主隔离保存，插件读不到明文。 */
     openLogin: function (options) {
@@ -1465,7 +1501,7 @@
     id: boot.pluginId || '',
     name: boot.name || '',
     version: boot.version || '',
-    sdkVersion: boot.sdkVersion || '1.1.1',
+    sdkVersion: boot.sdkVersion || '1.2.0',
     hostVersion: boot.hostVersion || '',
     isDev: Boolean(boot.isDev),
   })
@@ -1488,6 +1524,8 @@
       download: download,
       filters: filters,
       storage: storage,
+      history: history,
+      favorites: favorites,
       auth: auth,
       files: files,
       supports: supports,

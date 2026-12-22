@@ -795,9 +795,9 @@ export function historyUpsert(item: HistoryItem) {
 export function historyRemove(siteKey: string, id: string) {
   return invoke<HistoryItem[]>('history_remove', { siteKey, id })
 }
-// 清空全部历史，返回空列表
-export function historyClear() {
-  return invoke<HistoryItem[]>('history_clear')
+// 清空历史（可选按来源清空），返回剩余列表
+export function historyClear(source?: string) {
+  return invoke<HistoryItem[]>('history_clear', { source: source || null })
 }
 // 读取保留策略：retentionDays=0 永久，maxItems=0 不限
 export function historySettings() {

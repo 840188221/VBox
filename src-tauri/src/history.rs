@@ -248,8 +248,47 @@ impl HistoryStore {
 
     /// 清空全部历史，返回空列表。
     pub fn clear(&self) -> Result<Vec<HistoryItem>, String> {
+        self.clear_source(None)
+    }
+
+    /// 按来源清空历史：`None` 清空全部；`opts` 支持 `vod` / `live` / `cloud` / `plugin:<id>`。
+    pub fn clear_source(&self, source: Option<&str>) -> Result<Vec<HistoryItem>, String> {
+        let Some(source) = source.map(str::trim).filter(|value| !value.is_empty()) else {
+            return self.with_conn(|conn| {
+                conn.execute("DELETE FROM history", []).map_err(err_str)?;
+                prune(conn)?;
+                query_list(conn)
+            });
+        };
         self.with_conn(|conn| {
-            conn.execute("DELETE FROM history", []).map_err(err_str)?;
+            match source {
+                "vod" => {
+                    conn.execute(
+                        "DELETE FROM history
+                         WHERE site_key NOT LIKE 'plugin:%'
+                           AND site_key NOT LIKE 'cloud:%'
+                           AND site_key NOT LIKE 'live:%'",
+                        [],
+                    )
+                    .map_err(err_str)?;
+                }
+                "cloud" => {
+                    conn.execute("DELETE FROM history WHERE site_key LIKE 'cloud:%'", [])
+                        .map_err(err_str)?;
+                }
+                "live" => {
+                    conn.execute("DELETE FROM history WHERE site_key LIKE 'live:%'", [])
+                        .map_err(err_str)?;
+                }
+                value if value.starts_with("plugin:") => {
+                    conn.execute(
+                        "DELETE FROM history WHERE site_key = ?1",
+                        params![value],
+                    )
+                    .map_err(err_str)?;
+                }
+                _ => return Err(format!("未知的历史来源: {source}")),
+            }
             prune(conn)?;
             query_list(conn)
         })
@@ -329,8 +368,11 @@ pub fn history_remove(
 
 /// 清空全部观看历史。
 #[tauri::command]
-pub fn history_clear(store: tauri::State<'_, HistoryStore>) -> Result<Vec<HistoryItem>, String> {
-    store.clear()
+pub fn history_clear(
+    store: tauri::State<'_, HistoryStore>,
+    source: Option<String>,
+) -> Result<Vec<HistoryItem>, String> {
+    store.clear_source(source.as_deref())
 }
 
 /// 读取历史保留策略。
