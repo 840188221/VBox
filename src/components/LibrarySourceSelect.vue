@@ -74,7 +74,9 @@ onMounted(() => {
 <style scoped>
 .library-source-select {
   flex: none;
-  width: 132px;
+  width: max-content;
+  min-width: 132px;
+  max-width: 260px;
 }
 
 .library-source-select :deep(.el-select__wrapper) {
@@ -84,7 +86,7 @@ onMounted(() => {
   justify-content: center;
   height: 40px;
   min-height: 40px;
-  padding: 0 32px;
+  padding: 0 28px;
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--surface-card);
