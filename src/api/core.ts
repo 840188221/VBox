@@ -7,6 +7,7 @@ import type {
   AddResult,
   AppPluginOverview,
   AppPluginPreview,
+  AppPluginRepoOverview,
   ExtDevSessionInfo,
   ExtFilePickOptions,
   ExtNetResponse,
@@ -446,6 +447,21 @@ export function extDownload(url: string, sha256?: string) {
 /** 确认安装预览中的插件包 */
 export function extCommit(token: string) {
   return invoke<AppPluginOverview>('ext_commit', { token })
+}
+
+/** 读取官方与自定义插件仓库索引，并合并已安装版本与可更新状态 */
+export function extRepoRefresh() {
+  return invoke<AppPluginRepoOverview>('ext_repo_refresh')
+}
+
+/** 添加自定义插件仓库（HTTPS 索引地址或 GitHub 仓库地址） */
+export function extRepoAdd(url: string) {
+  return invoke<void>('ext_repo_add', { url })
+}
+
+/** 移除自定义插件仓库 */
+export function extRepoRemove(url: string) {
+  return invoke<void>('ext_repo_remove', { url })
 }
 
 /** 取消预览并清理临时文件 */

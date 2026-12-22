@@ -12,6 +12,7 @@ import type {
   AppPluginInfo,
   AppPluginOverview,
   AppPluginPreview,
+  AppPluginRepoOverview,
   ExtDevSessionInfo,
   ExtFilePickOptions,
   ExtNetResponse,
@@ -1032,6 +1033,63 @@ export function appPluginUninstall(id: string): Promise<AppPluginOverview> {
 
 export function appPluginOpenDir(): Promise<void> {
   return demoMode ? Promise.resolve() : core.extOpenDir()
+}
+
+/* ---------------- 插件仓库（列表与更新） ---------------- */
+
+function demoAppPluginRepoOverview(): AppPluginRepoOverview {
+  const installed = demoAppPluginOverview().plugins[0]
+  const latest = {
+    version: '1.0.0',
+    sdk: '^1.1.0',
+    download: 'https://example.com/demo/vbox-hello-1.0.0.vboxpkg',
+    sha256: '0'.repeat(64),
+    size: 24800,
+    publishedAt: null,
+    permissions: [...DEMO_APP_PLUGIN.permissions],
+    net: [...DEMO_APP_PLUGIN.net],
+  }
+  return {
+    repos: [
+      {
+        url: 'https://raw.githubusercontent.com/q310550690/VBox-plugins/main/catalog/index.json',
+        official: true,
+        error: null,
+        plugins: [
+          {
+            id: DEMO_APP_PLUGIN.id,
+            name: DEMO_APP_PLUGIN.name,
+            summary: DEMO_APP_PLUGIN.description,
+            icon: null,
+            homepage: null,
+            versions: [latest],
+            latest,
+            installedVersion: installed?.version ?? null,
+            updateAvailable: false,
+            source: 'https://raw.githubusercontent.com/q310550690/VBox-plugins/main/catalog/index.json',
+            official: true,
+          },
+        ],
+      },
+    ],
+  }
+}
+
+/** 读取官方与自定义插件仓库索引（浏览器预览为示例数据） */
+export function appPluginRepoRefresh(): Promise<AppPluginRepoOverview> {
+  return demoMode ? Promise.resolve(demoAppPluginRepoOverview()) : core.extRepoRefresh()
+}
+
+/** 添加自定义插件仓库索引地址（HTTPS 或 GitHub 仓库地址） */
+export function appPluginRepoAdd(url: string): Promise<void> {
+  if (demoMode) return Promise.resolve()
+  return core.extRepoAdd(url)
+}
+
+/** 移除自定义插件仓库 */
+export function appPluginRepoRemove(url: string): Promise<void> {
+  if (demoMode) return Promise.resolve()
+  return core.extRepoRemove(url)
 }
 
 /* ---------------- 应用插件运行时 / 开发模式 ---------------- */
