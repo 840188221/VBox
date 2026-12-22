@@ -5,12 +5,13 @@
      - 展开 / 折叠由标题栏最左侧按钮控制（ui.sidebarCollapsed），折叠时还原为 64px 图标栏 -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import SolarIcon from '@/components/SolarIcon.vue'
 import { solarIcons, type SolarIconName } from '@/icons/solar'
 import { navTarget } from '@/router/navMemory'
 import ThemeToggle from './ThemeToggle.vue'
 import { useUiStore } from '@/store/ui'
+import { formatError, isTauri, pluginWindowOpen } from '@/api'
 import { appVersion, updatesSupported } from '@/api/update'
 import { useUpdateStore } from '@/store/update'
 import { usePluginsStore } from '@/store/plugins'
@@ -34,6 +35,7 @@ interface NavGroup {
 
 const ui = useUiStore()
 const route = useRoute()
+const router = useRouter()
 const plugins = usePluginsStore()
 
 /** 展开 / 折叠由 store 统一管理（标题栏按钮切换，窗口 < 960px 自动折叠） */
@@ -144,6 +146,20 @@ function isActive(nav: string, item?: NavItem): boolean {
 function targetFor(nav: string, fallback: string): string {
   return isActive(nav) ? fallback : navTarget(nav, fallback)
 }
+
+/** 在独立 Tauri 窗口中打开插件；浏览器预览退回当前窗口路由 */
+async function openPluginWindow(item: NavItem): Promise<void> {
+  if (!item.pluginKey) return
+  if (!isTauri) {
+    void router.push(item.to)
+    return
+  }
+  try {
+    await pluginWindowOpen(item.pluginKey, item.page ?? '', item.label)
+  } catch (error) {
+    ui.notify(`打开独立窗口失败：${formatError(error)}`, 'error')
+  }
+}
 </script>
 
 <template>
@@ -160,24 +176,39 @@ function targetFor(nav: string, fallback: string): string {
           class="nav-group"
         >
           <p class="nav-group-title">{{ group.title }}</p>
-          <RouterLink
-          v-for="item in group.items"
-          :key="item.nav"
-          class="nav-item"
-          :class="{ 'is-active': isActive(item.nav, item) }"
-          :to="item.pluginKey ? item.to : targetFor(item.nav, item.to)"
-          :aria-label="item.label"
-          :aria-current="isActive(item.nav, item) ? 'page' : undefined"
-          :title="item.label"
-        >
-            <SolarIcon
-              class="nav-icon"
-              :size="18"
-              :name="item.icon"
-              :weight="isActive(item.nav, item) ? 'line-duotone' : 'linear'"
-            />
-            <span class="nav-label">{{ item.label }}</span>
-          </RouterLink>
+          <div
+            v-for="item in group.items"
+            :key="item.nav"
+            class="nav-item-wrap"
+            :class="{ 'has-popout': !!item.pluginKey }"
+          >
+            <RouterLink
+              class="nav-item"
+              :class="{ 'is-active': isActive(item.nav, item) }"
+              :to="item.pluginKey ? item.to : targetFor(item.nav, item.to)"
+              :aria-label="item.label"
+              :aria-current="isActive(item.nav, item) ? 'page' : undefined"
+              :title="item.label"
+            >
+              <SolarIcon
+                class="nav-icon"
+                :size="18"
+                :name="item.icon"
+                :weight="isActive(item.nav, item) ? 'line-duotone' : 'linear'"
+              />
+              <span class="nav-label">{{ item.label }}</span>
+            </RouterLink>
+            <button
+              v-if="item.pluginKey"
+              type="button"
+              class="nav-popout"
+              :aria-label="`在独立窗口打开 ${item.label}`"
+              :title="`在独立窗口打开 ${item.label}`"
+              @click.prevent.stop="openPluginWindow(item)"
+            >
+              <SolarIcon name="pip" :size="15" />
+            </button>
+          </div>
         </section>
       </nav>
 
@@ -336,6 +367,62 @@ function targetFor(nav: string, fallback: string): string {
   font-weight: 500;
   letter-spacing: 0.04em;
   color: var(--text-muted);
+}
+
+.nav-item-wrap {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.nav-item-wrap > .nav-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar:not(.is-collapsed) .nav-item-wrap.has-popout .nav-item {
+  padding-right: 32px;
+}
+
+.nav-item-wrap:hover .nav-item {
+  background: var(--surface-2);
+  color: var(--text-strong);
+}
+
+.nav-popout {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition:
+    opacity 0.15s var(--ease),
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.nav-item-wrap:hover .nav-popout,
+.nav-item-wrap:focus-within .nav-popout {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.nav-popout:hover {
+  background: var(--surface-3);
+  color: var(--accent);
 }
 
 .nav-item {
@@ -497,6 +584,14 @@ function targetFor(nav: string, fallback: string): string {
   height: 40px;
   padding: 0;
   border-radius: 10px;
+}
+
+.is-collapsed .nav-item-wrap {
+  width: 40px;
+}
+
+.is-collapsed .nav-popout {
+  display: none;
 }
 
 .is-collapsed .bottom {

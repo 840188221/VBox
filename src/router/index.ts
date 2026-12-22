@@ -47,6 +47,7 @@ const LogWindowView = () => import('@/views/log-window/index.vue')
 const PlayerWindowView = () => import('@/views/player-window/index.vue')
 const SettingsView = () => import('@/views/settings/index.vue')
 const PluginView = () => import('@/views/plugin/index.vue')
+const PluginWindowView = () => import('@/views/plugin-window/index.vue')
 
 const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/vod' },
@@ -187,6 +188,13 @@ const routes: RouteRecordRaw[] = [
     name: 'plugin',
     component: PluginView,
     meta: { title: '插件', nav: 'plugin' },
+  },
+  // 插件独立窗口（由侧栏弹窗按钮通过 Tauri 创建，不套主布局）
+  {
+    path: '/plugin-window/:key/:page?',
+    name: 'plugin-window',
+    component: PluginWindowView,
+    meta: { title: '插件窗口' },
   },
   {
     path: '/settings',

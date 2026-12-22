@@ -1429,6 +1429,8 @@ pub enum DirectStreamSource {
 
 pub struct ExtRuntime {
     sessions: Mutex<HashMap<String, RuntimeSession>>,
+    /// 会话 id -> 创建该会话的窗口 label（主窗口 / 插件独立窗口），窗口销毁时按此清理。
+    session_owners: Mutex<HashMap<String, String>>,
     dev: Mutex<HashMap<String, DevPlugin>>,
     dev_host_base: Mutex<Option<String>>,
     storage_lock: Mutex<()>,
@@ -1445,6 +1447,7 @@ impl ExtRuntime {
     pub fn new() -> Self {
         Self {
             sessions: Mutex::new(HashMap::new()),
+            session_owners: Mutex::new(HashMap::new()),
             dev: Mutex::new(HashMap::new()),
             dev_host_base: Mutex::new(None),
             storage_lock: Mutex::new(()),
@@ -1527,8 +1530,9 @@ impl ExtRuntime {
         };
         let info = session.info();
         {
+            // 同一插件可同时在主窗口与独立插件窗口运行：每个页面各自持有独立会话，
+            // 关闭页面时由 ext_session_close 清理，不再用新会话顶掉旧会话。
             let mut sessions = lock(&self.sessions);
-            sessions.retain(|_, existing| existing.key != key);
             sessions.insert(session_id, session);
         }
         Ok(info)
@@ -1573,7 +1577,29 @@ impl ExtRuntime {
             .request_header(&parsed, session.manifest.cookie_bridge()))
     }
 
+    pub fn set_session_owner(&self, session_id: &str, owner: &str) {
+        lock(&self.session_owners).insert(session_id.to_string(), owner.to_string());
+    }
+
+    /// 窗口销毁时清理该窗口创建的全部插件会话（独立插件窗口关闭 / 缩回）。
+    pub fn close_window_sessions(&self, owner: &str) {
+        let ids: Vec<String> = {
+            let mut owners = lock(&self.session_owners);
+            let ids = owners
+                .iter()
+                .filter(|(_, value)| value.as_str() == owner)
+                .map(|(id, _)| id.clone())
+                .collect();
+            owners.retain(|_, value| value.as_str() != owner);
+            ids
+        };
+        for id in ids {
+            self.close_session(&id);
+        }
+    }
+
     pub fn close_session(&self, session_id: &str) {
+        lock(&self.session_owners).remove(session_id);
         lock(&self.sessions).remove(session_id);
         // 会话关闭时把它签发的流令牌一并清理，避免残留令牌被复用；
         // 对应 HlsProxy 会话的关闭在 ExtStore::stream_release / 命令层处理。
@@ -2764,6 +2790,20 @@ impl ExtStore {
         Ok(())
     }
 
+    pub fn open_session_for_window(
+        &self,
+        key: &str,
+        owner: &str,
+    ) -> Result<ExtSessionInfo, String> {
+        let info = self.open_session(key)?;
+        self.runtime.set_session_owner(&info.session_id, owner);
+        Ok(info)
+    }
+
+    pub fn close_window_sessions(&self, owner: &str) {
+        self.runtime.close_window_sessions(owner);
+    }
+
     pub fn open_session(&self, key: &str) -> Result<ExtSessionInfo, String> {
         if Self::safe_mode() {
             return Err(
@@ -3234,9 +3274,10 @@ pub fn ext_open_dir(app: AppHandle, store: State<'_, ExtStore>) -> Result<(), St
 #[tauri::command]
 pub fn ext_session_open(
     store: State<'_, ExtStore>,
+    window: tauri::WebviewWindow,
     key: String,
 ) -> Result<ExtSessionInfo, String> {
-    store.open_session(&key)
+    store.open_session_for_window(&key, window.label())
 }
 
 #[tauri::command]

@@ -97,10 +97,11 @@ pub(crate) struct SourceInfo {
 }
 
 /// 槽位对应的渲染目标标签。
-fn slot_label(slot: SlotId) -> &'static str {
+/// Stage 固定为独立播放器窗口；Inline 跟随最近发起播放的主窗口或插件独立窗口。
+fn slot_label(hub: &PlayerHub, slot: SlotId) -> String {
     match slot {
-        SlotId::Inline => "main",
-        SlotId::Stage => PLAYER_WINDOW_LABEL,
+        SlotId::Inline => hub.inline_label(),
+        SlotId::Stage => PLAYER_WINDOW_LABEL.to_string(),
     }
 }
 
@@ -147,6 +148,7 @@ pub struct PlayerHub {
     saved_hls_sessions: Mutex<std::collections::HashSet<String>>,
     /// 当前渲染目标窗口："main"（主窗口挖洞）或 "player-window"（独立播放器窗口）
     target: Mutex<String>,
+    inline_label: Mutex<String>,
     /// 当前 mpv 实例创建时绑定的渲染目标窗口；切换窗口时需要重建实例
     created_target: Mutex<Option<String>>,
     /// 独立播放器窗口的待播请求（窗口前端加载后取走）
@@ -181,6 +183,7 @@ impl Default for PlayerHub {
             autosave: Mutex::new(None),
             saved_hls_sessions: Mutex::new(std::collections::HashSet::new()),
             target: Mutex::new("main".to_string()),
+            inline_label: Mutex::new("main".to_string()),
             created_target: Mutex::new(None),
             window_pending: Mutex::new(None),
             window_build_lock: Mutex::new(()),
@@ -264,6 +267,30 @@ impl PlayerHub {
         }
     }
 
+    fn inline_label(&self) -> String {
+        self.inline_label
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn set_inline_label(&self, label: &str) {
+        if let Ok(mut guard) = self.inline_label.lock() {
+            *guard = label.to_string();
+        }
+    }
+
+    /// 把某个窗口绑定为当前的 Inline 宿主（主窗口或插件独立窗口）。
+    fn bind_inline_window(&self, label: &str) {
+        if label == PLAYER_WINDOW_LABEL {
+            return;
+        }
+        self.set_inline_label(label);
+        if self.target_label() != PLAYER_WINDOW_LABEL {
+            self.set_target_label(label);
+        }
+    }
+
     /// 当前 mpv 实例绑定的渲染目标（None = 尚未创建）。
     fn created_target(&self) -> Option<String> {
         self.created_target
@@ -314,11 +341,11 @@ impl PlayerHub {
 
     /// 某个宿主槽位当前是否有会话（active 或挂起）。
     fn slot_player(&self, slot: SlotId) -> Option<Arc<Player>> {
-        let label = slot_label(slot);
-        if self.created_target().as_deref() == Some(label) {
+        let label = slot_label(self, slot);
+        if self.created_target().as_deref() == Some(label.as_str()) {
             self.player()
         } else {
-            self.peek_parked(label)
+            self.peek_parked(&label)
         }
     }
 
@@ -338,13 +365,17 @@ impl PlayerHub {
     ///
     /// 返回 None 表示该槽位没有可用会话（调用方应先 `ensure_slot_player`）。
     fn activate_slot(&self, slot: SlotId) -> Option<Arc<Player>> {
-        let label = slot_label(slot);
-        if self.created_target().as_deref() == Some(label) {
+        let label = slot_label(self, slot);
+        if self.created_target().as_deref() == Some(label.as_str()) {
             return self.player();
         }
-        let player = self.take_parked(label)?;
+        let player = self.take_parked(&label)?;
+        if let Some(active) = self.player() {
+            let _ = active.pause();
+            let _ = active.set_mute(true);
+        }
         self.park_active();
-        self.set_target_label(label);
+        self.set_target_label(&label);
         let _ = player.set_mute(false);
         self.set_player(Arc::clone(&player));
         Some(player)
@@ -451,7 +482,7 @@ impl PlayerHub {
             // 视频宽高比 / 首帧就绪后重排一次视频布局：首帧前还不知道 aspect，
             // 只能用 margin 兜底；拿到真实 aspect 后才用 zoom/pan 保持洞尺寸不缩放。
             #[cfg(not(target_os = "macos"))]
-            if label == "main"
+            if label != PLAYER_WINDOW_LABEL
                 && state.video_ready
                 && state.width > 0
                 && state.height > 0
@@ -720,11 +751,12 @@ fn apply_margins_by_ratio(
     fit: vbox_video::rect::FitMode,
 ) {
     // 独立播放器窗口：视频铺满整个窗口，不需要挖洞留边。
-    if label != "main" {
+    // 主窗口 / 插件独立窗口：按各自窗口尺寸 + 洞矩形裁切。
+    if label == PLAYER_WINDOW_LABEL {
         player.reset_video_layout();
         return;
     }
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(label) else {
         return;
     };
     let Ok(size) = window.inner_size() else {
@@ -927,13 +959,13 @@ async fn ensure_slot_player(app: &AppHandle, slot: SlotId) -> Result<Arc<Player>
     if let Some(player) = hub.slot_player(slot) {
         return Ok(player);
     }
-    let label = slot_label(slot);
-    let hwnd = render_handle_for(app, label)?;
+    let label = slot_label(&hub, slot);
+    let hwnd = render_handle_for(app, &label)?;
     let prefs = app
         .try_state::<crate::player_prefs::PlayerPrefsStore>()
         .map(|store| store.load())
         .unwrap_or_default();
-    let callback = hub.state_callback(app.clone(), label.to_string());
+    let callback = hub.state_callback(app.clone(), label.clone());
     let init_options = PlayerOptions {
         hwdec: prefs.hwdec.clone(),
         volume: prefs.volume,
@@ -950,10 +982,10 @@ async fn ensure_slot_player(app: &AppHandle, slot: SlotId) -> Result<Arc<Player>
     .map_err(|e| format!("创建播放器任务失败: {e}"))?
     .map_err(|e| e.to_string())?;
     let player = Arc::new(created);
-    configure_player(app, &player, label, &prefs);
+    configure_player(app, &player, &label, &prefs);
     #[cfg(target_os = "macos")]
     if player.wants_hosted_window() {
-        let label_for_drop = label.to_string();
+        let label_for_drop = label.clone();
         player.set_embedded_cleanup(move || {
             crate::macos_video::release_host(&label_for_drop);
         });
@@ -972,12 +1004,12 @@ async fn ensure_slot_player(app: &AppHandle, slot: SlotId) -> Result<Arc<Player>
         return Ok(hub.slot_player(slot).expect("checked above"));
     }
     if hub.created_target().is_none() && hub.player().is_none() {
-        hub.set_target_label(label);
+        hub.set_target_label(&label);
         hub.set_player(Arc::clone(&player));
-    } else if hub.created_target().as_deref() == Some(label) {
+    } else if hub.created_target().as_deref() == Some(label.as_str()) {
         hub.set_player(Arc::clone(&player));
     } else {
-        hub.park_player(Arc::clone(&player), label.to_string())
+        hub.park_player(Arc::clone(&player), label.clone())
             .map_err(|_| "目标槽位已存在会话".to_string())?;
     }
     Ok(player)
@@ -1005,7 +1037,7 @@ impl HandoffSessions for LiveSessions<'_> {
         let player = self
             .hub
             .slot_player(slot)
-            .ok_or_else(|| format!("{} 会话不存在", slot_label(slot)))?;
+            .ok_or_else(|| format!("{} 会话不存在", slot_label(self.hub, slot)))?;
         // 同一媒体只 seek，避免 HLS 重新 loadfile 多等 1–2 秒。
         let same = !media.is_empty() && player.snapshot().url == media;
         if same {
@@ -1216,7 +1248,7 @@ pub async fn player_open(
                 }
             };
             hub.activate_slot(target_slot);
-            configure_player(&app, &player, slot_label(target_slot), &prefs);
+            configure_player(&app, &player, &slot_label(&hub, target_slot), &prefs);
             crate::plugins::migrate_bundled_enhance(&app, &prefs.enhance);
             if let Err(err) = load_and_play(&player, &media, start, prefs.volume, prefs.rate).await
             {
@@ -1256,7 +1288,7 @@ pub async fn player_open(
             if !has_source {
                 // 冷启动：没有可预滚的源会话，直接打开目标。
                 hub.activate_slot(to);
-                configure_player(&app, &target_player, slot_label(to), &prefs);
+                configure_player(&app, &target_player, &slot_label(&hub, to), &prefs);
                 crate::plugins::migrate_bundled_enhance(&app, &prefs.enhance);
                 if let Err(err) =
                     load_and_play(&target_player, &media, start, prefs.volume, prefs.rate).await
@@ -1304,7 +1336,7 @@ pub async fn player_open(
             match outcome {
                 HandoffOutcome::Committed => {
                     hub.activate_slot(to);
-                    configure_player(&app, &target_player, slot_label(to), &prefs);
+                    configure_player(&app, &target_player, &slot_label(&hub, to), &prefs);
                     let _ = target_player.set_rate(prefs.rate);
                     // 交接时源会话音量优先（用户刚调过），再回落到设置值。
                     let volume = plan.volume;
@@ -1529,6 +1561,7 @@ pub async fn player_window_open(
     // 现在把实例生命周期交给 player_open：它发现 created_target 与目标窗口一致时会复用实例，
     // 只用 loadfile 换集；真正需要重建时才在那边销毁。
     hub.set_target_label(PLAYER_WINDOW_LABEL);
+    hub.set_inline_label("main");
     // 串行化「检查窗口是否存在 → 创建 OS 窗口」整段：并发调用时前一个还在创建，
     // 后一个的 get_webview_window 仍返回 None，会绕过重复 label 检查再建一个同
     // label 窗口（成孤儿窗）。锁覆盖到本函数结束，后到者进入时窗口已存在。
@@ -1662,6 +1695,7 @@ pub async fn player_window_close(app: AppHandle) -> Result<(), String> {
     remember_volume(&app);
     let hub = app.state::<PlayerHub>();
     let _guard = hub.handoff_lock.lock().await;
+    hub.set_inline_label("main");
     let position = hub.snapshot().position_sec;
     let decision = hub.orchestrator().request(HostTarget::Inline);
 
@@ -2713,6 +2747,46 @@ pub async fn player_prefetch_media(
             crate::logs::push("warn", message.clone());
             Err(message)
         }
+    }
+}
+
+/// 把发起播放命令的调用窗口绑定为当前 Inline 渲染目标。
+/// 主窗口 → `main`；插件独立窗口 → 该插件的 `plugin-window-*`；播放器窗口不参与。
+#[tauri::command]
+pub fn player_bind_window(app: AppHandle, window: tauri::WebviewWindow) {
+    let label = window.label().to_string();
+    let hub = app.state::<PlayerHub>();
+    hub.bind_inline_window(&label);
+}
+
+/// 插件独立窗口销毁时释放绑定到该窗口的播放器 / 挂起实例并重置目标。
+pub(crate) fn release_window_player(app: &AppHandle, label: &str) {
+    if label == "main" || label == PLAYER_WINDOW_LABEL {
+        return;
+    }
+    let hub = app.state::<PlayerHub>();
+    let mut was_active = false;
+    if hub.created_target().as_deref() == Some(label) {
+        if let Some(player) = hub.take_player() {
+            release_player_async(player);
+        }
+        was_active = true;
+    }
+    if let Some(player) = hub.take_parked(label) {
+        release_player_async(player);
+    }
+    if hub.inline_label() == label {
+        hub.set_inline_label("main");
+    }
+    if hub.target_label() == label {
+        hub.set_target_label("main");
+    }
+    if was_active {
+        if let Some(id) = hub.take_hls_session() {
+            finalize_hls_session(app, id);
+        }
+        let _ = hub.take_autosave();
+        hub.apply_state(app, PlayerSnapshot::default());
     }
 }
 

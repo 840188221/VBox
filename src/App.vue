@@ -16,7 +16,10 @@ const updates = useUpdateStore()
 
 /** 独立窗口（日志 / 播放器）：不套主布局（无侧栏 / 标题栏） */
 const standalone = computed(
-  () => route.name === 'log-window' || route.name === 'player-window',
+  () =>
+    route.name === 'log-window' ||
+    route.name === 'player-window' ||
+    route.name === 'plugin-window',
 )
 
 const MEDIA_EXT = new Set([
@@ -45,6 +48,7 @@ function handleDrop(paths: string[]) {
 }
 
 let unlistenDrop: (() => void) | undefined
+let unlistenPluginRetract: (() => void) | undefined
 
 /**
  * 启动后接管更新：先读本地已下载缓存（有就立即提示安装），
@@ -58,6 +62,26 @@ function scheduleUpdateCheck() {
 
 onMounted(async () => {
   ui.init()
+  if (isTauri) {
+    void (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event')
+        unlistenPluginRetract = await listen<{ key?: string; page?: string }>(
+          'plugin-window-retract',
+          (event) => {
+            const key = event.payload?.key
+            if (!key) return
+            void router.push({
+              name: 'plugin',
+              params: { key, page: event.payload?.page || '' },
+            })
+          },
+        )
+      } catch {
+        // 事件总线不可用：忽略
+      }
+    })()
+  }
   await config.init()
   // 后台预热 JVM 宿主：把 10–15s 的宿主冷启动藏到导航之前，第一次搜索直接见效（失败静默）
   void jvmPrewarm()
@@ -79,6 +103,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unlistenDrop?.()
+  unlistenPluginRetract?.()
 })
 </script>
 
