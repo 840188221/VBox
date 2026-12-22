@@ -272,6 +272,8 @@ interface VBoxUi {
    * .vbox-segmented / .vbox-segmented__item / .vbox-btn / .vbox-btn--circle /
    * .vbox-icon-btn--soft / .vbox-sr-only / .vbox-input-wrap /
    * .vbox-notice / .vbox-empty / .vbox-stat-grid / .vbox-page-header /
+   * .vbox-search-page / .vbox-search-top / .vbox-search-bar / .vbox-search-history /
+   * .vbox-search-hot / .vbox-search-hot-tag / .vbox-search-results /
    * .vbox-poster-grid / .vbox-poster-skeleton /
    * .vbox-poster-card、__cover、__img、__fallback、__badge、__actions、__action、
    * __progress、__progress-fill、__meta、__title、__line、__line--desc。
