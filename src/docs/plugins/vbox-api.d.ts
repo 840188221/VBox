@@ -916,6 +916,12 @@ interface VBoxAuthLoginOptions {
   readyCookie?: string
   /** 等待登录的超时秒数，默认 180（范围 30–900） */
   timeoutSecs?: number
+  /** 登录窗口宽度（像素，默认 520，范围 360–1920） */
+  windowWidth?: number
+  /** 登录窗口高度（像素，默认 720，范围 480–1200） */
+  windowHeight?: number
+  /** 可选：页面加载后自动点击文字匹配的登录入口（如「登录」），直接展示扫码/验证码登录弹窗 */
+  autoClickText?: string
 }
 
 interface VBoxAuthLoginResult {
