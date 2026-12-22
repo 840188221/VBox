@@ -189,6 +189,17 @@
   color: var(--text-on-accent);
 }
 
+.vbox-btn--danger {
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface-card));
+  color: color-mix(in srgb, var(--danger) 78%, var(--text));
+  font-weight: 600;
+}
+
+.vbox-btn--danger:hover {
+  background: color-mix(in srgb, var(--danger) 22%, var(--surface-card));
+  color: color-mix(in srgb, var(--danger) 86%, var(--text));
+}
+
 .vbox-btn--quiet {
   background: transparent;
   color: var(--text-regular);
@@ -538,7 +549,6 @@
 .vbox-segmented--wrap {
   flex-wrap: wrap;
   max-width: 100%;
-  border-radius: var(--radius-lg);
 }
 
 .vbox-segmented--wrap .vbox-segmented__item {
