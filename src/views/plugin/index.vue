@@ -2741,7 +2741,6 @@ let devChangedUnlisten: (() => void) | null = null
 let pluginWindowOpenedUnlisten: (() => void) | null = null
 
 onMounted(() => {
-  document.documentElement.classList.add('plugin-page-active')
   window.addEventListener('message', onMessage)
   window.addEventListener('resize', onPluginWindowResize)
   document.addEventListener('fullscreenchange', onFullscreenChange)
@@ -2793,7 +2792,6 @@ onBeforeUnmount(() => {
   void stopPluginPlayback(false)
   closeCurrentSession()
   document.documentElement.classList.remove('player-shell-solid')
-  document.documentElement.classList.remove('plugin-page-active')
 })
 
 watch(iframeEl, (el, prev) => {

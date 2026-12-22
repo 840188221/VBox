@@ -16,10 +16,6 @@ html[data-player-fullscreen] .app-content {
   border-radius: 0 !important;
 }
 
-html.plugin-page-active .app-content {
-  border-radius: 0 !important;
-}
-
 html[data-player-fullscreen] .page-scroll .el-scrollbar__bar {
   display: none !important;
 }
