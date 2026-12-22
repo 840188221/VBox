@@ -87,7 +87,7 @@ $pthLines = @($zipName, '.', 'Lib\site-packages', 'import site')
 [System.IO.File]::WriteAllLines($pth.FullName, $pthLines, [System.Text.UTF8Encoding]::new($false))
 
 # get-pip（固定哈希；get-pip 更新后需同步这里）
-$getPipSha = '356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98'
+$getPipSha = '5e94c07a6edd97b0253953e677990add4f01a9ae5a56ee3ff00fbfa17156985f'
 $getPip = Join-Path $cache 'get-pip.py'
 $needPip = -not (Test-Path $getPip)
 if (-not $needPip -and ((Get-Sha256Hex $getPip) -ne $getPipSha)) {
