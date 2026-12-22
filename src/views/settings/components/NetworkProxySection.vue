@@ -34,7 +34,7 @@ const PROXY_MODES: { value: NetworkMode; label: string; desc: string }[] = [
 ]
 
 const prefs = ref<NetworkPrefs>({
-  mode: 'system',
+  mode: 'direct',
   customProxy: '',
   githubProxy: true,
   githubMirror: 'gh-proxy',
@@ -43,7 +43,7 @@ const prefs = ref<NetworkPrefs>({
   githubMirrors: [],
 })
 /** 当前出网模式选择（选择「自定义」但尚未填写地址时可能暂时不同于已保存值） */
-const selectedMode = ref<NetworkMode>('system')
+const selectedMode = ref<NetworkMode>('direct')
 const customProxy = ref('')
 /** GitHub 国内代理独立开关 / 线路 / 测速结果 */
 const githubProxy = ref(true)

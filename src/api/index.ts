@@ -460,7 +460,7 @@ function demoMirrorId(id: unknown): string {
 function readDemoNetworkState(): DemoNetworkState {
   try {
     const raw = localStorage.getItem(DEMO_NETWORK_PREFS_KEY)
-    if (!raw) return { mode: 'system', customProxy: '', githubProxy: true, githubMirror: DEMO_DEFAULT_MIRROR }
+    if (!raw) return { mode: 'direct', customProxy: '', githubProxy: true, githubMirror: DEMO_DEFAULT_MIRROR }
     const data = JSON.parse(raw) as {
       mode?: string
       customProxy?: string
@@ -478,7 +478,7 @@ function readDemoNetworkState(): DemoNetworkState {
     }
     const mode = DEMO_NETWORK_MODES.includes(data.mode as NetworkMode)
       ? (data.mode as NetworkMode)
-      : 'system'
+      : 'direct'
     return {
       mode,
       customProxy: typeof data.customProxy === 'string' ? data.customProxy : '',
@@ -486,7 +486,7 @@ function readDemoNetworkState(): DemoNetworkState {
       githubMirror: demoMirrorId(data.githubMirror),
     }
   } catch {
-    return { mode: 'system', customProxy: '', githubProxy: true, githubMirror: DEMO_DEFAULT_MIRROR }
+    return { mode: 'direct', customProxy: '', githubProxy: true, githubMirror: DEMO_DEFAULT_MIRROR }
   }
 }
 

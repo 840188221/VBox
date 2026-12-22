@@ -2734,6 +2734,8 @@ pub async fn player_pick_subtitle() -> Option<String> {
 static PREFETCH_INFLIGHT: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashSet<String>>,
 > = std::sync::OnceLock::new();
+/// 全局串行化预加载下载：最多一路后台预热在跑，避免多集并发抢带宽拖慢当前集打开。
+static PREFETCH_GATE: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
 
 /// 预加载一集 CENC 加密媒体：后台下载并解密到共享缓存。
 /// 下次真实播放同一地址 + 解密密钥时直接命中缓存，不再重新下载。
@@ -2774,6 +2776,8 @@ pub async fn player_prefetch_media(
     let url_task = url.clone();
     let key_task = raw_key.to_string();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let gate = PREFETCH_GATE.get_or_init(|| std::sync::Mutex::new(()));
+        let _gate = gate.lock().unwrap_or_else(|e| e.into_inner());
         prepare_cenc_media(&app_task, &url_task, &headers_vec, &key_task)
     })
     .await;
