@@ -187,10 +187,10 @@ pub fn fetch_by_title(title: &str) -> Result<Vec<DanmakuItem>> {
 /* ---------------- 内部实现 ---------------- */
 
 fn bili_client() -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent(UA)
-        .build()?)
+        .user_agent(UA);
+    Ok(crate::net::apply_network(builder).build()?)
 }
 
 fn bili_cid(client: &reqwest::blocking::Client, id: &BiliVideoId) -> Result<i64> {

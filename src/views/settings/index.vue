@@ -12,6 +12,7 @@ import CloudSearchSection from './components/CloudSearchSection.vue'
 import DownloadSection from './components/DownloadSection.vue'
 import HistorySection from './components/HistorySection.vue'
 import LogsSection from './components/LogsSection.vue'
+import NetworkProxySection from './components/NetworkProxySection.vue'
 import NetworkSection from './components/NetworkSection.vue'
 import PlaybackCacheSection from './components/PlaybackCacheSection.vue'
 import PlaybackSection from './components/PlaybackSection.vue'
@@ -207,6 +208,7 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-network"
         class="settings-cards"
       >
+        <div class="settings-card vbox-panel"><NetworkProxySection /></div>
         <div class="settings-card vbox-panel"><NetworkSection /></div>
         <div class="settings-card vbox-panel"><LogsSection /></div>
       </div>

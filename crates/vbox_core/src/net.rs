@@ -1,51 +1,275 @@
-//! 系统代理探测。
+//! 网络代理配置（全局出网模式）与 GitHub 国内镜像重写。
 //!
-//! 桌面端用户的网络环境经常需要代理才能访问 Telegram / GitHub 等站点；VBox 的
-//! 出网请求（订阅、云盘搜索、解析）统一走 [`crate::http`] 或云盘源的独立
-//! client，这里把「系统代理」探测集中到一处：
+//! 出网模式（三选一）：
+//! - `system`：跟随系统 / 环境变量代理（Windows 读取 `Internet Settings`）；
+//! - `direct`：全部直连，忽略系统 / 环境变量代理；
+//! - `custom`：全部走用户指定的 HTTP(S) 代理。
 //!
-//! 1. 环境变量：`HTTPS_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `HTTP_PROXY`（大小写都认）；
-//! 2. Windows：读取注册表 `HKCU\...\Internet Settings` 的 `ProxyEnable` / `ProxyServer`
-//!    （即「设置 → 网络和 Internet → 代理」里配置的系统代理）。
+//! 另有一个**独立开关** `github_proxy`：开启后 GitHub 相关请求改写为国内加速镜像
+//! （gh-proxy / ghproxy 等）并直连镜像（镜像域名加入代理绕过列表），其余请求仍按
+//! 上面的出网模式；关闭后 GitHub 请求跟随出网模式，不做改写。
 //!
-//! 只支持 HTTP(S) 代理（reqwest 未启用 socks feature）；检测结果进程内缓存一次。
+//! 桌面端启动时由 `network.json` 注入配置（[`set_config`]），之后每一个 reqwest
+//! 客户端构建器统一调用 [`apply_network`] 即可生效；修改设置时重新注入即可，
+//! 运行中的客户端在下次重建时使用新配置。
 
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-static SYSTEM_PROXY: OnceLock<Option<String>> = OnceLock::new();
+use serde::{Deserialize, Serialize};
 
-/// 返回形如 `http://127.0.0.1:7897` 的代理地址；没有系统代理时返回 `None`。
-pub fn system_proxy_url() -> Option<String> {
-    SYSTEM_PROXY.get_or_init(detect_proxy).clone()
+/// 一个内置 GitHub 国内加速线路。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubMirrorInfo {
+    /// 稳定 id（持久化到 network.json / 前端选项值）
+    pub id: &'static str,
+    /// 展示名（通常是域名）
+    pub name: &'static str,
+    /// 前缀（原始 GitHub URL 直接拼在后面）
+    pub prefix: &'static str,
+    /// 简短说明
+    pub note: &'static str,
 }
 
-/// 给 reqwest 客户端构建器套用系统代理（未检测到代理时原样返回）。
-///
-/// 本机回环地址不经过代理，避免把 local server / WebDAV 之类的本地请求发到代理。
-pub fn apply_system_proxy(
-    builder: reqwest::blocking::ClientBuilder,
-) -> reqwest::blocking::ClientBuilder {
-    let Some(url) = system_proxy_url() else {
-        return builder;
-    };
-    match reqwest::Proxy::all(&url) {
-        Ok(proxy) => builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(&no_proxy_list()))),
-        Err(err) => {
-            tracing::warn!(%url, %err, "系统代理地址无效，已忽略");
-            builder
+/// 内置 GitHub 国内加速线路（按默认顺序；用户可在设置页测速后选择其中一条）。
+pub const GITHUB_MIRRORS: &[GithubMirrorInfo] = &[
+    GithubMirrorInfo {
+        id: "gh-proxy",
+        name: "gh-proxy.com",
+        prefix: "https://gh-proxy.com/",
+        note: "常用主站",
+    },
+    GithubMirrorInfo {
+        id: "ghfast",
+        name: "ghfast.top",
+        prefix: "https://ghfast.top/",
+        note: "常用线路",
+    },
+    GithubMirrorInfo {
+        id: "ghproxy-net",
+        name: "ghproxy.net",
+        prefix: "https://ghproxy.net/",
+        note: "备用线路",
+    },
+    GithubMirrorInfo {
+        id: "gh-proxy-org",
+        name: "gh-proxy.org",
+        prefix: "https://gh-proxy.org/",
+        note: "备用线路",
+    },
+    GithubMirrorInfo {
+        id: "fastgit",
+        name: "fastgit.cc",
+        prefix: "https://fastgit.cc/",
+        note: "备用线路",
+    },
+    GithubMirrorInfo {
+        id: "ghproxy-imciel",
+        name: "ghproxy.imciel.com",
+        prefix: "https://ghproxy.imciel.com/",
+        note: "备用线路",
+    },
+];
+
+/// 默认 GitHub 线路 id（第一条）。
+pub const DEFAULT_GITHUB_MIRROR_ID: &str = "gh-proxy";
+
+/// 按 id 查内置 GitHub 线路。
+pub fn find_github_mirror(id: &str) -> Option<&'static GithubMirrorInfo> {
+    let id = id.trim();
+    GITHUB_MIRRORS.iter().find(|mirror| mirror.id == id)
+}
+
+/// 归一化 GitHub 线路 id：未知 / 空值回退默认线路。
+pub fn normalize_github_mirror_id(id: &str) -> String {
+    find_github_mirror(id)
+        .map(|mirror| mirror.id)
+        .unwrap_or(DEFAULT_GITHUB_MIRROR_ID)
+        .to_string()
+}
+
+/// 某条 GitHub 线路的前缀；未知 id 回退默认线路。
+pub fn github_mirror_prefix(id: &str) -> &'static str {
+    find_github_mirror(id)
+        .or_else(|| find_github_mirror(DEFAULT_GITHUB_MIRROR_ID))
+        .map(|mirror| mirror.prefix)
+        .unwrap_or("https://gh-proxy.com/")
+}
+
+/// 当前选中 GitHub 线路的前缀。
+pub fn selected_github_mirror_prefix() -> &'static str {
+    github_mirror_prefix(&config().github_mirror)
+}
+
+/// 本机回环地址永远不走代理（本地 HLS / 图片 / 文件服务）。
+const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1";
+
+/// 网络代理模式（与前端 / `network.json` 的字符串值对齐）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkMode {
+    /// 跟随系统 / 环境变量代理
+    #[default]
+    System,
+    /// 直连
+    Direct,
+    /// 自定义 HTTP(S) 代理
+    Custom,
+}
+
+impl NetworkMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Direct => "direct",
+            Self::Custom => "custom",
         }
     }
 }
 
-/// 不走代理的主机列表：本机回环 + 用户 `NO_PROXY` / `no_proxy` 环境变量。
-///
-/// 尊重 `NO_PROXY` 让「某些域名直连」成为可能（也便于测试模拟纯直连的 DNS 失败）。
-fn no_proxy_list() -> String {
-    const LOOPBACK: &str = "localhost,127.0.0.1,::1";
-    match std::env::var("NO_PROXY").or_else(|_| std::env::var("no_proxy")) {
-        Ok(extra) if !extra.trim().is_empty() => format!("{},{}", extra.trim(), LOOPBACK),
-        _ => LOOPBACK.to_string(),
+fn default_github_proxy() -> bool {
+    true
+}
+
+fn default_github_mirror() -> String {
+    DEFAULT_GITHUB_MIRROR_ID.to_string()
+}
+
+/// 全局网络配置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkConfig {
+    #[serde(default)]
+    pub mode: NetworkMode,
+    /// 自定义代理地址（保留用户输入，实际使用时再做归一化）
+    #[serde(default)]
+    pub custom_proxy: String,
+    /// 独立开关：GitHub 国内代理（与出网模式无关，可同时开启）
+    #[serde(default = "default_github_proxy")]
+    pub github_proxy: bool,
+    /// 选中的 GitHub 国内线路 id（见 [`GITHUB_MIRRORS`]）
+    #[serde(default = "default_github_mirror")]
+    pub github_mirror: String,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            mode: NetworkMode::default(),
+            custom_proxy: String::new(),
+            github_proxy: default_github_proxy(),
+            github_mirror: default_github_mirror(),
+        }
     }
+}
+
+impl NetworkConfig {
+    /// 归一化：去除首尾空白；合法地址归一化为 `http(s)://host[:port]` 形式。
+    pub fn normalized(self) -> Self {
+        let raw = self.custom_proxy.trim();
+        let custom_proxy = if raw.is_empty() {
+            String::new()
+        } else {
+            normalize_proxy_url(raw).unwrap_or_else(|| raw.to_string())
+        };
+        Self {
+            mode: self.mode,
+            custom_proxy,
+            github_proxy: self.github_proxy,
+            github_mirror: normalize_github_mirror_id(&self.github_mirror),
+        }
+    }
+}
+
+static NETWORK_CONFIG: OnceLock<RwLock<NetworkConfig>> = OnceLock::new();
+static SYSTEM_PROXY: OnceLock<RwLock<Option<Option<String>>>> = OnceLock::new();
+/// 传给 vbox_jvm 宿主子进程的专用环境变量（仅内部使用，不污染用户环境约定）。
+const JVM_PROXY_ENV: &str = "VBOX_JVM_PROXY_URL";
+
+fn config_lock() -> &'static RwLock<NetworkConfig> {
+    NETWORK_CONFIG.get_or_init(|| RwLock::new(NetworkConfig::default()))
+}
+
+/// 当前全局网络配置。
+pub fn config() -> NetworkConfig {
+    config_lock()
+        .read()
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
+
+/// 更新全局网络配置（后续新建的 HTTP 客户端 / 子进程 / 播放器生效）。
+pub fn set_config(config: NetworkConfig) {
+    if let Ok(mut guard) = config_lock().write() {
+        *guard = config.normalized();
+    }
+    sync_jvm_proxy_env();
+}
+
+/// 把当前生效代理同步给 vbox_jvm（JVM 宿主启动时读取并转成 -D 代理属性）。
+fn sync_jvm_proxy_env() {
+    match active_proxy_url() {
+        Some(url) => std::env::set_var(JVM_PROXY_ENV, url),
+        None => std::env::remove_var(JVM_PROXY_ENV),
+    }
+}
+
+/// 当前出网模式。
+pub fn mode() -> NetworkMode {
+    config().mode
+}
+
+/// 生成用于客户端连接池缓存的配置指纹：配置切换后缓存可据此重建客户端。
+pub fn config_key() -> String {
+    let cfg = config();
+    let gh = if cfg.github_proxy {
+        format!("gh1:{}", normalize_github_mirror_id(&cfg.github_mirror))
+    } else {
+        "gh0".to_string()
+    };
+    match cfg.mode {
+        NetworkMode::System => format!(
+            "system:{}:{gh}",
+            system_proxy_url().unwrap_or_else(|| "direct".to_string())
+        ),
+        NetworkMode::Direct => format!("direct:{gh}"),
+        NetworkMode::Custom => format!(
+            "custom:{}:{gh}",
+            normalize_proxy_url(&cfg.custom_proxy).unwrap_or_else(|| "invalid".to_string())
+        ),
+    }
+}
+
+/// GitHub 国内代理独立开关是否开启。
+pub fn github_proxy_enabled() -> bool {
+    config().github_proxy
+}
+
+/* ---------------- 系统代理探测 ---------------- */
+
+fn system_proxy_cell() -> &'static RwLock<Option<Option<String>>> {
+    SYSTEM_PROXY.get_or_init(|| RwLock::new(None))
+}
+
+/// 返回形如 `http://127.0.0.1:7897` 的系统代理地址；没有系统代理时返回 `None`。
+pub fn system_proxy_url() -> Option<String> {
+    if let Ok(guard) = system_proxy_cell().read() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
+    refresh_system_proxy()
+}
+
+/// 重新探测系统 / 环境变量代理并刷新缓存（设置页刷新 / 保存后调用）。
+pub fn refresh_system_proxy() -> Option<String> {
+    let detected = detect_proxy();
+    if let Ok(mut guard) = system_proxy_cell().write() {
+        *guard = Some(detected.clone());
+    }
+    sync_jvm_proxy_env();
+    detected
 }
 
 fn detect_proxy() -> Option<String> {
@@ -120,7 +344,7 @@ pub fn normalize_proxy_url(raw: &str) -> Option<String> {
     } else {
         format!("http://{raw}")
     };
-    let url = reqwest::Url::parse(&candidate).ok()?;
+    let url = url::Url::parse(&candidate).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
@@ -128,6 +352,369 @@ pub fn normalize_proxy_url(raw: &str) -> Option<String> {
         return None;
     }
     Some(candidate.trim_end_matches('/').to_string())
+}
+
+/// 当前出网模式实际生效的 HTTP(S) 代理地址（直连返回 `None`）。
+///
+/// 用于 mpv 的 `http-proxy`、curl 的 `--proxy` 等非 reqwest 出网路径。
+pub fn active_proxy_url() -> Option<String> {
+    let cfg = config();
+    match cfg.mode {
+        NetworkMode::System => system_proxy_url(),
+        NetworkMode::Custom => normalize_proxy_url(&cfg.custom_proxy),
+        NetworkMode::Direct => None,
+    }
+}
+
+/// 不走代理的主机列表：本机回环 + GitHub 镜像域名（镜像服务的国内直连）+ 系统模式下
+/// 用户 `NO_PROXY` / `no_proxy` 环境变量。
+fn no_proxy_list(include_env: bool) -> String {
+    let mut hosts = LOOPBACK_NO_PROXY.to_string();
+    for mirror in GITHUB_MIRRORS {
+        if let Ok(url) = url::Url::parse(mirror.prefix) {
+            if let Some(host) = url.host_str() {
+                hosts.push(',');
+                hosts.push_str(host);
+            }
+        }
+    }
+    if !include_env {
+        return hosts;
+    }
+    match std::env::var("NO_PROXY").or_else(|_| std::env::var("no_proxy")) {
+        Ok(extra) if !extra.trim().is_empty() => format!("{},{hosts}", extra.trim()),
+        _ => hosts,
+    }
+}
+
+/// 给 reqwest 客户端构建器套用当前出网模式。
+///
+/// - `direct`：显式 `no_proxy()`（忽略系统 / 环境变量代理）；
+/// - `system`：使用探测到的系统代理，没有则直连；
+/// - `custom`：使用自定义代理，没有有效地址时回退直连。
+///
+/// GitHub 国内代理是独立开关（见 [`candidate_urls`]）：镜像域名已包含在 no_proxy
+/// 列表中，因此改写后的镜像请求始终直连，不受系统 / 自定义代理影响。
+pub fn apply_network(
+    builder: reqwest::blocking::ClientBuilder,
+) -> reqwest::blocking::ClientBuilder {
+    let cfg = config();
+    match cfg.mode {
+        NetworkMode::Direct => builder.no_proxy(),
+        NetworkMode::System => match system_proxy_url() {
+            Some(url) => apply_proxy_url(builder, &url, true),
+            None => builder.no_proxy(),
+        },
+        NetworkMode::Custom => match normalize_proxy_url(&cfg.custom_proxy) {
+            Some(url) => apply_proxy_url(builder, &url, false),
+            None => builder.no_proxy(),
+        },
+    }
+}
+
+fn apply_proxy_url(
+    builder: reqwest::blocking::ClientBuilder,
+    url: &str,
+    include_env_no_proxy: bool,
+) -> reqwest::blocking::ClientBuilder {
+    match reqwest::Proxy::all(url) {
+        Ok(proxy) => {
+            builder.proxy(proxy.no_proxy(reqwest::NoProxy::from_string(&no_proxy_list(
+                include_env_no_proxy,
+            ))))
+        }
+        Err(err) => {
+            tracing::warn!(%url, %err, "代理地址无效，已忽略");
+            builder.no_proxy()
+        }
+    }
+}
+
+/// 兼容旧调用：等同 [`apply_network`]。
+pub fn apply_system_proxy(
+    builder: reqwest::blocking::ClientBuilder,
+) -> reqwest::blocking::ClientBuilder {
+    apply_network(builder)
+}
+
+/* ---------------- GitHub 国内镜像 ---------------- */
+
+/// 是否 GitHub 域名（github.com 及其子域、githubusercontent.com 及其子域）。
+pub fn is_github_url(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    host == "github.com"
+        || host.ends_with(".github.com")
+        || host == "githubusercontent.com"
+        || host.ends_with(".githubusercontent.com")
+}
+
+fn github_candidates(url: &str) -> Vec<String> {
+    if !is_github_url(url) {
+        return vec![url.to_string()];
+    }
+    let prefix = selected_github_mirror_prefix();
+    // 选中线路优先；失败后回退 GitHub 直连（下载仍由 SHA-256 / 签名保证内容正确）。
+    vec![format!("{prefix}{url}"), url.to_string()]
+}
+
+/// 按当前设置返回请求候选地址。
+///
+/// 开启 GitHub 国内代理（独立开关）且目标为 GitHub 域名时展开为
+/// 「镜像 1 → 镜像 2 → 直连」；关闭或非 GitHub 地址只返回原地址。
+pub fn candidate_urls(url: &str) -> Vec<String> {
+    let trimmed = url.trim();
+    if config().github_proxy {
+        github_candidates(trimmed)
+    } else {
+        vec![trimmed.to_string()]
+    }
+}
+
+/// 当前设置下首个应请求的地址（开启 GitHub 国内代理且为 GitHub 地址时返回第一个镜像，
+/// 其余原样返回）。
+pub fn rewrite_github_url(url: &str) -> String {
+    let trimmed = url.trim();
+    candidate_urls(trimmed)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| trimmed.to_string())
+}
+
+/// 是否指向某个内置 GitHub 国内镜像域名（用于 curl 等需要显式绕过代理的场景）。
+pub fn is_github_mirror_url(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw.trim()) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    GITHUB_MIRRORS.iter().any(|mirror| {
+        url::Url::parse(mirror.prefix)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_string))
+            .map(|mirror_host| mirror_host.eq_ignore_ascii_case(host))
+            .unwrap_or(false)
+    })
+}
+
+/// 判断地址是否指向本机（本地文件 / 回环 HTTP），这类地址不应套用代理。
+pub fn is_local_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.starts_with("file://") {
+        return true;
+    }
+    let Ok(url) = url::Url::parse(trimmed) else {
+        // 本地路径（Windows 盘符 / Unix 路径）视为本地
+        return true;
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return true;
+    }
+    let Some(host) = url.host_str() else {
+        return true;
+    };
+    let host = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "0.0.0.0"
+        || host == "::1"
+    {
+        return true;
+    }
+    host.parse::<std::net::Ipv4Addr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
+}
+
+/* ---------------- GitHub 线路测速 ---------------- */
+
+/// 测速目标：官方仓库里约 76KB 的文本（raw.githubusercontent.com 可被各镜像代理）。
+const SPEED_TEST_TARGET: &str =
+    "https://raw.githubusercontent.com/q310550690/VBox/main/Cargo.lock";
+const SPEED_TEST_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const SPEED_TEST_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// 一条 GitHub 国内线路的测速结果。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubProxyTestResult {
+    pub id: String,
+    pub name: String,
+    pub prefix: String,
+    pub ok: bool,
+    /// 首字节耗时（毫秒）
+    pub latency_ms: u64,
+    /// 总耗时（毫秒）
+    pub total_ms: u64,
+    /// 下载阶段估算速度（KB/s）
+    pub speed_kbps: f64,
+    /// 下载字节数
+    pub size_bytes: u64,
+    pub error: Option<String>,
+}
+
+fn failed_result(mirror: GithubMirrorInfo, started: Instant, error: String) -> GithubProxyTestResult {
+    GithubProxyTestResult {
+        id: mirror.id.to_string(),
+        name: mirror.name.to_string(),
+        prefix: mirror.prefix.to_string(),
+        ok: false,
+        latency_ms: 0,
+        total_ms: started.elapsed().as_millis() as u64,
+        speed_kbps: 0.0,
+        size_bytes: 0,
+        error: Some(error),
+    }
+}
+
+fn test_one_mirror(mirror: GithubMirrorInfo, test_url: &str) -> GithubProxyTestResult {
+    let started = Instant::now();
+    let builder = reqwest::blocking::Client::builder()
+        // 镜像本身在国内直连，测速不应被系统 / 自定义代理影响。
+        .no_proxy()
+        .connect_timeout(SPEED_TEST_CONNECT_TIMEOUT)
+        .timeout(SPEED_TEST_TIMEOUT)
+        .user_agent(concat!("VBox/", env!("CARGO_PKG_VERSION"), " github-proxy-test"));
+    let client = match builder.build() {
+        Ok(client) => client,
+        Err(err) => {
+            return failed_result(mirror, started, format!("创建测速客户端失败: {err}"));
+        }
+    };
+    let url = format!("{}{test_url}", mirror.prefix);
+    let response = match client.get(&url).send() {
+        Ok(response) => response,
+        Err(err) if err.is_timeout() => {
+            return failed_result(mirror, started, "请求超时".to_string());
+        }
+        Err(err) if err.is_connect() => {
+            return failed_result(mirror, started, "连接失败或超时".to_string());
+        }
+        Err(_) => return failed_result(mirror, started, "请求失败".to_string()),
+    };
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let status = response.status();
+    if !status.is_success() {
+        return failed_result(mirror, started, format!("HTTP {}", status.as_u16()));
+    }
+    let bytes = match response.bytes() {
+        Ok(bytes) => bytes,
+        Err(err) if err.is_timeout() => {
+            return failed_result(mirror, started, "读取响应超时".to_string());
+        }
+        Err(err) => return failed_result(mirror, started, format!("读取响应失败: {err}")),
+    };
+    let total_ms = (started.elapsed().as_millis() as u64).max(1);
+    if bytes.len() < 1024 || !String::from_utf8_lossy(&bytes).contains("vbox_core") {
+        return GithubProxyTestResult {
+            id: mirror.id.to_string(),
+            name: mirror.name.to_string(),
+            prefix: mirror.prefix.to_string(),
+            ok: false,
+            latency_ms,
+            total_ms,
+            speed_kbps: 0.0,
+            size_bytes: bytes.len() as u64,
+            error: Some("返回内容不是目标文件（线路可能返回了错误页）".to_string()),
+        };
+    }
+    // 用总耗时估算整体吞吐（小文件下载阶段只有几毫秒，单算下载阶段会严重虚高）。
+    let speed_kbps = ((bytes.len() as f64 / 1024.0) / (total_ms as f64 / 1000.0) * 100.0).round() / 100.0;
+    GithubProxyTestResult {
+        id: mirror.id.to_string(),
+        name: mirror.name.to_string(),
+        prefix: mirror.prefix.to_string(),
+        ok: true,
+        latency_ms,
+        total_ms,
+        speed_kbps,
+        size_bytes: bytes.len() as u64,
+        error: None,
+    }
+}
+
+/// 并发测试全部内置 GitHub 国内线路：返回顺序与 [`GITHUB_MIRRORS`] 一致。
+pub fn test_github_mirrors() -> Vec<GithubProxyTestResult> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let test_url = format!("{SPEED_TEST_TARGET}?vbox_speed_test={stamp}");
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = GITHUB_MIRRORS
+            .iter()
+            .map(|mirror| {
+                let mirror = *mirror;
+                let test_url = test_url.clone();
+                scope.spawn(move || (mirror, test_one_mirror(mirror, &test_url)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| match handle.join() {
+                Ok((_, result)) => result,
+                Err(_) => GithubProxyTestResult {
+                    id: String::new(),
+                    name: String::new(),
+                    prefix: String::new(),
+                    ok: false,
+                    latency_ms: 0,
+                    total_ms: 0,
+                    speed_kbps: 0.0,
+                    size_bytes: 0,
+                    error: Some("测速线程异常".to_string()),
+                },
+            })
+            .collect()
+    })
+}
+
+/* ---------------- 子进程代理环境变量 ---------------- */
+
+const PROXY_ENV_KEYS: [&str; 8] = [
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
+/// 为子进程设置与当前网络模式一致的代理环境变量。
+///
+/// 直连 / GitHub 模式会移除继承的代理环境变量，避免 Node / Python / curl 等继续走旧代理。
+pub fn apply_process_env(command: &mut std::process::Command) {
+    for key in PROXY_ENV_KEYS {
+        command.env_remove(key);
+    }
+    let Some(proxy) = active_proxy_url() else {
+        return;
+    };
+    for key in [
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ] {
+        command.env(key, &proxy);
+    }
+    command.env("NO_PROXY", LOOPBACK_NO_PROXY);
+    command.env("no_proxy", LOOPBACK_NO_PROXY);
 }
 
 #[cfg(windows)]
@@ -147,7 +734,7 @@ fn windows_registry_proxy() -> Option<String> {
     None
 }
 
-/// 读取 `HKCU\...\Internet Settings` 下某个值（通过 `reg query`，只在首次探测时执行）。
+/// 读取 `HKCU\...\Internet Settings` 下某个值（通过 `reg query`，只在探测系统代理时执行）。
 #[cfg(windows)]
 fn reg_value(name: &str) -> Option<String> {
     use std::process::Command;
@@ -233,5 +820,125 @@ mod tests {
             parse_proxy_server("socks5=127.0.0.1:1080;ftp=1.2.3.4:21"),
             None
         );
+    }
+
+    #[test]
+    fn github_url_detection_covers_core_domains_only() {
+        assert!(is_github_url("https://github.com/q310550690/VBox"));
+        assert!(is_github_url(
+            "https://raw.githubusercontent.com/q310550690/VBox-plugins/main/catalog/index.json"
+        ));
+        assert!(is_github_url("https://api.github.com/repos/a/b"));
+        assert!(is_github_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/x"
+        ));
+        assert!(!is_github_url("https://github.com.evil.example/a"));
+        assert!(!is_github_url("https://notgithub.com/a"));
+        assert!(!is_github_url("https://example.com/github.com/a"));
+        assert!(!is_github_url("ftp://github.com/a"));
+    }
+
+    #[test]
+    fn github_candidates_rewrite_to_selected_mirror_and_keep_direct_fallback() {
+        assert_eq!(github_mirror_prefix("gh-proxy"), "https://gh-proxy.com/");
+        assert_eq!(github_mirror_prefix("fastgit"), "https://fastgit.cc/");
+        assert_eq!(github_mirror_prefix("unknown"), "https://gh-proxy.com/");
+
+        let url = "https://github.com/q310550690/VBox/releases/latest/download/latest.json";
+        let items = github_candidates(url);
+        let prefix = selected_github_mirror_prefix();
+        assert_eq!(items, vec![format!("{prefix}{url}"), url.to_string()]);
+
+        let raw = "https://raw.githubusercontent.com/q310550690/VBox-plugins/main/catalog/index.json";
+        let first = github_candidates(raw).into_iter().next().unwrap();
+        assert_eq!(first, format!("{prefix}{raw}"));
+
+        let other = "https://example.com/a.zip";
+        assert_eq!(github_candidates(other), vec![other.to_string()]);
+    }
+
+    #[test]
+    fn local_url_detection() {
+        assert!(is_local_url(""));
+        assert!(is_local_url("file:///tmp/a.mp4"));
+        assert!(is_local_url("http://127.0.0.1:9978/hls/1/playlist.m3u8"));
+        assert!(is_local_url("http://localhost:1420/"));
+        assert!(is_local_url("http://[::1]:9978/x"));
+        assert!(is_local_url(r"C:\Users\me\video.mp4"));
+        assert!(!is_local_url("https://example.com/video.mp4"));
+        assert!(!is_local_url("http://192.168.1.10/video.mp4"));
+    }
+
+    #[test]
+    fn config_normalize_trims_and_normalizes_custom_proxy() {
+        let cfg = NetworkConfig {
+            mode: NetworkMode::Custom,
+            custom_proxy: "  127.0.0.1:7890/ ".to_string(),
+            github_proxy: false,
+            github_mirror: "unknown".to_string(),
+        }
+        .normalized();
+        assert_eq!(cfg.custom_proxy, "http://127.0.0.1:7890");
+        assert!(!cfg.github_proxy);
+        assert_eq!(cfg.github_mirror, DEFAULT_GITHUB_MIRROR_ID);
+        let encoded = serde_json::to_string(&cfg).unwrap();
+        assert!(encoded.contains("\"mode\":\"custom\""));
+        assert!(encoded.contains("\"customProxy\":\"http://127.0.0.1:7890\""));
+        assert!(encoded.contains("\"githubProxy\":false"));
+        assert!(encoded.contains("\"githubMirror\":\"gh-proxy\""));
+    }
+
+    #[test]
+    fn network_mode_has_only_three_global_modes() {
+        assert_eq!(
+            serde_json::from_str::<NetworkMode>("\"system\"").unwrap(),
+            NetworkMode::System
+        );
+        assert_eq!(
+            serde_json::from_str::<NetworkMode>("\"direct\"").unwrap(),
+            NetworkMode::Direct
+        );
+        assert_eq!(
+            serde_json::from_str::<NetworkMode>("\"custom\"").unwrap(),
+            NetworkMode::Custom
+        );
+        assert!(serde_json::from_str::<NetworkMode>("\"github\"").is_err());
+    }
+
+    #[test]
+    #[ignore = "live: 需要访问 GitHub 镜像"]
+    fn live_github_mirror_speed_test() {
+        let results = test_github_mirrors();
+        for result in &results {
+            eprintln!(
+                "{} ok={} total={}ms latency={}ms speed={:.2}KB/s error={:?}",
+                result.name,
+                result.ok,
+                result.total_ms,
+                result.latency_ms,
+                result.speed_kbps,
+                result.error
+            );
+        }
+        assert_eq!(results.len(), GITHUB_MIRRORS.len());
+        assert!(results.iter().any(|result| result.ok), "至少应有一条线路可用");
+    }
+
+    #[test]
+    fn mirror_host_bypass_and_detection() {
+        assert!(is_github_mirror_url(
+            "https://gh-proxy.com/https://github.com/a/b"
+        ));
+        assert!(is_github_mirror_url(
+            "https://ghproxy.net/https://raw.githubusercontent.com/a/b/main/x.json"
+        ));
+        assert!(!is_github_mirror_url("https://github.com/a/b"));
+        let bypass = no_proxy_list(false);
+        for mirror in GITHUB_MIRRORS {
+            let host = url::Url::parse(mirror.prefix).unwrap().host_str().unwrap().to_string();
+            assert!(bypass.contains(&host), "缺镜像绕过: {host}");
+        }
+        assert!(bypass.contains("127.0.0.1"));
+        assert!(GITHUB_MIRRORS.len() >= 4, "应内置多家国内代理");
     }
 }

@@ -53,54 +53,60 @@ fn fetch_jar(
     site: &crate::model::Site,
 ) -> Result<reqwest::blocking::Response> {
     use reqwest::header::{ACCEPT, REFERER, USER_AGENT};
-    let origin = jar_origin(&spec.url);
+    // GitHub 国内代理模式：镜像 → 镜像 → 直连，每个候选内部保留 Referer/UA 重试。
+    let candidates = crate::net::candidate_urls(&spec.url);
     let mut last: Option<CoreError> = None;
-    for attempt in 0..3u8 {
-        let mut req = client.get(&spec.url);
-        if attempt >= 1 {
-            req = req.header(ACCEPT, "*/*");
-            if let Some(o) = &origin {
-                req = req.header(REFERER, o.as_str());
+    for fetch_url in &candidates {
+        let origin = jar_origin(fetch_url);
+        for attempt in 0..3u8 {
+            let mut req = client.get(fetch_url);
+            if attempt >= 1 {
+                req = req.header(ACCEPT, "*/*");
+                if let Some(o) = &origin {
+                    req = req.header(REFERER, o.as_str());
+                }
             }
-        }
-        if attempt >= 2 {
-            req = req.header(USER_AGENT, JAR_BROWSER_UA);
-        }
-        match req.send() {
-            Ok(resp) => {
-                let status = resp.status();
-                if status.is_success() {
-                    return Ok(resp);
-                }
-                let err = jar_error(
-                    ErrorClass::JarFetch,
-                    site,
-                    spec,
-                    format!("下载 jar HTTP {}: {}", status, spec.url),
-                )
-                .into_core();
-                let retryable = status == reqwest::StatusCode::UNAUTHORIZED
-                    || status == reqwest::StatusCode::FORBIDDEN
-                    || status.is_server_error();
-                if !retryable || attempt >= 2 {
-                    return Err(err);
-                }
-                tracing::warn!(jar = %spec.url, %status, "jar 下载失败，换 Referer/UA 重试");
-                last = Some(err);
+            if attempt >= 2 {
+                req = req.header(USER_AGENT, JAR_BROWSER_UA);
             }
-            Err(e) => {
-                let err = jar_error(
-                    ErrorClass::JarFetch,
-                    site,
-                    spec,
-                    format!("下载 jar 失败 {}: {e}", spec.url),
-                )
-                .into_core();
-                if attempt >= 2 {
-                    return Err(err);
+            match req.send() {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if status.is_success() {
+                        return Ok(resp);
+                    }
+                    let err = jar_error(
+                        ErrorClass::JarFetch,
+                        site,
+                        spec,
+                        format!("下载 jar HTTP {}: {}", status, spec.url),
+                    )
+                    .into_core();
+                    let retryable = status == reqwest::StatusCode::UNAUTHORIZED
+                        || status == reqwest::StatusCode::FORBIDDEN
+                        || status.is_server_error();
+                    if !retryable || attempt >= 2 {
+                        last = Some(err);
+                        break;
+                    }
+                    tracing::warn!(jar = %spec.url, %status, "jar 下载失败，换 Referer/UA 重试");
+                    last = Some(err);
                 }
-                tracing::warn!(jar = %spec.url, "jar 下载网络错误，重试: {e}");
-                last = Some(err);
+                Err(e) => {
+                    let err = jar_error(
+                        ErrorClass::JarFetch,
+                        site,
+                        spec,
+                        format!("下载 jar 失败 {}: {e}", spec.url),
+                    )
+                    .into_core();
+                    if attempt >= 2 {
+                        last = Some(err);
+                        break;
+                    }
+                    tracing::warn!(jar = %spec.url, "jar 下载网络错误，重试: {e}");
+                    last = Some(err);
+                }
             }
         }
     }

@@ -41,8 +41,6 @@ const DOWNLOAD_URL: &str = "https://github.com/GyanD/codexffmpeg/releases/downlo
 const DOWNLOAD_SHA256: &str = "ff646d864bd9b0fa6e0be55acaa2e1f0ad7210c309325f13853c89bf7afd79e7";
 /// 压缩包大小（仅用于没有 Content-Length 时给前端一个进度分母）
 const DOWNLOAD_SIZE_HINT: u64 = 117_638_417;
-/// GitHub 镜像前缀（按速度排序；内容由 SHA-256 锁定，镜像不可信也不会被接受）
-const DOWNLOAD_MIRRORS: &[&str] = &["https://gh-proxy.com/", "https://ghproxy.net/"];
 
 /// 下载进度事件名（前端 `listen` 同名事件）
 const PROVISION_EVENT: &str = "ffmpeg-provision";
@@ -386,8 +384,11 @@ fn find_bundled(resource_dir: Option<&Path>) -> Option<PathBuf> {
         .map(|path| PathBuf::from(strip_verbatim_prefix(&path.to_string_lossy())))
 }
 
-/// 下载地址候选：`VBOX_FFMPEG_URL`（自定义镜像/离线包）→ gh-proxy → ghproxy.net →
-/// GitHub 直连。内容由 `DOWNLOAD_SHA256` 锁定，镜像只影响速度，不影响正确性。
+/// 下载地址候选：`VBOX_FFMPEG_URL`（自定义镜像/离线包）→ 当前 GitHub 国内代理设置下的候选地址。
+///
+/// - 开启 GitHub 国内代理：选中线路 → GitHub 直连；
+/// - 关闭：仅 GitHub 直连（是否走代理由系统 / 自定义代理模式决定）。
+/// 内容由 `DOWNLOAD_SHA256` 锁定，镜像只影响速度，不影响正确性。
 fn download_sources() -> Vec<String> {
     let mut sources: Vec<String> = Vec::new();
     if let Ok(custom) = std::env::var("VBOX_FFMPEG_URL")
@@ -395,10 +396,11 @@ fn download_sources() -> Vec<String> {
     {
         sources.push(custom.trim().to_string());
     }
-    for prefix in DOWNLOAD_MIRRORS {
-        sources.push(format!("{prefix}{DOWNLOAD_URL}"));
+    for source in vbox_core::net::candidate_urls(DOWNLOAD_URL) {
+        if !sources.contains(&source) {
+            sources.push(source);
+        }
     }
-    sources.push(DOWNLOAD_URL.to_string());
     sources
 }
 
@@ -474,9 +476,16 @@ fn download_zip_curl(
 ) -> Result<(), String> {
     let _ = std::fs::remove_file(dest);
     let mut command = Command::new("curl");
+    command.arg("-L").arg("--fail");
+    // 与全局网络设置保持一致：有生效代理时显式传入；直连 / GitHub 镜像请求直连当前线路。
+    let proxy = vbox_core::net::active_proxy_url()
+        .filter(|_| !vbox_core::net::is_github_mirror_url(url));
+    if let Some(proxy) = proxy {
+        command.arg("--proxy").arg(proxy);
+    } else {
+        command.arg("--noproxy").arg("*");
+    }
     command
-        .arg("-L")
-        .arg("--fail")
         .arg("--connect-timeout")
         .arg("20")
         .arg("--max-time")
@@ -557,10 +566,11 @@ fn download_zip_http(
     dest: &Path,
 ) -> Result<(), String> {
     let _ = std::fs::remove_file(dest);
-    let client = reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(1200))
-        .user_agent("VBox/0.1 (ffmpeg provisioning)")
+        .user_agent("VBox/0.1 (ffmpeg provisioning)");
+    let client = vbox_core::net::apply_network(builder)
         .build()
         .map_err(|e| format!("初始化下载器失败: {e}"))?;
     let mut response = client

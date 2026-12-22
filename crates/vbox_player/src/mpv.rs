@@ -398,6 +398,15 @@ impl Player {
             .unwrap_or_else(|err| err.into_inner()) = Some(Box::new(cleanup));
     }
 
+    /// 设置 / 清除 mpv 的 HTTP(S) 代理（用于直连远程媒体；本地 HLS / 文件传 `None`）。
+    ///
+    /// 每次 `open` 前由宿主根据当前网络模式与媒体地址重新设置，避免把本机
+    /// 127.0.0.1 的 HLS 代理播放地址又绕回外部代理。
+    pub fn set_http_proxy(&self, proxy: Option<&str>) -> Result<(), PlayerError> {
+        let value = proxy.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("");
+        self.api.set_property(self.handle, "http-proxy", value)
+    }
+
     /// 打开媒体地址（m3u8/mp4）。`headers` 会作为 `http-header-fields` 透传给请求。
     pub fn open(
         &self,

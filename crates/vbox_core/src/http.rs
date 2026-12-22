@@ -39,8 +39,8 @@ fn build_client(rules: &Rules, insecure: bool) -> Result<reqwest::blocking::Clie
     if insecure {
         builder = builder.danger_accept_invalid_certs(true);
     }
-    // 通用客户端保持直连：国内点播/网盘站点经海外代理反而可能被阻断或改版。
-    // 系统代理只套用在确实需要翻墙的出网源（云盘搜索 TG / PanSou，见 cloudsearch）。
+    // 统一按全局网络代理模式（系统 / 直连 / GitHub 国内镜像 / 自定义）配置客户端。
+    builder = crate::net::apply_network(builder);
     builder.build().map_err(CoreError::Http)
 }
 
@@ -170,25 +170,29 @@ pub fn get_text_limited(
     retries: u32,
     max_bytes: Option<u64>,
 ) -> Result<String> {
-    let attempts = retries.min(5) + 1;
+    // GitHub 国内代理模式：先依次尝试镜像地址，全部失败后再回退直连。
+    let candidates = crate::net::candidate_urls(url);
     let mut last_err: Option<CoreError> = None;
-    for attempt in 0..attempts {
-        match get_text_once(client, url, extra, max_bytes) {
-            Ok(text) => return Ok(text),
-            Err((e, retryable)) => {
-                tracing::warn!(
-                    "HTTP 拉取失败（第 {}/{} 次）: {} -> {}",
-                    attempt + 1,
-                    attempts,
-                    url,
-                    e
-                );
-                last_err = Some(e);
-                if !retryable {
-                    break;
-                }
-                if attempt + 1 < attempts {
-                    std::thread::sleep(Duration::from_millis(300 * (attempt as u64 + 1)));
+    for candidate in &candidates {
+        let attempts = retries.min(5) + 1;
+        for attempt in 0..attempts {
+            match get_text_once(client, candidate, extra, max_bytes) {
+                Ok(text) => return Ok(text),
+                Err((e, retryable)) => {
+                    tracing::warn!(
+                        "HTTP 拉取失败（第 {}/{} 次）: {} -> {}",
+                        attempt + 1,
+                        attempts,
+                        candidate,
+                        e
+                    );
+                    last_err = Some(e);
+                    if !retryable {
+                        break;
+                    }
+                    if attempt + 1 < attempts {
+                        std::thread::sleep(Duration::from_millis(300 * (attempt as u64 + 1)));
+                    }
                 }
             }
         }

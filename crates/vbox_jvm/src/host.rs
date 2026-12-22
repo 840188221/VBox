@@ -322,6 +322,45 @@ impl Reply {
     }
 }
 
+/// 从 `VBOX_JVM_PROXY_URL`（由 `vbox_core::net` 同步）解析 JVM 代理 `-D` 参数。
+///
+/// 仅支持 HTTP(S) 代理；`user:pass@` 认证信息不转给 JVM（Java 标准代理属性不含凭据）。
+fn proxy_jvm_args() -> Vec<String> {
+    let Ok(raw) = std::env::var("VBOX_JVM_PROXY_URL") else {
+        return Vec::new();
+    };
+    let raw = raw.trim();
+    let rest = raw
+        .strip_prefix("http://")
+        .or_else(|| raw.strip_prefix("https://"))
+        .unwrap_or(raw);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let (host, port) = if let Some(inner) = host_port.strip_prefix('[') {
+        let Some((host, tail)) = inner.split_once(']') else {
+            return Vec::new();
+        };
+        let port = tail.strip_prefix(':').unwrap_or("80");
+        (host, port)
+    } else {
+        match host_port.rsplit_once(':') {
+            Some((host, port)) => (host, port),
+            None => (host_port, "80"),
+        }
+    };
+    let (host, port) = (host.trim(), port.trim());
+    if host.is_empty() || port.parse::<u16>().is_err() {
+        return Vec::new();
+    }
+    vec![
+        format!("-Dhttp.proxyHost={host}"),
+        format!("-Dhttp.proxyPort={port}"),
+        format!("-Dhttps.proxyHost={host}"),
+        format!("-Dhttps.proxyPort={port}"),
+        "-Dhttp.nonProxyHosts=localhost|127.0.0.1".to_string(),
+    ]
+}
+
 /// 常驻宿主：一个 JVM 对应一个 jar 集合。
 ///
 /// 所有字段都做了内部可变性：`call`/`warm`/`harvest_payload` 只用 `&self`，因此池里的宿主
@@ -712,6 +751,9 @@ impl HostProcess {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "dynarmic".to_string());
         args.insert(0, format!("-Dtvbox.native.backend={backend}"));
+        // 全局网络代理（系统 / 自定义）：由 vbox_core::net 同步的专用环境变量传入，
+        // 转成 JVM 标准代理属性，让 jar 蜘蛛里的 HTTP 客户端也走代理。
+        args.extend(proxy_jvm_args());
         if std::env::var("VBOX_JVM_DEBUG_CMD")
             .map(|v| v == "1")
             .unwrap_or(false)

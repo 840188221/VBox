@@ -349,6 +349,29 @@ impl PlayerHub {
         }
     }
 
+    /// 网络代理设置变更后同步已有 mpv 实例（只更新当前在播远程地址的实例）。
+    fn apply_network_proxy(&self, proxy: Option<&str>) {
+        fn update(player: &Player, proxy: Option<&str>) {
+            let url = player.snapshot().url;
+            let next = if url.is_empty() || vbox_core::net::is_local_url(&url) {
+                None
+            } else {
+                proxy
+            };
+            if let Err(err) = player.set_http_proxy(next) {
+                crate::logs::push("warn", format!("更新播放器代理失败: {err}"));
+            }
+        }
+        if let Some(player) = self.player() {
+            update(&player, proxy);
+        }
+        if let Ok(guard) = self.parked.lock() {
+            for player in guard.values() {
+                update(player, proxy);
+            }
+        }
+    }
+
     /// 把当前 active 会话暂停移出并挂起（按它创建时绑定的目标窗口）。
     ///
     /// 调用方负责在此之前 pause + mute；这里只做槽位搬迁，不触发 mpv 销毁。
@@ -926,6 +949,30 @@ async fn build_media(
     }
 }
 
+/// 按当前网络模式为 mpv 设置 HTTP 代理：本机地址（本地 HLS / 文件）不走代理，
+/// 远程地址套用系统 / 自定义代理（直连与 GitHub 镜像模式为 None）。
+fn apply_mpv_proxy_for_url(player: &Player, url: &str) {
+    let proxy = if vbox_core::net::is_local_url(url) {
+        None
+    } else {
+        vbox_core::net::active_proxy_url()
+    };
+    // 代理属性只是播放增强：个别 libmpv 构建不支持时记录日志，不阻断起播。
+    if let Err(err) = player.set_http_proxy(proxy.as_deref()) {
+        crate::logs::push(
+            "warn",
+            format!("设置播放器代理失败（已继续直连尝试）: {err}"),
+        );
+    }
+}
+
+/// 网络代理设置保存后，把新代理同步到已有播放器实例。
+pub(crate) fn apply_network_proxy_to_players(app: &AppHandle) {
+    let proxy = vbox_core::net::active_proxy_url();
+    let hub = app.state::<PlayerHub>();
+    hub.apply_network_proxy(proxy.as_deref());
+}
+
 /// 新建实例后按播放设置做一次统一配置（缓存目录 / 硬解 / 视频区域）。
 fn configure_player(
     app: &AppHandle,
@@ -1038,6 +1085,7 @@ impl HandoffSessions for LiveSessions<'_> {
             .hub
             .slot_player(slot)
             .ok_or_else(|| format!("{} 会话不存在", slot_label(self.hub, slot)))?;
+        apply_mpv_proxy_for_url(&player, media);
         // 同一媒体只 seek，避免 HLS 重新 loadfile 多等 1–2 秒。
         let same = !media.is_empty() && player.snapshot().url == media;
         if same {
@@ -1401,6 +1449,7 @@ async fn load_and_play(
     let runner = Arc::clone(player);
     let url = media.url.clone();
     let headers = media.headers.clone();
+    apply_mpv_proxy_for_url(player, &url);
     tauri::async_runtime::spawn_blocking(move || runner.open(&url, &headers, start))
         .await
         .map_err(|e| format!("打开媒体任务失败: {e}"))?

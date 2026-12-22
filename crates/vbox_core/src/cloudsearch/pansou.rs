@@ -78,7 +78,7 @@ impl PanSouSource {
     /// 构造（`base_url` 允许不带 scheme，缺省会补 `http://`）。
     pub fn new(base_url: impl Into<String>, token: Option<String>) -> Result<Self, CoreError> {
         let builder = reqwest::blocking::Client::builder().timeout(Duration::from_secs(10));
-        let client = crate::net::apply_system_proxy(builder)
+        let client = crate::net::apply_network(builder)
             .build()
             .map_err(CoreError::Http)?;
         Ok(Self::with_client(base_url, token, client))

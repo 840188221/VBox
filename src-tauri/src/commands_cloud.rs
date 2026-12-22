@@ -169,6 +169,8 @@ struct CloudInner {
     channels_version: Option<String>,
     /// 内核本身不可变；用 Arc 让搜索在锁外执行，避免 I/O 期间阻塞配置读取/并发搜索。
     kernel: Arc<SearchKernel>,
+    /// 构建当前内核时的网络配置指纹（切换代理模式后按需重建内核客户端）。
+    kernel_key: String,
 }
 
 impl CloudState {
@@ -189,6 +191,7 @@ impl CloudState {
             load_remote_channels(&manifest_path, config.sources_pubkey.as_deref());
         let disk_cache_dir = app_data_dir.join("cloudsearch-cache");
         let kernel = Arc::new(build_kernel(&config, &channels, &disk_cache_dir));
+        let kernel_key = vbox_core::net::config_key();
         Self {
             config_path,
             manifest_path,
@@ -198,6 +201,7 @@ impl CloudState {
                 channels,
                 channels_version,
                 kernel,
+                kernel_key,
             }),
         }
     }
@@ -215,8 +219,22 @@ impl CloudState {
     }
 
     fn search(&self, query: &SearchQuery) -> Result<SearchPage, String> {
+        // 网络代理设置变更后第一次搜索时重建内核（内部客户端按旧代理创建）；
         // 只读地取出内核句柄后立即释放锁：单次搜索最多 8s，不应阻塞状态读取/改配置。
-        let kernel = { self.lock().kernel.clone() };
+        let kernel = {
+            let mut guard = self.lock();
+            let key = vbox_core::net::config_key();
+            if guard.kernel_key != key {
+                let rebuilt = Arc::new(build_kernel(
+                    &guard.config,
+                    &guard.channels,
+                    &self.disk_cache_dir(),
+                ));
+                guard.kernel_key = key;
+                guard.kernel = rebuilt;
+            }
+            guard.kernel.clone()
+        };
         kernel.search_checked(query).map_err(search_error_message)
     }
 
@@ -347,11 +365,13 @@ impl CloudState {
         let (channels, channels_version) =
             load_remote_channels(&self.manifest_path, config.sources_pubkey.as_deref());
         let kernel = build_kernel(&config, &channels, &self.disk_cache_dir());
+        let kernel_key = vbox_core::net::config_key();
         let mut guard = self.lock();
         guard.config = config;
         guard.channels = channels;
         guard.channels_version = channels_version;
         guard.kernel = Arc::new(kernel);
+        guard.kernel_key = kernel_key;
         drop(guard);
         Ok(self.statuses())
     }
@@ -382,11 +402,13 @@ impl CloudState {
         let (channels, channels_version) =
             load_remote_channels(&self.manifest_path, config.sources_pubkey.as_deref());
         let kernel = build_kernel(&config, &channels, &self.disk_cache_dir());
+        let kernel_key = vbox_core::net::config_key();
         let mut guard = self.lock();
         guard.config = config;
         guard.channels = channels;
         guard.channels_version = channels_version;
         guard.kernel = Arc::new(kernel);
+        guard.kernel_key = kernel_key;
         drop(guard);
         Ok(self.statuses())
     }
@@ -415,10 +437,12 @@ impl CloudState {
         save_config(&self.config_path, &config)?;
         let channels = { self.lock().channels.clone() };
         let kernel = build_kernel(&config, &channels, &self.disk_cache_dir());
+        let kernel_key = vbox_core::net::config_key();
         {
             let mut guard = self.lock();
             guard.config = config;
             guard.kernel = Arc::new(kernel);
+            guard.kernel_key = kernel_key;
         }
         Ok(self.statuses())
     }
@@ -458,6 +482,7 @@ impl CloudState {
         }
         save_manifest(&self.manifest_path, &raw)?;
         let kernel = build_kernel(&config, &channels, &self.disk_cache_dir());
+        let kernel_key = vbox_core::net::config_key();
         let version = manifest.version.clone();
         let count = channels.len();
         {
@@ -465,6 +490,7 @@ impl CloudState {
             guard.channels = channels;
             guard.channels_version = Some(version.clone());
             guard.kernel = Arc::new(kernel);
+            guard.kernel_key = kernel_key;
         }
         Ok(format!(
             "频道清单已更新：{count} 个启用频道（版本 {version}）"
@@ -566,15 +592,30 @@ fn load_remote_channels(path: &Path, public_key: Option<&str>) -> (Vec<String>, 
 
 /// 抓取远端清单原文（12s 超时、256KiB 上限；失败信息不回显 URL）。
 fn fetch_manifest(url: &str) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(12))
         .user_agent(concat!(
             "VBox/",
             env!("CARGO_PKG_VERSION"),
             " cloudsearch-manifest"
-        ))
+        ));
+    let client = vbox_core::net::apply_network(builder)
         .build()
         .map_err(|_| "创建频道清单请求失败".to_string())?;
+    let mut last_error = String::new();
+    for candidate in vbox_core::net::candidate_urls(url) {
+        match fetch_manifest_once(&client, &candidate) {
+            Ok(text) => return Ok(text),
+            Err(err) => last_error = err,
+        }
+    }
+    Err(last_error)
+}
+
+fn fetch_manifest_once(
+    client: &reqwest::blocking::Client,
+    url: &str,
+) -> Result<String, String> {
     let response = client
         .get(url)
         .send()

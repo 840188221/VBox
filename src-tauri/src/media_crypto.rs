@@ -1717,9 +1717,10 @@ pub fn fetch_and_decrypt_to_cache(
                 default_headers.insert(header_name, header_value);
             }
         }
-        let client = reqwest::blocking::Client::builder()
+        let builder = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(300))
-            .default_headers(default_headers)
+            .default_headers(default_headers);
+        let client = vbox_core::net::apply_network(builder)
             .build()
             .map_err(|e| format!("创建媒体下载客户端失败: {e}"))?;
         let mut response = client

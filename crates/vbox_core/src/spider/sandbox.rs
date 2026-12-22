@@ -1082,7 +1082,11 @@ fn load_module_source(env: &HostEnv, key: &str, stop: &AtomicBool) -> SandboxRes
         .client
         .as_ref()
         .map_err(|e| SandboxError::Host(format!("HTTP 客户端不可用: {e}")))?;
-    let mut req = client.get(key).timeout(Duration::from_secs(15));
+    // GitHub 国内代理模式：drpy 等远程模块（如 raw.githubusercontent.com）经镜像拉取。
+    let fetch_url = crate::net::rewrite_github_url(key);
+    let mut req = client
+        .get(&fetch_url)
+        .timeout(Duration::from_secs(15));
     for (k, v) in &env.extra_headers {
         req = req.header(k.as_str(), v.as_str());
     }

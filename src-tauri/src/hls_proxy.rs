@@ -717,12 +717,13 @@ impl HlsProxy {
                 register(init, "init");
             }
         }
-        let client = reqwest::blocking::Client::builder()
+        let builder = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(25))
             .connect_timeout(Duration::from_secs(10))
             .user_agent(UA)
             .cookie_store(true)
-            .danger_accept_invalid_certs(true)
+            .danger_accept_invalid_certs(true);
+        let client = vbox_core::net::apply_network(builder)
             .build()
             .map_err(|err| format!("创建 HLS 客户端失败: {err}"))?;
         let session = Arc::new(Session {
@@ -814,12 +815,13 @@ impl HlsProxy {
             touch_marker(&dir);
         }
 
-        let client = reqwest::blocking::Client::builder()
+        let builder = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(25))
             .connect_timeout(Duration::from_secs(10))
             .user_agent(UA)
             .cookie_store(true)
-            .danger_accept_invalid_certs(true)
+            .danger_accept_invalid_certs(true);
+        let client = vbox_core::net::apply_network(builder)
             .build()
             .map_err(|e| format!("创建 HLS 客户端失败: {e}"))?;
 
