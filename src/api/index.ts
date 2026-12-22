@@ -986,7 +986,7 @@ function demoAppPluginOverview(): AppPluginOverview {
   return {
     root: '',
     dataRoot: '',
-    sdkVersion: '1.2.0',
+    sdkVersion: '1.3.0',
     disabled: false,
     lastError: '',
     plugins,

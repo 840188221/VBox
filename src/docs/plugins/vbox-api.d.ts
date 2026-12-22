@@ -1,5 +1,5 @@
 /**
- * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.2.0）
+ * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.3.0）
  *
  * 用法：把本文件复制到插件工程的 src/vbox-api.d.ts（保持 .d.ts 后缀即可），
  * TypeScript 会自动获得 window.vbox 的类型；不需要 import。
@@ -72,6 +72,7 @@ type VBoxCapability =
   | 'auth.login'
   | 'files.pick'
   | 'ui'
+  | 'ui.kit'
   | 'log'
   | 'theme'
 
@@ -227,7 +228,51 @@ interface VBoxConfirmOptions {
   danger?: boolean
 }
 
+interface VBoxPosterCardAction {
+  /** 按钮文本（纯文本） */
+  label?: string
+  /** label 的别名 */
+  text?: string
+  ariaLabel?: string
+  title?: string
+  disabled?: boolean
+  onClick?: (event: MouseEvent) => void
+}
+
+interface VBoxPosterCardBadge {
+  text: string
+  /** progress = 播放进度胶囊（白字）；rating = 评分（金色） */
+  tone?: 'progress' | 'rating'
+}
+
+interface VBoxPosterCardOptions {
+  title: string
+  /** 封面 URL（远程图片请先走 vbox.media.image() 换成代理地址） */
+  cover?: string | null
+  alt?: string
+  badge?: VBoxPosterCardBadge | string | null
+  /** 封面底部进度百分比 0-100 */
+  progress?: number
+  subtitle?: string
+  description?: string
+  hint?: string
+  disabled?: boolean
+  ariaLabel?: string
+  actions?: VBoxPosterCardAction[]
+  onOpen?: () => void
+}
+
 interface VBoxUi {
+  /** VBox SDK UI Kit 版本（当前 1.0.0） */
+  readonly kitVersion: string
+  /**
+   * 创建与 VBox 首页一致的海报卡片 DOM（结构使用 SDK 注入的 vbox-ui-kit 样式）。
+   * 插件侧组件也可以直接使用公开类名：
+   * .vbox-card / .vbox-tag / .vbox-poster-grid / .vbox-poster-skeleton /
+   * .vbox-poster-card、__cover、__img、__fallback、__badge、__actions、__action、
+   * __progress、__progress-fill、__meta、__title、__line、__line--desc。
+   */
+  posterCard(options: VBoxPosterCardOptions): HTMLElement
   /** 轻提示，纯文本 */
   toast(message: string, options?: VBoxToastOptions): void
   /** 宿主原生确认框；点确定返回 true，取消/Esc/关闭返回 false */

@@ -1,0 +1,318 @@
+/* VBox 应用型插件公开 UI Kit（SDK 1.3.0）
+ * 由宿主随 SDK 注入到插件 iframe（<style id="vbox-ui-kit">）。
+ * 类名是本文件公开契约的一部分；只使用主题 token，支持亮/暗与亚克力主题。
+ */
+
+.vbox-card,
+.vbox-poster-card,
+.vbox-poster-skeleton {
+  box-sizing: border-box;
+}
+
+.vbox-card {
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+  color: var(--text);
+}
+
+.vbox-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* 海报网格：与 VBox 点播/搜索/收藏/历史的 VideoGrid 一致 */
+.vbox-poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-3);
+  width: 100%;
+}
+
+/* 海报卡片：与 VBox 首页 PosterCard 一致 */
+.vbox-poster-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-base, 0.18s) var(--ease, ease),
+    box-shadow var(--dur-base, 0.18s) var(--ease, ease),
+    transform var(--dur-base, 0.18s) var(--ease, ease);
+}
+
+.vbox-poster-card:hover,
+.vbox-poster-card:focus-visible {
+  box-shadow: var(--shadow-2);
+  transform: translateY(-2px);
+  outline: none;
+}
+
+.vbox-poster-card:active {
+  box-shadow: var(--shadow-1);
+  transform: translateY(0);
+}
+
+.vbox-poster-card.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.vbox-poster-card__cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.vbox-poster-card__cover > img,
+.vbox-poster-card__cover > picture,
+.vbox-poster-card__cover > video,
+.vbox-poster-card__cover > .vbox-poster-card__img,
+.vbox-poster-card__cover > .vbox-poster-card__fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.vbox-poster-card__cover img,
+.vbox-poster-card__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.vbox-poster-card__fallback {
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.vbox-poster-card__badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, #000 58%, transparent);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 45%);
+  backdrop-filter: blur(4px);
+}
+
+.vbox-poster-card__badge--rating {
+  color: #ffd66b;
+}
+
+.vbox-poster-card__actions {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: inline-flex;
+  gap: 6px;
+  width: auto;
+  height: auto;
+  transform: translate(-50%, -50%) scale(0.94);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease;
+}
+
+.vbox-poster-card:hover .vbox-poster-card__actions,
+.vbox-poster-card:focus-visible .vbox-poster-card__actions,
+.vbox-poster-card:focus-within .vbox-poster-card__actions {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  pointer-events: auto;
+}
+
+.vbox-poster-card__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, #000 62%, transparent);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.vbox-poster-card__action:hover {
+  background: var(--accent);
+  color: var(--text-on-accent, #fff);
+}
+
+.vbox-poster-card__action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.vbox-poster-card__progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: color-mix(in srgb, #000 35%, transparent);
+}
+
+.vbox-poster-card__progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.vbox-poster-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) 2px 2px;
+}
+
+.vbox-poster-card__title {
+  display: -webkit-box;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.vbox-poster-card__line {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vbox-poster-card__line--desc {
+  color: var(--text-faint);
+}
+
+/* 骨架：与 VBox SkeletonGrid 卡片形态一致 */
+.vbox-poster-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+}
+
+.vbox-poster-skeleton__cover {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-md);
+}
+
+.vbox-poster-skeleton__line {
+  width: 78%;
+  height: 13px;
+  border-radius: var(--radius-sm);
+}
+
+.vbox-poster-skeleton__line--short {
+  width: 46%;
+  height: 11px;
+}
+
+.vbox-poster-skeleton__cover,
+.vbox-poster-skeleton__line,
+.vbox-skeleton {
+  background-color: var(--surface-3);
+  animation: vbox-ui-skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes vbox-ui-skeleton-pulse {
+  0%,
+  100% {
+    background-color: var(--surface-3);
+    opacity: 1;
+  }
+  50% {
+    background-color: var(--surface-2);
+    opacity: 0.72;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vbox-poster-card,
+  .vbox-poster-card__actions,
+  .vbox-poster-card__action,
+  .vbox-poster-card__progress-fill {
+    transition: none;
+  }
+
+  .vbox-poster-skeleton__cover,
+  .vbox-poster-skeleton__line,
+  .vbox-skeleton {
+    animation: none;
+  }
+}

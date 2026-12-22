@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
-pub const SDK_VERSION: &str = "1.2.0";
+pub const SDK_VERSION: &str = "1.3.0";
 
 const ROOT_NAME: &str = "extensions";
 const DATA_ROOT_NAME: &str = "extensions-data";
@@ -1053,6 +1053,7 @@ const MAX_NET_BODY_BYTES: usize = 10 * 1024 * 1024;
 const MAX_NET_REDIRECTS: usize = 5;
 const SDK_SOURCE: &str = include_str!("plugin_sdk.js");
 const CRYPTO_SOURCE: &str = include_str!("plugin_crypto.js");
+const UI_KIT_SOURCE: &str = include_str!("plugin_ui_kit.css");
 
 fn coded_error(code: &str, message: impl Into<String>) -> String {
     format!("{code}: {}", message.into())
@@ -2397,8 +2398,9 @@ fn plugin_boot_injection(session: &RuntimeSession) -> String {
         .replace('>', "\\u003e");
     let crypto_source = CRYPTO_SOURCE;
     let sdk_source = SDK_SOURCE;
+    let ui_kit_source = UI_KIT_SOURCE;
     format!(
-        "<style id=\"vbox-plugin-base\">html,body{{background:transparent !important;}}</style><script>window.__VBOX_BOOT__={boot_text};</script><script>{crypto_source}</script><script>{sdk_source}</script>"
+        "<style id=\"vbox-plugin-base\">html,body{{background:transparent !important;}}</style><style id=\"vbox-ui-kit\">{ui_kit_source}</style><script>window.__VBOX_BOOT__={boot_text};</script><script>{crypto_source}</script><script>{sdk_source}</script>"
     )
 }
 
@@ -4769,9 +4771,12 @@ mod tests {
 
     #[test]
     fn sdk_version_is_bumped_with_capabilities() {
-        assert_eq!(SDK_VERSION, "1.2.0");
+        assert_eq!(SDK_VERSION, "1.3.0");
         assert!(PERMISSIONS.contains(&"files"));
         assert!(PERMISSIONS.contains(&"library"));
+        assert!(UI_KIT_SOURCE.contains(".vbox-poster-card"));
+        assert!(SDK_SOURCE.contains("posterCard"));
+        assert!(SDK_SOURCE.contains("ui.kit"));
     }
 
     #[test]

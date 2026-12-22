@@ -4,7 +4,7 @@
 
 **规范的效力顺序**：`spec.md`（行为契约）＞ `vbox-api.d.ts`（类型）＞ `manual.md`（实操）＞ 本文。任何文档与类型冲突时，以 `spec.md` 为准，并在插件仓库的 issue 里报告文档差异；不要自行猜测新接口。
 
-> 状态（SDK 1.2.0）：插件管理、运行时、内嵌元素播放（`player.embed`）、独立表面（`player.surface`）、字幕/音轨轨道（`player.tracks`）、宿主播放器控制条（`player.controls`）、弹幕叠加层（`danmaku`）、图片批量预取与缓存（`media.prefetch`）、统一本地文件选择与本地字幕选择（`files.pick` + `player.tracks`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式均已实现。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发者模式可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `VBox-plugins` 仓库的 `plugins/vbox-hello/`。
+> 状态（SDK 1.3.0）：插件管理、运行时、内嵌元素播放（`player.embed`）、独立表面（`player.surface`）、字幕/音轨轨道（`player.tracks`）、宿主播放器控制条（`player.controls`）、弹幕叠加层（`danmaku`）、图片批量预取与缓存（`media.prefetch`）、统一本地文件选择与本地字幕选择（`files.pick` + `player.tracks`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）、SDK UI Kit 公共样式 / `vbox.ui.posterCard()`（`ui.kit`）与开发者模式均已实现。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发者模式可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `VBox-plugins` 仓库的 `plugins/vbox-hello/`。
 
 ## 1. 给 AI 的固定输入
 
@@ -45,6 +45,7 @@
 - 滤镜 → `vbox.filters.list` / `apply` / `clear`，参数是已安装滤镜包的 id。不要内联 GLSL 或 lavfi 字符串；不要引导用户绕过 VBox 的滤镜设置；不要自动安装滤镜包。
 - 持久化 → `vbox.storage`，值必须 JSON 可序列化；单插件配额 5 MB。
 - 主题 → CSS 变量（`--bg`、`--surface-card`、`--text`、`--border-light`、`--accent`、`--text-on-accent`、`--space-*`、`--radius-*`、`--shadow-*`、`--fs-*` 等）加 `vbox.theme.onChange`；不要写死颜色。
+- 统一卡片 UI → 优先使用 SDK UI Kit 公开类名（`.vbox-card`、`.vbox-poster-grid`、`.vbox-poster-card` 等）或 `vbox.ui.posterCard(options)`，不要重复实现 VBox 的封面卡片样式；检测 `vbox.supports('ui.kit')`。
 - 系统交互 → `vbox.ui.toast / confirm / copyText / openUrl`。不要用 `window.open`、`alert`、`confirm`、`prompt` 代替。
 - 登录 → `vbox.auth.openLogin`（必须 `vbox.supports('auth.login')`）；登录成功后在宿主里验证，插件永远拿不到 Cookie。
 - 能力是否可用用 `vbox.supports(name)` 判断。规划能力不可用时，给出明确的降级提示（例如「当前 VBox 版本不支持内嵌播放，已改用覆盖层播放」或「请升级 VBox」）。**禁止**用 `<video>` 直接拉远程视频来假装 mpv 播放，也禁止用 iframe 内嵌网页代替所需功能。

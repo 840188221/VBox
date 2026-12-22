@@ -9,7 +9,7 @@
     pluginId: '',
     name: '',
     version: '',
-    sdkVersion: '1.2.0',
+    sdkVersion: '1.3.0',
     hostVersion: '',
     isDev: false,
     permissions: [],
@@ -50,6 +50,7 @@
     'auth.login',
     'files.pick',
     'ui',
+    'ui.kit',
     'log',
     'theme',
   ]
@@ -132,6 +133,12 @@
   function handleHostEvent(name, payload) {
     if (name === 'theme') {
       if (payload && (payload.mode === 'light' || payload.mode === 'dark')) themeMode = payload.mode
+      try {
+        document.documentElement.setAttribute('data-vbox-theme', themeMode)
+        document.documentElement.style.colorScheme = themeMode
+      } catch (error) {
+        /* 忽略 */
+      }
       if (payload) applyTokens(payload.tokens)
       themeListeners.forEach(function (listener) {
         try {
@@ -1447,7 +1454,158 @@
       })
     : null
 
+  function createPosterCard(options) {
+    var opts = options || {}
+    var doc = document
+    var title = opts.title == null ? '' : String(opts.title)
+    var coverUrl = opts.cover == null ? '' : String(opts.cover)
+    var subtitleSet = opts.subtitle !== undefined && opts.subtitle !== null
+    var descriptionSet = opts.description !== undefined && opts.description !== null
+    var subtitle = subtitleSet ? String(opts.subtitle) : ''
+    var description = descriptionSet ? String(opts.description) : ''
+    var disabled = Boolean(opts.disabled)
+    var card = doc.createElement('div')
+    card.className = 'vbox-poster-card' + (disabled ? ' is-disabled' : '')
+    card.setAttribute('role', 'button')
+    card.tabIndex = disabled ? -1 : 0
+    if (disabled) card.setAttribute('aria-disabled', 'true')
+    var ariaLabel = opts.ariaLabel
+      ? String(opts.ariaLabel)
+      : [title, subtitle, description]
+          .filter(function (value) {
+            return Boolean(value && value.trim())
+          })
+          .join('，')
+    if (ariaLabel) card.setAttribute('aria-label', ariaLabel)
+    if (opts.hint) card.title = String(opts.hint)
+
+    var cover = doc.createElement('span')
+    cover.className = 'vbox-poster-card__cover'
+    var fallback = doc.createElement('span')
+    fallback.className = 'vbox-poster-card__fallback'
+    fallback.setAttribute('aria-hidden', 'true')
+    fallback.textContent = title.trim().charAt(0) || '影'
+    cover.appendChild(fallback)
+    if (coverUrl) {
+      var img = doc.createElement('img')
+      img.className = 'vbox-poster-card__img'
+      img.src = coverUrl
+      img.alt = opts.alt != null ? String(opts.alt) : title
+      img.loading = 'lazy'
+      img.decoding = 'async'
+      img.draggable = false
+      img.addEventListener('error', function () {
+        if (img.parentNode) img.parentNode.removeChild(img)
+      })
+      cover.appendChild(img)
+    }
+
+    var badge = opts.badge
+    var badgeText = ''
+    var badgeRating = false
+    if (typeof badge === 'string') {
+      badgeText = badge.trim()
+    } else if (badge && typeof badge === 'object') {
+      badgeText = String(badge.text == null ? '' : badge.text).trim()
+      badgeRating = badge.tone === 'rating'
+    }
+    if (badgeText) {
+      var badgeEl = doc.createElement('span')
+      badgeEl.className =
+        'vbox-poster-card__badge' + (badgeRating ? ' vbox-poster-card__badge--rating' : '')
+      badgeEl.textContent = badgeText
+      cover.appendChild(badgeEl)
+    }
+
+    var actions = Array.isArray(opts.actions)
+      ? opts.actions.filter(function (action) {
+          return action && (action.label || action.text || action.ariaLabel)
+        })
+      : []
+    if (actions.length) {
+      var actionsEl = doc.createElement('span')
+      actionsEl.className = 'vbox-poster-card__actions'
+      actions.forEach(function (action) {
+        var btn = doc.createElement('button')
+        btn.type = 'button'
+        btn.className = 'vbox-poster-card__action'
+        btn.textContent = String(
+          action.label != null ? action.label : action.text != null ? action.text : '',
+        )
+        var actionLabel = action.ariaLabel
+          ? String(action.ariaLabel)
+          : action.title
+            ? String(action.title)
+            : btn.textContent
+        if (actionLabel) {
+          btn.setAttribute('aria-label', actionLabel)
+          btn.title = action.title ? String(action.title) : actionLabel
+        }
+        if (action.disabled) btn.disabled = true
+        btn.addEventListener('click', function (event) {
+          event.stopPropagation()
+          if (action.disabled) return
+          if (typeof action.onClick === 'function') action.onClick(event)
+        })
+        actionsEl.appendChild(btn)
+      })
+      cover.appendChild(actionsEl)
+    }
+
+    var progress = Number(opts.progress)
+    if (Number.isFinite(progress) && progress > 0) {
+      var pct = Math.max(0, Math.min(100, Math.round(progress)))
+      var bar = doc.createElement('span')
+      bar.className = 'vbox-poster-card__progress'
+      bar.setAttribute('aria-hidden', 'true')
+      var fill = doc.createElement('span')
+      fill.className = 'vbox-poster-card__progress-fill'
+      fill.style.width = pct + '%'
+      bar.appendChild(fill)
+      cover.appendChild(bar)
+    }
+    card.appendChild(cover)
+
+    var meta = doc.createElement('span')
+    meta.className = 'vbox-poster-card__meta'
+    var titleEl = doc.createElement('span')
+    titleEl.className = 'vbox-poster-card__title'
+    titleEl.textContent = title
+    meta.appendChild(titleEl)
+    if (subtitleSet) {
+      var subtitleEl = doc.createElement('span')
+      subtitleEl.className = 'vbox-poster-card__line'
+      subtitleEl.textContent = subtitle
+      meta.appendChild(subtitleEl)
+    }
+    if (descriptionSet) {
+      var descEl = doc.createElement('span')
+      descEl.className = 'vbox-poster-card__line vbox-poster-card__line--desc'
+      descEl.textContent = description
+      meta.appendChild(descEl)
+    }
+    card.appendChild(meta)
+
+    function openCard() {
+      if (disabled) return
+      if (typeof opts.onOpen === 'function') opts.onOpen()
+    }
+    card.addEventListener('click', openCard)
+    card.addEventListener('keydown', function (event) {
+      if (event.target !== event.currentTarget) return
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        openCard()
+      }
+    })
+    return card
+  }
+
   var ui = {
+    /** VBox SDK UI Kit 版本；样式由宿主随 SDK 以 <style id="vbox-ui-kit"> 注入 */
+    kitVersion: '1.0.0',
+    /** 创建与 VBox 首页一致的海报卡片 DOM（Vue/React/原生均可直接插入节点） */
+    posterCard: createPosterCard,
     toast: function (message, options) {
       fire('ui.toast', { message: String(message), options: options || {} })
     },
@@ -1501,7 +1659,7 @@
     id: boot.pluginId || '',
     name: boot.name || '',
     version: boot.version || '',
-    sdkVersion: boot.sdkVersion || '1.2.0',
+    sdkVersion: boot.sdkVersion || '1.3.0',
     hostVersion: boot.hostVersion || '',
     isDev: Boolean(boot.isDev),
   })
