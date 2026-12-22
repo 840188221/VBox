@@ -22,7 +22,7 @@ pub const MAX_MEDIA_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_MOOV_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_HEAD_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SAMPLES: usize = 2_000_000;
-const CACHE_BUDGET_BYTES: u64 = 1024 * 1024 * 1024;
+const CACHE_BUDGET_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 

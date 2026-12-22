@@ -46,7 +46,7 @@ pub struct NetworkPrefs {
 impl Default for NetworkPrefs {
     fn default() -> Self {
         Self {
-            mode: NetworkMode::System,
+            mode: NetworkMode::Direct,
             custom_proxy: String::new(),
             github_proxy: default_github_proxy(),
             github_mirror: default_github_mirror(),
@@ -319,12 +319,12 @@ mod tests {
     }
 
     #[test]
-    fn defaults_to_system_proxy_and_github_proxy_on_when_missing() {
+    fn defaults_to_direct_and_github_proxy_on_when_missing() {
         let dir = temp_dir("missing");
         let store = NetworkPrefsStore::new(&dir);
         let prefs = store.load();
         assert_eq!(prefs, NetworkPrefs::default());
-        assert_eq!(prefs.mode, NetworkMode::System);
+        assert_eq!(prefs.mode, NetworkMode::Direct);
         assert!(prefs.github_proxy);
         assert_eq!(prefs.github_mirror, DEFAULT_GITHUB_MIRROR_ID);
         assert!(!store.path().exists());

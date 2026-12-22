@@ -110,9 +110,9 @@ const LOOPBACK_NO_PROXY: &str = "localhost,127.0.0.1,::1";
 #[serde(rename_all = "lowercase")]
 pub enum NetworkMode {
     /// 跟随系统 / 环境变量代理
-    #[default]
     System,
-    /// 直连
+    /// 直连（默认：保持旧版行为，避免未配置代理时被系统代理拖慢）
+    #[default]
     Direct,
     /// 自定义 HTTP(S) 代理
     Custom,
