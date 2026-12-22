@@ -15,6 +15,15 @@ import { usePlaybackStore } from '@/store/playback'
 import { usePluginsStore } from '@/store/plugins'
 import { useUiStore } from '@/store/ui'
 import { copyToClipboard } from '@/utils/clipboard'
+import {
+  DEFAULT_DANMAKU_COLOR,
+  DEFAULT_DANMAKU_FONT_FAMILY,
+  DEFAULT_DANMAKU_FONT_WEIGHT,
+  isDanmakuColor,
+  isDanmakuFontFamily,
+  normalizeDanmakuColor as normalizeCssColor,
+  normalizeDanmakuFontWeight,
+} from '@/utils/danmaku'
 import type {
   DownloadAction,
   DownloadStartPayload,
@@ -1425,6 +1434,21 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
   if (has('danmakuArea')) {
     out.danmakuArea = normalizeDanmakuArea(raw.danmakuArea, 'quarter')
   }
+  if (has('danmakuFontFamily')) {
+    if (!isDanmakuFontFamily(raw.danmakuFontFamily)) {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmakuFontFamily 只能是 default / sans / serif / kai / round')
+    }
+    out.danmakuFontFamily = raw.danmakuFontFamily
+  }
+  if (has('danmakuFontWeight')) {
+    out.danmakuFontWeight = danmakuNumber(raw.danmakuFontWeight, 100, 900, 'danmakuFontWeight')
+  }
+  if (has('danmakuColor')) {
+    if (!isDanmakuColor(raw.danmakuColor)) {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmakuColor 必须是有效的颜色值')
+    }
+    out.danmakuColor = normalizeCssColor(raw.danmakuColor)
+  }
   if (has('miniProgress')) {
     if (typeof raw.miniProgress !== 'boolean') {
       throw rpcError('E_INVALID_ARGUMENT', 'miniProgress 必须是布尔值')
@@ -1474,6 +1498,9 @@ function createPlayerControlsConfig(
     danmakuSpeed: 150,
     danmakuFontSize: 16,
     danmakuArea: 'quarter',
+    danmakuFontFamily: DEFAULT_DANMAKU_FONT_FAMILY,
+    danmakuFontWeight: DEFAULT_DANMAKU_FONT_WEIGHT,
+    danmakuColor: DEFAULT_DANMAKU_COLOR,
     miniProgress: false,
     introSec: null,
     outroSec: null,
@@ -1600,6 +1627,21 @@ function normalizeDanmakuPatch(
   if (has('fontSize')) next.fontSize = danmakuNumber(raw.fontSize, 8, 64, 'fontSize')
   if (has('opacity')) next.opacity = danmakuNumber(raw.opacity, 0, 1, 'opacity')
   if (has('area')) next.area = normalizeDanmakuArea(raw.area, current.area)
+  if (has('fontFamily')) {
+    if (!isDanmakuFontFamily(raw.fontFamily)) {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmaku fontFamily 只能是 default / sans / serif / kai / round')
+    }
+    next.fontFamily = raw.fontFamily
+  }
+  if (has('fontWeight')) {
+    next.fontWeight = normalizeDanmakuFontWeight(danmakuNumber(raw.fontWeight, 100, 900, 'fontWeight'))
+  }
+  if (has('color')) {
+    if (!isDanmakuColor(raw.color)) {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmaku color 必须是有效的颜色值')
+    }
+    next.color = normalizeCssColor(raw.color)
+  }
   return next
 }
 
@@ -1615,6 +1657,26 @@ async function handleDanmakuCall(method: string, params: Record<string, unknown>
       fontSize: raw.fontSize === undefined ? 16 : danmakuNumber(raw.fontSize, 8, 64, 'fontSize'),
       opacity: raw.opacity === undefined ? 1 : danmakuNumber(raw.opacity, 0, 1, 'opacity'),
       area: normalizeDanmakuArea(raw.area, 'quarter'),
+      fontFamily:
+        raw.fontFamily === undefined
+          ? DEFAULT_DANMAKU_FONT_FAMILY
+          : isDanmakuFontFamily(raw.fontFamily)
+            ? raw.fontFamily
+            : (() => {
+                throw rpcError('E_INVALID_ARGUMENT', 'danmaku fontFamily 只能是 default / sans / serif / kai / round')
+              })(),
+      fontWeight:
+        raw.fontWeight === undefined
+          ? DEFAULT_DANMAKU_FONT_WEIGHT
+          : normalizeDanmakuFontWeight(danmakuNumber(raw.fontWeight, 100, 900, 'fontWeight')),
+      color:
+        raw.color === undefined
+          ? DEFAULT_DANMAKU_COLOR
+          : isDanmakuColor(raw.color)
+            ? normalizeCssColor(raw.color)
+            : (() => {
+                throw rpcError('E_INVALID_ARGUMENT', 'danmaku color 必须是有效的颜色值')
+              })(),
       epoch: 1,
     }
     const id = `dm-${++danmakuSeq}`

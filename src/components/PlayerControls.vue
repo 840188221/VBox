@@ -10,7 +10,15 @@ import SolarIcon from '@/components/SolarIcon.vue'
 import MorphIcon from '@/components/MorphIcon.vue'
 import type { SolarIconName } from '@/icons/solar'
 import { formatDuration } from '@/utils/format'
-import type { Episode, PlayerState, PlayerTrack, PluginInfo } from '@/types'
+import {
+  DANMAKU_COLOR_OPTIONS,
+  DANMAKU_FONT_OPTIONS,
+  DANMAKU_WEIGHT_OPTIONS,
+  DEFAULT_DANMAKU_COLOR,
+  DEFAULT_DANMAKU_FONT_FAMILY,
+  DEFAULT_DANMAKU_FONT_WEIGHT,
+} from '@/utils/danmaku'
+import type { DanmakuFontFamily, Episode, PlayerState, PlayerTrack, PluginInfo } from '@/types'
 
 interface PlayerQualityOption {
   id: string
@@ -55,6 +63,9 @@ const props = withDefaults(
     danmakuSpeed?: number
     danmakuFontSize?: number
     danmakuArea?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+    danmakuFontFamily?: DanmakuFontFamily
+    danmakuFontWeight?: number
+    danmakuColor?: string
     /** 迷你进度条开关状态 */
     miniProgress?: boolean
     /** 当前线路的选集；空数组时「选集」按钮置灰 */
@@ -103,6 +114,9 @@ const props = withDefaults(
     danmakuSpeed: 150,
     danmakuFontSize: 16,
     danmakuArea: 'quarter',
+    danmakuFontFamily: DEFAULT_DANMAKU_FONT_FAMILY,
+    danmakuFontWeight: DEFAULT_DANMAKU_FONT_WEIGHT,
+    danmakuColor: DEFAULT_DANMAKU_COLOR,
     miniProgress: false,
     episodes: () => [],
     activeEpisode: -1,
@@ -136,6 +150,9 @@ const emit = defineEmits<{
   (e: 'set-danmaku-speed', value: number): void
   (e: 'set-danmaku-font-size', value: number): void
   (e: 'set-danmaku-area', value: 'quarter' | 'half' | 'threeQuarter' | 'full'): void
+  (e: 'set-danmaku-font-family', value: DanmakuFontFamily): void
+  (e: 'set-danmaku-font-weight', value: number): void
+  (e: 'set-danmaku-color', value: string): void
   (e: 'toggle-mini-progress'): void
   (e: 'select-quality', id: string): void
   (e: 'select-subtitle', id: string): void
@@ -1233,6 +1250,55 @@ function episodeText(episode: Episode, index: number): string {
                 </button>
               </div>
             </div>
+            <div class="danmaku-setting-row">
+              <span>字体</span>
+              <div class="danmaku-area-segments danmaku-font-segments" role="group" aria-label="弹幕字体">
+                <button
+                  v-for="option in DANMAKU_FONT_OPTIONS"
+                  :key="option.id"
+                  type="button"
+                  class="danmaku-area-segment"
+                  :class="{ 'is-current': danmakuFontFamily === option.id }"
+                  :aria-pressed="danmakuFontFamily === option.id"
+                  @click="emit('set-danmaku-font-family', option.id)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+            <div class="danmaku-setting-row">
+              <span>粗细</span>
+              <div class="danmaku-area-segments danmaku-weight-segments" role="group" aria-label="弹幕粗细">
+                <button
+                  v-for="option in DANMAKU_WEIGHT_OPTIONS"
+                  :key="option.value"
+                  type="button"
+                  class="danmaku-area-segment"
+                  :class="{ 'is-current': danmakuFontWeight === option.value }"
+                  :aria-pressed="danmakuFontWeight === option.value"
+                  @click="emit('set-danmaku-font-weight', option.value)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+            <div class="danmaku-setting-row">
+              <span>颜色</span>
+              <div class="danmaku-color-swatches" role="group" aria-label="弹幕颜色">
+                <button
+                  v-for="option in DANMAKU_COLOR_OPTIONS"
+                  :key="option.value"
+                  type="button"
+                  class="danmaku-color-swatch"
+                  :class="{ 'is-current': String(danmakuColor).toLowerCase() === option.value }"
+                  :style="{ '--swatch-color': option.value }"
+                  :aria-label="option.label"
+                  :title="option.label"
+                  :aria-pressed="String(danmakuColor).toLowerCase() === option.value"
+                  @click="emit('set-danmaku-color', option.value)"
+                ></button>
+              </div>
+            </div>
             <label class="danmaku-setting-slider">
               <span class="danmaku-setting-label">
                 不透明度
@@ -1844,6 +1910,55 @@ function episodeText(episode: Episode, index: number): string {
                     >
                       {{ option.label }}
                     </button>
+                  </div>
+                </div>
+                <div class="danmaku-setting-row">
+                  <span>字体</span>
+                  <div class="danmaku-area-segments danmaku-font-segments" role="group" aria-label="弹幕字体">
+                    <button
+                      v-for="option in DANMAKU_FONT_OPTIONS"
+                      :key="option.id"
+                      type="button"
+                      class="danmaku-area-segment"
+                      :class="{ 'is-current': danmakuFontFamily === option.id }"
+                      :aria-pressed="danmakuFontFamily === option.id"
+                      @click="emit('set-danmaku-font-family', option.id)"
+                    >
+                      {{ option.label }}
+                    </button>
+                  </div>
+                </div>
+                <div class="danmaku-setting-row">
+                  <span>粗细</span>
+                  <div class="danmaku-area-segments danmaku-weight-segments" role="group" aria-label="弹幕粗细">
+                    <button
+                      v-for="option in DANMAKU_WEIGHT_OPTIONS"
+                      :key="option.value"
+                      type="button"
+                      class="danmaku-area-segment"
+                      :class="{ 'is-current': danmakuFontWeight === option.value }"
+                      :aria-pressed="danmakuFontWeight === option.value"
+                      @click="emit('set-danmaku-font-weight', option.value)"
+                    >
+                      {{ option.label }}
+                    </button>
+                  </div>
+                </div>
+                <div class="danmaku-setting-row">
+                  <span>颜色</span>
+                  <div class="danmaku-color-swatches" role="group" aria-label="弹幕颜色">
+                    <button
+                      v-for="option in DANMAKU_COLOR_OPTIONS"
+                      :key="option.value"
+                      type="button"
+                      class="danmaku-color-swatch"
+                      :class="{ 'is-current': String(danmakuColor).toLowerCase() === option.value }"
+                      :style="{ '--swatch-color': option.value }"
+                      :aria-label="option.label"
+                      :title="option.label"
+                      :aria-pressed="String(danmakuColor).toLowerCase() === option.value"
+                      @click="emit('set-danmaku-color', option.value)"
+                    ></button>
                   </div>
                 </div>
                 <label class="danmaku-setting-slider">
@@ -2664,6 +2779,45 @@ function episodeText(episode: Episode, index: number): string {
   background: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.12));
   color: #fff;
   font-weight: 600;
+}
+
+.danmaku-font-segments {
+  grid-template-columns: repeat(5, auto);
+}
+
+.danmaku-weight-segments {
+  grid-template-columns: repeat(3, auto);
+}
+
+.danmaku-color-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.danmaku-color-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-radius: 50%;
+  background: var(--swatch-color);
+  cursor: pointer;
+  transition:
+    transform 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.danmaku-color-swatch:hover {
+  border-color: rgba(255, 255, 255, 0.7);
+  transform: scale(1.08);
+}
+
+.danmaku-color-swatch.is-current {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 72%, transparent);
+  transform: scale(1.08);
 }
 
 .danmaku-setting-slider {

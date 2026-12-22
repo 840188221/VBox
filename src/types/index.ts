@@ -1210,6 +1210,8 @@ export interface DanmakuRawItem {
   text: string
 }
 
+export type DanmakuFontFamily = 'default' | 'sans' | 'serif' | 'kai' | 'round'
+
 export interface DanmakuOverlayItem {
   id?: string
   timeMs: number
@@ -1227,6 +1229,9 @@ export interface PluginDanmakuConfig {
   fontSize: number
   opacity: number
   area: 'quarter' | 'half' | 'threeQuarter' | 'full'
+  fontFamily: DanmakuFontFamily
+  fontWeight: number
+  color: string
   epoch: number
 }
 
@@ -1256,6 +1261,9 @@ export interface PluginPlayerControlsConfig {
   danmakuSpeed?: number
   danmakuFontSize?: number
   danmakuArea?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+  danmakuFontFamily?: DanmakuFontFamily
+  danmakuFontWeight?: number
+  danmakuColor?: string
   miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null
@@ -1269,6 +1277,9 @@ export interface PluginPlayerControlsAction {
   index?: number
   qualityId?: string
   area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+  fontFamily?: DanmakuFontFamily
+  fontWeight?: number
+  color?: string
   value?: number
   muted?: boolean
 }

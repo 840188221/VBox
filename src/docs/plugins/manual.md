@@ -527,6 +527,7 @@ if (vbox.supports('player.controls')) {
 ```
 
 - 播放/暂停、进度拖拽、音量/静音、倍速、全屏和 `enhance` 会话滤镜浮层由宿主直接执行；`episodes` 驱动选集浮层，`qualities` 驱动分辨率浮层（`activeQuality` 为选中项 id）。
+- `danmakuSettings: true` 时弹幕按钮会显示宿主弹幕设置浮层：显示区域、字体（`danmakuFontFamily`：默认/黑体/宋体/楷体/圆体）、粗细（`danmakuFontWeight`：细体/中等/粗体）、颜色（`danmakuColor`）、不透明度、滚动速度、字号；收听 `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color` 等 action 并回写 `update()`。弹幕按钮收进「更多操作」后仍保留同一弹幕设置二级浮层。
 - 先检测 `vbox.supports('player.controls')`；缺失时退回覆盖层播放以保留宿主原版控件。打开自己的抽屉/弹层时调用 `controls.setHidden(true)`，关闭后恢复；`controls.destroy()` 或页面卸载会移除控制条并清理会话滤镜。
 - 启用 `enhance` 按钮需要 `filters` 权限；按钮只能取 `vbox-api.d.ts` 中的 `VBoxPlayerControlButton` 列表。
 
@@ -609,6 +610,9 @@ if (vbox.supports('danmaku')) {
     enabled: true,
     speed: 150,
     fontSize: 16,
+    fontFamily: 'default',
+    fontWeight: 600,
+    color: '#ffffff',
   })
   await danmaku.addItems([{ timeMs: 1200, text: '顶部弹幕', mode: 'top', color: '#ffcc66' }])
   await danmaku.setEnabled(danmakuVisible)
@@ -618,6 +622,7 @@ if (vbox.supports('danmaku')) {
 
 - 宿主用 `danmaku` 库把弹幕叠加在原生播放器上，跟随宿主播放进度自动显隐、暂停与 seek；VBox 原生播放器的弹幕也改为使用同一组件与库（不再走 mpv ASS 字幕）。
 - `timeMs` 毫秒；`mode` 支持 `rtl` / `ltr` / `top` / `bottom`，也兼容 B 站数值（4 底部、5 顶部）；`color` 可传 `0xRRGGBB` 或 CSS 颜色。最多 10000 条，单条文本截断 200 字符。
+- 全局外观支持 `fontFamily`（`default` / `sans` / `serif` / `kai` / `round`）、`fontWeight`（100-900）与 `color`；单条 `item.color` 优先。文本中的 `[笑哭]`、`[赞]` 等平台表情码会转为 Emoji 并附带 Emoji 字体回退。
 - 切集用 `setItems()`（重置游标），分页/新发用 `addItems()`（按 id 或时间+文本去重）；打开插件自己的抽屉/弹层时可 `setEnabled(false)`；`destroy()` 或 iframe 卸载移除。需要 `player` 权限，同一插件会话只允许一个弹幕层。
 
 ## 7. 下载：`vbox.download`

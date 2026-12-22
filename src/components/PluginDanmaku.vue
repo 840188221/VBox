@@ -36,6 +36,9 @@ const enabled = computed(
       :opacity="config.opacity"
       :rate="state.rate"
       :area="config.area"
+      :font-family="config.fontFamily"
+      :font-weight="config.fontWeight"
+      :color="config.color"
     />
   </div>
 </template>

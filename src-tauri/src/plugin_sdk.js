@@ -793,6 +793,13 @@
     if (hasOwnKey(src, 'danmakuArea') && typeof src.danmakuArea === 'string') {
       out.danmakuArea = src.danmakuArea
     }
+    if (hasOwnKey(src, 'danmakuFontFamily') && typeof src.danmakuFontFamily === 'string') {
+      out.danmakuFontFamily = src.danmakuFontFamily
+    }
+    if (hasOwnKey(src, 'danmakuFontWeight')) out.danmakuFontWeight = Number(src.danmakuFontWeight)
+    if (hasOwnKey(src, 'danmakuColor') && typeof src.danmakuColor === 'string') {
+      out.danmakuColor = src.danmakuColor
+    }
     if (hasOwnKey(src, 'miniProgress')) out.miniProgress = Boolean(src.miniProgress)
     if (hasOwnKey(src, 'introSec')) {
       out.introSec =
@@ -929,6 +936,11 @@
     if (hasOwnKey(src, 'fontSize')) out.fontSize = Number(src.fontSize)
     if (hasOwnKey(src, 'opacity')) out.opacity = Number(src.opacity)
     if (hasOwnKey(src, 'area') && typeof src.area === 'string') out.area = src.area
+    if (hasOwnKey(src, 'fontFamily') && typeof src.fontFamily === 'string') {
+      out.fontFamily = src.fontFamily
+    }
+    if (hasOwnKey(src, 'fontWeight')) out.fontWeight = Number(src.fontWeight)
+    if (hasOwnKey(src, 'color') && typeof src.color === 'string') out.color = src.color
     return out
   }
 
