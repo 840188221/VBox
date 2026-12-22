@@ -684,7 +684,8 @@ const off = vbox.theme.onChange((mode) => {
 - `copyText` 复制纯文本；`openUrl` 仅接受 `http:` / `https:`，在用户手势内调用，宿主可用系统浏览器打开。
 - 主题：宿主在 iframe 文档上注入设计 token 与基础样式，并在 `<html>` 设置 `data-vbox-theme="light"` 或 `"dark"`；`vbox.theme.tokens` 是当前 token 的快照，`onChange` 在主题切换后触发。插件应只使用 token，不写死颜色（详见第 8 节）。
 - **SDK UI Kit（SDK 1.3.0）**：宿主随 SDK 注入公共样式 `<style id="vbox-ui-kit">`，提供与 VBox 宿主一致的卡片与海报卡片样式（只依赖设计 token，跟随主题与亚克力变化）：
-  - 布局 / 通用：`.vbox-card`、`.vbox-tag`、`.vbox-poster-grid`、`.vbox-poster-skeleton`（配合 BEM 元素 `__cover` / `__line` / `__line--short`）。
+  - 布局 / 通用：`.vbox-card`、`.vbox-tag`、`.vbox-toolbar`、`.vbox-icon-btn`、`.vbox-segmented` + `.vbox-segmented__item`（`is-active`）、`.vbox-poster-grid`、`.vbox-poster-skeleton`（配合 BEM 元素 `__cover` / `__line` / `__line--short`）。
+  - 工具条 / 分段筛选 / 圆形按钮：与 VBox 下载页等页面头部同款「卡片底 + `--shadow-1`」胶囊；`.vbox-segmented__item.is-active` 为实心主色胶囊，`.vbox-icon-btn` 为 36px 圆形按钮（hover 升级 `--shadow-2`）。
   - 海报卡片：`.vbox-poster-card`（状态 `.is-disabled`），元素 `.vbox-poster-card__cover`、`__img`、`__fallback`、`__badge`（修饰 `--rating`）、`__actions`、`__action`、`__progress`、`__progress-fill`、`__meta`、`__title`、`__line`、`__line--desc`。封面固定 `2:3`，标题 2 行截断，其余信息单行省略；hover/focus 上浮并显示操作按钮。
   - JS 便捷方法：`vbox.ui.posterCard(options)` 返回一个填充了类名、结构、键盘/点击语义和操作按钮的 `HTMLElement`；`vbox.ui.kitVersion` 为 UI Kit 版本（当前 `1.0.0`）；支持检测使用 `vbox.supports('ui.kit')`。Vue / React 组件可直接按上述类名渲染，也可以用 `posterCard()` 生成节点。
 

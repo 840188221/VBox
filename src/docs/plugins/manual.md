@@ -246,7 +246,7 @@ grid.appendChild(
 )
 ```
 
-- 公开类名：`vbox-card`、`vbox-tag`、`vbox-poster-grid`、`vbox-poster-card` 及其 BEM 元素（`__cover` / `__img` / `__fallback` / `__badge` / `__actions` / `__action` / `__progress` / `__progress-fill` / `__meta` / `__title` / `__line` / `__line--desc`）、`vbox-poster-skeleton`（`__cover` / `__line` / `__line--short`）、`vbox-skeleton`。样式完全由 token 驱动，自动适配亮/暗主题。
+- 公开类名：`vbox-card`、`vbox-tag`、`vbox-toolbar`、`vbox-icon-btn`、`vbox-segmented`（配合 `vbox-segmented__item` / `.is-active`）、`vbox-poster-grid`、`vbox-poster-card` 及其 BEM 元素（`__cover` / `__img` / `__fallback` / `__badge` / `__actions` / `__action` / `__progress` / `__progress-fill` / `__meta` / `__title` / `__line` / `__line--desc`）、`vbox-poster-skeleton`（`__cover` / `__line` / `__line--short`）、`vbox-skeleton`。样式完全由 token 驱动，自动适配亮/暗主题。
 - `vbox.ui.kitVersion` 返回 UI Kit 版本（当前 `1.0.0`）；`vbox.supports('ui.kit')` 用于检测宿主是否支持。
 
 ## 4. 开发期预览与 mock
