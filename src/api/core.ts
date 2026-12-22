@@ -329,6 +329,11 @@ export interface PlayerOpenParams {
   decryptKey?: string
 }
 
+// 把发起播放的窗口绑定为当前 Inline 渲染目标（主窗口 / 插件独立窗口）
+export function playerBindWindow() {
+  return invoke<void>('player_bind_window')
+}
+
 // 打开直链（后端会替换当前媒体）
 export function playerOpen(params: PlayerOpenParams) {
   return invoke<void>('player_open', {
@@ -492,6 +497,16 @@ export function extSessionOpen(key: string) {
 /** 关闭插件运行时会话并释放其资源 */
 export function extSessionClose(sid: string) {
   return invoke<void>('ext_session_close', { sid })
+}
+
+/** 在独立 Tauri 窗口中打开插件（已存在则聚焦） */
+export function pluginWindowOpen(key: string, page: string, title: string) {
+  return invoke<void>('plugin_window_open', { key, page, title })
+}
+
+/** 恢复主窗口并导航到该插件页面（由插件独立窗口标题栏“缩回”调用） */
+export function pluginWindowRetract(key: string, page: string) {
+  return invoke<void>('plugin_window_retract', { key, page })
 }
 
 /** 当前登记的开发插件列表 */

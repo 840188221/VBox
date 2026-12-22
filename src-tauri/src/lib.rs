@@ -23,6 +23,7 @@ mod menu;
 mod pan_credentials;
 mod playback_cache;
 mod player;
+mod plugin_window;
 mod player_host;
 mod player_prefs;
 mod plugins;
@@ -555,6 +556,9 @@ pub fn run() {
             app_plugins::ext_open_dir,
             app_plugins::ext_session_open,
             app_plugins::ext_session_close,
+            plugin_window::plugin_window_open,
+            plugin_window::plugin_window_retract,
+            player::player_bind_window,
             app_plugins::ext_dev_overview,
             app_plugins::ext_dev_pick_dir,
             app_plugins::ext_pick_files,

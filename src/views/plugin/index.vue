@@ -498,15 +498,15 @@ async function init() {
       void api.appPluginSessionClose(info.sessionId).catch(() => {})
       return
     }
-    if (!info.devBase) {
-      const base = await api.localBase()
-      if (!base) throw new Error('本地服务尚未启动')
-      if (seq !== loadSeq) {
-        void api.appPluginSessionClose(info.sessionId).catch(() => {})
-        return
-      }
-      localBase.value = base.replace(/\/+$/, '')
+    // 本地服务既用于开发插件的文档源兜底，也始终用于图片代理 / 媒体流 / 下载链接；
+    // 开发插件同样必须拿到 localBase，否则 media.image 会报“本地服务尚未启动”。
+    const base = await api.localBase()
+    if (!base) throw new Error('本地服务尚未启动')
+    if (seq !== loadSeq) {
+      void api.appPluginSessionClose(info.sessionId).catch(() => {})
+      return
     }
+    localBase.value = base.replace(/\/+$/, '')
     session.value = info
   } catch (error) {
     if (seq === loadSeq) errorText.value = api.formatError(error)
@@ -2676,6 +2676,7 @@ function goBack() {
 }
 
 let devChangedUnlisten: (() => void) | null = null
+let pluginWindowOpenedUnlisten: (() => void) | null = null
 
 onMounted(() => {
   document.documentElement.classList.add('plugin-page-active')
@@ -2692,6 +2693,10 @@ onMounted(() => {
         void plugins.refresh()
         void init()
       })
+      pluginWindowOpenedUnlisten = await listen('plugin-window-opened', () => {
+        // 插件的独立窗口已创建：主窗口让出全局 mpv 实例与插件会话播放
+        void stopPluginPlayback(true)
+      })
     } catch {
       // 浏览器预览没有 Tauri 事件系统
     }
@@ -2702,6 +2707,8 @@ onBeforeUnmount(() => {
   loadSeq += 1
   devChangedUnlisten?.()
   devChangedUnlisten = null
+  pluginWindowOpenedUnlisten?.()
+  pluginWindowOpenedUnlisten = null
   window.removeEventListener('message', onMessage)
   window.removeEventListener('resize', onPluginWindowResize)
   document.removeEventListener('fullscreenchange', onFullscreenChange)

@@ -631,6 +631,7 @@ export async function playerOpen(
   decryptKey?: string,
 ): Promise<void> {
   if (!isTauri) return
+  await core.playerBindWindow().catch(() => {})
   await core.playerOpen({ url, headers, startSec, mediaInfo, forceDirect, decryptKey })
 }
 
@@ -1108,6 +1109,16 @@ export function appPluginSessionOpen(key: string): Promise<ExtSessionInfo> {
 export function appPluginSessionClose(sid: string): Promise<void> {
   if (demoMode) return Promise.resolve()
   return core.extSessionClose(sid)
+}
+
+export function pluginWindowOpen(key: string, page: string, title: string): Promise<void> {
+  if (demoMode) return Promise.reject(new Error('浏览器预览不支持独立插件窗口'))
+  return core.pluginWindowOpen(key, page, title)
+}
+
+export function pluginWindowRetract(key: string, page: string): Promise<void> {
+  if (demoMode) return Promise.resolve()
+  return core.pluginWindowRetract(key, page)
 }
 
 export function appPluginDevOverview(): Promise<ExtDevSessionInfo[]> {
