@@ -160,10 +160,6 @@ const emit = defineEmits<{
 
 /* ---------------- 窄屏折叠：左右各一个「更多」 ---------------- */
 
-/** 控制条内容宽度低于该值时，开始把内侧按钮收进「更多」 */
-const COMPACT_BREAKPOINT = 620
-/** 一个按钮位的大致宽度（按钮 30px + 间距），用于估算折叠数量 */
-const COLLAPSE_STEP = 32
 /** 左侧从右往左收起：片尾 → 片头 → 循环 → 重播（播放/上一集/下一集/选集保留） */
 const LEFT_COLLAPSE_ORDER = ['outro', 'intro', 'loop', 'replay'] as const
 /** 右侧按原有顺序从内侧收起，音量/全屏始终保留 */
@@ -173,36 +169,150 @@ type RightCollapseKey = (typeof RIGHT_COLLAPSE_ORDER)[number]
 
 const rootRef = ref<HTMLElement | null>(null)
 const barWidth = ref(0)
-const compact = computed(() => barWidth.value > 0 && barWidth.value < COMPACT_BREAKPOINT)
 const moreLeftOpen = ref(false)
 const moreRightOpen = ref(false)
 /** 「更多」菜单内联展开的二级选项，避免关闭菜单后弹层锚点失效导致漂移 */
+const moreDanmakuOpen = ref(false)
 const moreEnhanceOpen = ref(false)
 const moreRateOpen = ref(false)
 
-/** 估算需要从左右两侧各收起多少个按钮；同时为两个「更多」按钮预留位置 */
-const collapseLevel = computed(() => {
-  if (!compact.value) return 0
-  const overflow = COMPACT_BREAKPOINT - barWidth.value
-  return Math.max(2, Math.ceil(1 + overflow / (2 * COLLAPSE_STEP)))
-})
 /** 按钮白名单（未声明时显示原版全部按钮） */
 const buttonSet = computed(() => (Array.isArray(props.buttons) ? new Set(props.buttons) : null))
 function hasButton(key: string): boolean {
   return !buttonSet.value || buttonSet.value.has(key)
 }
-const leftCollapsed = computed(() => {
-  const count = Math.min(collapseLevel.value, LEFT_COLLAPSE_ORDER.length)
-  return new Set(
-    LEFT_COLLAPSE_ORDER.filter((key, index) => index < count && hasButton(key)),
-  )
+
+interface CollapsePlan {
+  left: Set<string>
+  right: Set<string>
+}
+
+/**
+ * 按实际可用宽度和当前按钮集合计算需要收起的按钮（最小收起数量）。
+ * 收起任意按钮都会在本组最内侧补一个「更多」，所以至少收起两个才会真正省出宽度；
+ * 之前固定用 620px 阈值估算，插件按钮较少时还留有大量空隙就提前收起了按钮。
+ */
+const collapsePlan = computed<CollapsePlan>(() => {
+  const empty: CollapsePlan = { left: new Set(), right: new Set() }
+  const root = rootRef.value
+  const width = barWidth.value
+  if (!root || width <= 0) return empty
+
+  const leftGroup = root.querySelector<HTMLElement>('.btn-group-left')
+  const stdBtn = leftGroup?.querySelector<HTMLElement>('.pc-btn:not(.pc-btn-main)')
+  const stdWidth = stdBtn?.getBoundingClientRect().width || 30
+  const groupGap = parseFloat(getComputedStyle(leftGroup ?? root).columnGap) || 2
+  const rowGap = parseFloat(getComputedStyle(leftGroup?.parentElement ?? root).columnGap) || 8
+  const spacerMin = 8
+
+  const playEl = root.querySelector<HTMLElement>('.pc-btn-main')
+  let playWidth = stdWidth
+  if (playEl) {
+    const playStyle = getComputedStyle(playEl)
+    playWidth =
+      playEl.getBoundingClientRect().width +
+      (parseFloat(playStyle.marginLeft) || 0) +
+      (parseFloat(playStyle.marginRight) || 0)
+  }
+
+  const qualityEl = root.querySelector<HTMLElement>('.quality-btn')
+  const qualityLabel =
+    props.qualities.find((item) => item.id === props.activeQuality)?.label ||
+    props.qualities[0]?.label ||
+    ''
+  const qualityRect = qualityEl?.getBoundingClientRect().width ?? 0
+  const qualityWidth = qualityRect > 0 ? qualityRect : 34 + qualityLabel.length * 6.2
+
+  const rateEl = root.querySelector<HTMLElement>('.rate-btn')
+  const rateRect = rateEl?.getBoundingClientRect().width ?? 0
+  const rateLabel = `${Number(props.state.rate || 1)}x`
+  const rateWidth = rateRect > 0 ? rateRect : 28 + rateLabel.length * 8
+
+  const introEl = root.querySelector<HTMLElement>('.mark-group:not(.mark-group--outro)')
+  const introRect = introEl?.getBoundingClientRect().width ?? 0
+  const introWidth =
+    introRect > 0 ? introRect : typeof props.introSec === 'number' ? 102 : 32
+  const outroEl = root.querySelector<HTMLElement>('.mark-group--outro')
+  const outroRect = outroEl?.getBoundingClientRect().width ?? 0
+  const outroWidth =
+    outroRect > 0 ? outroRect : typeof props.outroSec === 'number' ? 102 : 32
+
+  const leftKeys: string[] = []
+  for (const key of ['prev', 'play', 'next', 'replay', 'loop', 'episodes', 'intro', 'outro']) {
+    if (hasButton(key)) leftKeys.push(key)
+  }
+
+  const rightKeys: string[] = []
+  if (hasButton('download') && (hasEpisodes.value || props.canSave)) rightKeys.push('download')
+  if (hasButton('danmaku')) rightKeys.push('danmaku')
+  if (props.buttons?.includes('mini-progress')) rightKeys.push('mini-progress')
+  if (hasButton('subtitle')) rightKeys.push('subtitle')
+  if (hasButton('audio')) rightKeys.push('audio')
+  if (hasButton('quality') && props.qualities.length > 0) rightKeys.push('quality')
+  if (hasButton('enhance')) rightKeys.push('enhance')
+  if (hasButton('rate')) rightKeys.push('rate')
+  if (hasButton('volume')) rightKeys.push('volume')
+  if (hasButton('pip')) {
+    if (props.allowPip) rightKeys.push('pip')
+    if ((props.allowPopOut || props.allowPopIn) && !(props.allowPip && props.pip)) {
+      rightKeys.push('pip')
+    }
+  }
+  if (hasButton('fullscreen')) rightKeys.push('fullscreen')
+
+  const widthOf = (key: string): number => {
+    if (key === 'play') return playWidth
+    if (key === 'quality') return qualityWidth
+    if (key === 'rate') return rateWidth
+    if (key === 'intro') return introWidth
+    if (key === 'outro') return outroWidth
+    return stdWidth
+  }
+  const groupWidth = (keys: string[], hidden: Set<string>): number => {
+    const visible = keys.filter((key) => !hidden.has(key))
+    let total = visible.reduce((sum, key) => sum + widthOf(key), 0)
+    if (visible.length > 1) total += (visible.length - 1) * groupGap
+    if (hidden.size > 0) {
+      total += stdWidth + (visible.length > 0 ? groupGap : 0)
+    }
+    return total
+  }
+
+  const leftCandidates = LEFT_COLLAPSE_ORDER.filter((key) => leftKeys.includes(key))
+  const rightCandidates = RIGHT_COLLAPSE_ORDER.filter((key) => rightKeys.includes(key))
+  const rowFixed = rowGap * 2 + spacerMin
+
+  for (
+    let total = 0;
+    total <= leftCandidates.length + rightCandidates.length;
+    total += 1
+  ) {
+    let chosen: { left: number; right: number } | null = null
+    const minLeft = Math.max(0, total - rightCandidates.length)
+    const maxLeft = Math.min(total, leftCandidates.length)
+    for (let left = minLeft; left <= maxLeft; left += 1) {
+      const right = total - left
+      const leftHidden = new Set<string>(leftCandidates.slice(0, left))
+      const rightHidden = new Set<string>(rightCandidates.slice(0, right))
+      const needed =
+        groupWidth(leftKeys, leftHidden) + groupWidth(rightKeys, rightHidden) + rowFixed
+      if (needed <= width + 0.5 && (!chosen || right > chosen.right)) {
+        chosen = { left, right }
+      }
+    }
+    if (chosen) {
+      return {
+        left: new Set(leftCandidates.slice(0, chosen.left)),
+        right: new Set(rightCandidates.slice(0, chosen.right)),
+      }
+    }
+  }
+  return { left: new Set(leftCandidates), right: new Set(rightCandidates) }
 })
-const rightCollapsed = computed(() => {
-  const count = Math.min(collapseLevel.value, RIGHT_COLLAPSE_ORDER.length)
-  return new Set(
-    RIGHT_COLLAPSE_ORDER.filter((key, index) => index < count && hasButton(key)),
-  )
-})
+
+const leftCollapsed = computed(() => collapsePlan.value.left)
+const rightCollapsed = computed(() => collapsePlan.value.right)
+const compact = computed(() => leftCollapsed.value.size > 0 || rightCollapsed.value.size > 0)
 const isLeftCollapsed = (key: LeftCollapseKey) => leftCollapsed.value.has(key)
 const isRightCollapsed = (key: RightCollapseKey) => rightCollapsed.value.has(key)
 
@@ -398,16 +508,33 @@ watch(
 watch(
   () => rightCollapsed.value.size,
   (size) => {
-    if (!size) moreRightOpen.value = false
+    if (!size) {
+      moreRightOpen.value = false
+      moreDanmakuOpen.value = false
+      moreEnhanceOpen.value = false
+      moreRateOpen.value = false
+    }
   },
 )
 
-/** 二级浮层互斥：打开一个时收起另一个 */
+/** 二级浮层互斥：打开一个时收起其余的 */
+watch(moreDanmakuOpen, (open) => {
+  if (open) {
+    moreEnhanceOpen.value = false
+    moreRateOpen.value = false
+  }
+})
 watch(moreEnhanceOpen, (open) => {
-  if (open) moreRateOpen.value = false
+  if (open) {
+    moreDanmakuOpen.value = false
+    moreRateOpen.value = false
+  }
 })
 watch(moreRateOpen, (open) => {
-  if (open) moreEnhanceOpen.value = false
+  if (open) {
+    moreDanmakuOpen.value = false
+    moreEnhanceOpen.value = false
+  }
 })
 
 /** 打开「更多」时先关掉已展开的弹层；关闭时重置二级浮层 */
@@ -415,9 +542,11 @@ watch(moreRightOpen, (open) => {
   if (open) {
     enhanceOpen.value = false
     rateOpen.value = false
+    moreDanmakuOpen.value = false
     moreEnhanceOpen.value = false
     moreRateOpen.value = false
   } else {
+    moreDanmakuOpen.value = false
     moreEnhanceOpen.value = false
     moreRateOpen.value = false
   }
@@ -448,6 +577,7 @@ const anyPanelOpen = computed(
     volumeOpen.value ||
     downloadOpen.value ||
     danmakuOpen.value ||
+    moreDanmakuOpen.value ||
     moreLeftOpen.value ||
     moreRightOpen.value,
 )
@@ -1653,8 +1783,118 @@ function episodeText(episode: Episode, index: number): string {
             <span>更多操作</span>
           </div>
           <div class="more-menu">
+            <!-- 弹幕设置：收进更多菜单后仍保留与未收起时一致的二级浮层，点击菜单项切换开关 -->
+            <el-popover
+              v-if="hasButton('danmaku') && isRightCollapsed('danmaku') && danmakuSettings"
+              v-model:visible="moreDanmakuOpen"
+              placement="left"
+              :width="268"
+              :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
+              trigger="hover"
+              :show-after="80"
+              :hide-after="120"
+              :teleported="false"
+              :popper-style="POPOVER_STYLE"
+              :show-arrow="false"
+              popper-class="player-popover"
+            >
+              <template #reference>
+                <button
+                  type="button"
+                  class="track-item"
+                  :class="{ 'is-current': danmaku }"
+                  :disabled="disabled"
+                  :aria-label="danmaku ? '关闭弹幕' : '开启弹幕'"
+                  @click="emit('toggle-danmaku')"
+                >
+                  <SolarIcon
+                    name="chat-round-line"
+                    :size="14"
+                    :weight="danmaku ? 'line-duotone' : 'linear'"
+                  />
+                  <span class="track-text">{{ danmaku ? '关闭弹幕' : '开启弹幕' }}</span>
+                </button>
+              </template>
+              <div class="pop-head">
+                <span>弹幕设置</span>
+                <span class="pop-count">{{ danmaku ? '已开启' : '已关闭' }}</span>
+              </div>
+              <div class="danmaku-settings">
+                <div class="danmaku-setting-row">
+                  <span>显示区域</span>
+                  <div class="danmaku-area-segments" role="group" aria-label="弹幕显示区域">
+                    <button
+                      v-for="option in [
+                        { id: 'quarter', label: '25%' },
+                        { id: 'half', label: '50%' },
+                        { id: 'threeQuarter', label: '75%' },
+                        { id: 'full', label: '100%' },
+                      ]"
+                      :key="option.id"
+                      type="button"
+                      class="danmaku-area-segment"
+                      :class="{ 'is-current': danmakuArea === option.id }"
+                      :aria-pressed="danmakuArea === option.id"
+                      @click="
+                        emit(
+                          'set-danmaku-area',
+                          option.id as 'quarter' | 'half' | 'threeQuarter' | 'full',
+                        )
+                      "
+                    >
+                      {{ option.label }}
+                    </button>
+                  </div>
+                </div>
+                <label class="danmaku-setting-slider">
+                  <span class="danmaku-setting-label">
+                    不透明度
+                    <em>{{ Math.round(danmakuOpacity * 100) }}%</em>
+                  </span>
+                  <el-slider
+                    :model-value="Math.round(danmakuOpacity * 100)"
+                    :min="10"
+                    :max="100"
+                    :step="1"
+                    :show-tooltip="false"
+                    :disabled="disabled"
+                    @update:model-value="onDanmakuOpacity"
+                  />
+                </label>
+                <label class="danmaku-setting-slider">
+                  <span class="danmaku-setting-label">
+                    滚动速度
+                    <em>{{ danmakuSpeed }} px/s</em>
+                  </span>
+                  <el-slider
+                    :model-value="danmakuSpeed"
+                    :min="60"
+                    :max="320"
+                    :step="10"
+                    :show-tooltip="false"
+                    :disabled="disabled"
+                    @update:model-value="onDanmakuSpeed"
+                  />
+                </label>
+                <label class="danmaku-setting-slider">
+                  <span class="danmaku-setting-label">
+                    字号
+                    <em>{{ danmakuFontSize }} px</em>
+                  </span>
+                  <el-slider
+                    :model-value="danmakuFontSize"
+                    :min="12"
+                    :max="30"
+                    :step="1"
+                    :show-tooltip="false"
+                    :disabled="disabled"
+                    @update:model-value="onDanmakuFontSize"
+                  />
+                </label>
+              </div>
+            </el-popover>
             <button
-              v-if="hasButton('danmaku') && isRightCollapsed('danmaku')"
+              v-else-if="hasButton('danmaku') && isRightCollapsed('danmaku')"
               type="button"
               class="track-item"
               :class="{ 'is-current': danmaku }"
