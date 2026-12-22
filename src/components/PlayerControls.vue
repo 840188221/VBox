@@ -2527,7 +2527,7 @@ function episodeText(episode: Episode, index: number): string {
   flex-direction: column;
   gap: 2px;
   box-sizing: border-box;
-  padding: 30px var(--space-4) var(--space-2);
+  padding: var(--space-4) var(--space-2);
   color: rgba(255, 255, 255, 0.92);
   background: linear-gradient(to bottom,
       rgba(0, 0, 0, 0) 0%,
