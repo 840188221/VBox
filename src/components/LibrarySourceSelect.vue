@@ -113,7 +113,7 @@ onMounted(() => {
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--surface-card);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-1) !important;
   line-height: 1;
   transition: box-shadow 0.18s var(--ease);
 }
@@ -121,7 +121,7 @@ onMounted(() => {
 .library-source-select :deep(.el-select__wrapper:hover),
 .library-source-select :deep(.el-select__wrapper.is-focused) {
   border: 0;
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-1) !important;
 }
 
 .library-source-select :deep(.el-select__selection) {
