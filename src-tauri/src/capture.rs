@@ -892,11 +892,10 @@ async fn sniff_http_fallback(
 
 /// 拉取页面并提取媒体地址（最多跟一层 iframe）。
 fn fetch_media_from_html(page_url: &str, ua: &str, referer: Option<&str>) -> Option<String> {
-    let client = reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent(ua)
-        .build()
-        .ok()?;
+        .user_agent(ua);
+    let client = vbox_core::net::apply_network(builder).build().ok()?;
     let mut queue: Vec<String> = vec![page_url.to_string()];
     let mut visited: HashSet<String> = HashSet::new();
     let mut candidates: Vec<String> = Vec::new();

@@ -25,8 +25,8 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
@@ -671,23 +671,31 @@ fn respond_file_range(
 /// 默认**不发 Referer**：不同图床的防盗链策略互相冲突——豆瓣必须带豆瓣 Referer，
 /// 而美图等 CDN 带豆瓣 Referer 会直接 403。需要 Referer 的源会在 URL 里带
 /// `@Referer=` 标记（`split_image_markers` 负责拆出来）。
-fn image_client() -> Result<&'static reqwest::blocking::Client, String> {
-    static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            let mut headers = reqwest::header::HeaderMap::new();
-            headers.insert(
-                reqwest::header::USER_AGENT,
-                reqwest::header::HeaderValue::from_static(IMG_UA),
-            );
-            reqwest::blocking::Client::builder()
-                .timeout(IMG_TIMEOUT)
-                .default_headers(headers)
-                .build()
-                .map_err(|e| format!("create image client failed: {e}"))
-        })
-        .as_ref()
-        .map_err(|e| e.clone())
+fn image_client() -> Result<reqwest::blocking::Client, String> {
+    static CLIENT: OnceLock<Mutex<Option<(String, reqwest::blocking::Client)>>> = OnceLock::new();
+    let key = vbox_core::net::config_key();
+    let mut guard = CLIENT
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some((cached_key, client)) = guard.as_ref() {
+        if *cached_key == key {
+            return Ok(client.clone());
+        }
+    }
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::USER_AGENT,
+        reqwest::header::HeaderValue::from_static(IMG_UA),
+    );
+    let builder = reqwest::blocking::Client::builder()
+        .timeout(IMG_TIMEOUT)
+        .default_headers(headers);
+    let client = vbox_core::net::apply_network(builder)
+        .build()
+        .map_err(|e| format!("create image client failed: {e}"))?;
+    *guard = Some((key, client.clone()));
+    Ok(client)
 }
 
 /// `/img?url=<百分号编码的图片地址>`：通用图片代理（豆瓣 / 美图 / catvod 源封面）。
@@ -769,7 +777,7 @@ fn handle_img(request: Request, query: &str, ext: &Arc<ExtRuntime>) -> Result<()
 
     let client = if ref_header.is_none() && ua_header.is_none() && cookie_header.is_none() {
         match image_client() {
-            Ok(client) => (*client).clone(),
+            Ok(client) => client,
             Err(e) => {
                 return respond_text(
                     request,
@@ -1013,9 +1021,10 @@ fn build_image_client(
             headers.insert(reqwest::header::COOKIE, value);
         }
     }
-    reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .timeout(IMG_TIMEOUT)
-        .default_headers(headers)
+        .default_headers(headers);
+    vbox_core::net::apply_network(builder)
         .build()
         .map_err(|e| format!("create image client failed: {e}"))
 }
@@ -1349,11 +1358,12 @@ fn handle_stream(request: Request, ext: &Arc<ExtRuntime>, token: &str) -> Result
             default_headers.insert(name, value);
         }
     }
-    let client = reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(300))
         .danger_accept_invalid_certs(true)
         .user_agent(IMG_UA)
-        .default_headers(default_headers)
+        .default_headers(default_headers);
+    let client = vbox_core::net::apply_network(builder)
         .build()
         .map_err(|e| format!("create stream client failed: {e}"))?;
     let mut req = client.get(&url);

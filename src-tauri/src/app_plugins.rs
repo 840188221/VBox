@@ -1985,11 +1985,12 @@ impl ExtRuntime {
                 headers.insert(header_name, header_value);
             }
         }
-        let client = reqwest::blocking::Client::builder()
+        let builder = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_millis(timeout_ms))
             // 挂上该插件会话隔离的 Cookie 容器：请求自动带 Cookie，响应 Set-Cookie 自动入库并落盘。
-            .cookie_provider(session.cookie_jar.clone())
+            .cookie_provider(session.cookie_jar.clone());
+        let client = vbox_core::net::apply_network(builder)
             .build()
             .map_err(|err| coded_error("E_INTERNAL", format!("创建 HTTP 客户端失败: {err}")))?;
         let mut current_url = url;
@@ -4325,6 +4326,26 @@ fn download_to_file(
     expected_sha256: Option<&str>,
     dest: &Path,
 ) -> Result<(), String> {
+    // GitHub 国内代理模式按「镜像 → 镜像 → 直连」逐个尝试；内容由 SHA-256 校验兜底。
+    let mut last_error = String::new();
+    for candidate in vbox_core::net::candidate_urls(url) {
+        let _ = fs::remove_file(dest);
+        match download_to_file_once(&candidate, expected_sha256, dest) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                let _ = fs::remove_file(dest);
+                last_error = err;
+            }
+        }
+    }
+    Err(last_error)
+}
+
+fn download_to_file_once(
+    url: &str,
+    expected_sha256: Option<&str>,
+    dest: &Path,
+) -> Result<(), String> {
     let parsed = Url::parse(url).map_err(|err| format!("下载地址不合法: {err}"))?;
     if parsed.scheme() != "https" {
         return Err("下载地址必须使用 https://".to_string());
@@ -4335,7 +4356,7 @@ fn download_to_file(
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("下载地址不能包含用户名或密码".to_string());
     }
-    let client = reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .user_agent(format!("VBox/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(180))
@@ -4347,7 +4368,8 @@ fn download_to_file(
                 return attempt.error("重定向只能指向 HTTPS 地址");
             }
             attempt.follow()
-        }))
+        }));
+    let client = vbox_core::net::apply_network(builder)
         .build()
         .map_err(|err| format!("创建网络客户端失败: {err}"))?;
     let mut response = client
@@ -4471,6 +4493,18 @@ fn normalize_repo_url(raw: &str) -> Result<String, String> {
 }
 
 fn fetch_repo_index_text(url: &str) -> Result<String, String> {
+    // GitHub 国内代理模式按「镜像 → 镜像 → 直连」逐个尝试；其余模式只有一个候选地址。
+    let mut last_error = String::new();
+    for candidate in vbox_core::net::candidate_urls(url) {
+        match fetch_repo_index_text_once(&candidate) {
+            Ok(text) => return Ok(text),
+            Err(err) => last_error = err,
+        }
+    }
+    Err(last_error)
+}
+
+fn fetch_repo_index_text_once(url: &str) -> Result<String, String> {
     let parsed = Url::parse(url).map_err(|err| format!("插件仓库地址不合法: {err}"))?;
     if parsed.scheme() != "https" {
         return Err("插件仓库地址必须使用 https://".to_string());
@@ -4481,7 +4515,7 @@ fn fetch_repo_index_text(url: &str) -> Result<String, String> {
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("插件仓库地址不能包含用户名或密码".to_string());
     }
-    let client = reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .user_agent(format!("VBox/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(REPO_CONNECT_TIMEOUT_SECS))
         .timeout(Duration::from_secs(REPO_TIMEOUT_SECS))
@@ -4493,7 +4527,8 @@ fn fetch_repo_index_text(url: &str) -> Result<String, String> {
                 return attempt.error("重定向只能指向 HTTPS 地址");
             }
             attempt.follow()
-        }))
+        }));
+    let client = vbox_core::net::apply_network(builder)
         .build()
         .map_err(|err| format!("创建插件仓库网络客户端失败: {err}"))?;
     let response = client

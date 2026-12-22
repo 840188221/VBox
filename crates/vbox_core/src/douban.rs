@@ -423,9 +423,10 @@ fn build_client() -> Result<reqwest::blocking::Client, String> {
         HeaderValue::from_static("application/json, text/plain, */*"),
     );
 
-    reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .timeout(REQUEST_TIMEOUT)
-        .default_headers(headers)
+        .default_headers(headers);
+    crate::net::apply_network(builder)
         .build()
         .map_err(|e| format!("创建豆瓣 HTTP 客户端失败: {e}"))
 }

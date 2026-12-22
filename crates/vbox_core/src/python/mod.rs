@@ -1044,6 +1044,7 @@ fn run_sidecar(
 
     let mut command = Command::new(&python.program);
     crate::hide_console(&mut command);
+    crate::net::apply_process_env(&mut command);
     command
         .args(&python.prefix)
         .arg(host)

@@ -420,7 +420,7 @@ impl TgKernelSource {
         let builder = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(15))
             .user_agent(DEFAULT_UA);
-        let client = crate::net::apply_system_proxy(builder)
+        let client = crate::net::apply_network(builder)
             .build()
             .map_err(CoreError::Http)?;
         Ok(Self::new(client, channels))

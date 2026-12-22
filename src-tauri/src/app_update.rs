@@ -11,11 +11,43 @@ use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
+use vbox_core::net;
+
+/// 与 `tauri.conf.json` 的 updater.endpoints 保持一致（GitHub 国内代理开启时需要改写为镜像地址）。
+const UPDATE_ENDPOINT: &str =
+    "https://github.com/q310550690/VBox/releases/latest/download/latest.json";
+
+/// 按当前全局网络设置构建更新器：
+/// - GitHub 国内代理（独立开关）开启：endpoint 替换为选中镜像 + 直连，且 `no_proxy()`
+///   确保镜像始终直连（更新只访问 GitHub，不受系统 / 自定义代理影响）；
+/// - 关闭时：`system` / `custom` 走当前生效代理，`direct`（或未探测到代理）显式直连。
+fn build_updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
+    let mut builder = app
+        .updater_builder()
+        .timeout(Duration::from_secs(20));
+    if net::github_proxy_enabled() {
+        let endpoints: Vec<tauri::Url> = net::candidate_urls(UPDATE_ENDPOINT)
+            .into_iter()
+            .filter_map(|raw| tauri::Url::parse(&raw).ok())
+            .collect();
+        builder = builder
+            .no_proxy()
+            .endpoints(endpoints)
+            .map_err(|e| format!("初始化更新器失败：{e}"))?;
+    } else if let Some(proxy) = net::active_proxy_url() {
+        let parsed =
+            tauri::Url::parse(&proxy).map_err(|e| format!("代理地址无效（{proxy}）：{e}"))?;
+        builder = builder.proxy(parsed);
+    } else {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|e| format!("初始化更新器失败：{e}"))
+}
 
 /// 同一时间只允许一个下载任务（启动自动下载 + 设置页手动检查可能并发）。
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
@@ -210,10 +242,7 @@ pub fn update_cached(app: AppHandle) -> Option<CachedUpdate> {
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<UpdateStatus, String> {
     let current = app.package_info().version.to_string();
-    let updater = app
-        .updater()
-        .map_err(|e| format!("初始化更新器失败：{e}"))?;
-    let update = updater
+    let update = build_updater(&app)?
         .check()
         .await
         .map_err(|e| format!("检查更新失败：{e}"))?;
@@ -259,10 +288,7 @@ pub async fn update_download(app: AppHandle) -> Result<CachedUpdate, String> {
     let _guard = DownloadGuard;
 
     let current = app.package_info().version.to_string();
-    let updater = app
-        .updater()
-        .map_err(|e| format!("初始化更新器失败：{e}"))?;
-    let update = updater
+    let mut update = build_updater(&app)?
         .check()
         .await
         .map_err(|e| format!("检查更新失败：{e}"))?
@@ -283,30 +309,55 @@ pub async fn update_download(app: AppHandle) -> Result<CachedUpdate, String> {
         }
     }
 
-    let version = update.version.clone();
-    let emitter = app.clone();
-    let mut downloaded = 0usize;
-    let mut total: Option<u64> = None;
-    let bytes = update
-        .download(
-            move |chunk, content_length| {
-                downloaded += chunk;
-                if content_length.is_some() {
-                    total = content_length;
-                }
-                let _ = emitter.emit(
-                    "update-progress",
-                    UpdateProgress {
-                        version: version.clone(),
-                        downloaded,
-                        total,
-                    },
-                );
-            },
-            || {},
-        )
-        .await
-        .map_err(|e| format!("下载更新失败：{e}"))?;
+    // GitHub 国内代理开启时：安装包地址（latest.json 里的 download_url）逐候选改写
+    // （选中镜像 → 直连）；每次 download 都由更新器用签名校验，镜像被篡改会失败重试。
+    let candidates: Vec<tauri::Url> = if net::github_proxy_enabled() {
+        net::candidate_urls(update.download_url.as_str())
+            .into_iter()
+            .filter_map(|raw| tauri::Url::parse(&raw).ok())
+            .collect()
+    } else {
+        vec![update.download_url.clone()]
+    };
+
+    let mut bytes: Option<Vec<u8>> = None;
+    let mut last_error = String::new();
+    for candidate in candidates {
+        update.download_url = candidate;
+        let version = update.version.clone();
+        let emitter = app.clone();
+        let mut downloaded = 0usize;
+        let mut total: Option<u64> = None;
+        let result = update
+            .download(
+                move |chunk, content_length| {
+                    downloaded += chunk;
+                    if content_length.is_some() {
+                        total = content_length;
+                    }
+                    let _ = emitter.emit(
+                        "update-progress",
+                        UpdateProgress {
+                            version: version.clone(),
+                            downloaded,
+                            total,
+                        },
+                    );
+                },
+                || {},
+            )
+            .await;
+        match result {
+            Ok(data) => {
+                bytes = Some(data);
+                break;
+            }
+            Err(err) => {
+                last_error = err.to_string();
+            }
+        }
+    }
+    let bytes = bytes.ok_or_else(|| format!("下载更新失败：{last_error}"))?;
 
     let notes = update.body.clone().unwrap_or_default();
     let date = update
@@ -329,9 +380,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
     let bytes = fs::read(updates_dir(&app)?.join(&meta.file))
         .map_err(|e| format!("读取更新包失败：{e}"))?;
 
-    let updater = app
-        .updater()
-        .map_err(|e| format!("初始化更新器失败：{e}"))?;
+    let updater = build_updater(&app)?;
     match updater.check().await {
         Ok(Some(update)) => {
             if update.version != meta.version {

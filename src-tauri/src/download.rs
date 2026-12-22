@@ -378,8 +378,9 @@ struct StoreInner {
     conn: Mutex<Option<Connection>>,
     /// 系统默认目录（文档/VBox，或回退 app_data/downloads）
     default_dir: PathBuf,
-    /// 下载引擎的 HTTP 客户端（连接超时 15s，放行自签名证书）
-    client: reqwest::blocking::Client,
+    /// 下载引擎的 HTTP 客户端（连接超时 15s，放行自签名证书）；
+    /// 与网络模式指纹一起缓存，设置变更后下一次请求自动重建连接池。
+    client: Mutex<(String, reqwest::blocking::Client)>,
     controls: Mutex<HashMap<String, Arc<TaskControl>>>,
     emitter: Mutex<Option<Arc<dyn Fn(DownloadTask) + Send + Sync>>>,
     /// 进度事件节流：id → 上次发送时间
@@ -445,7 +446,7 @@ impl DownloadStore {
         if let Err(err) = init_connection(&conn, &default_dir) {
             crate::logs::push("warn", format!("下载数据库初始化失败: {err}"));
         }
-        let client = build_client();
+        let client = Mutex::new((vbox_core::net::config_key(), build_client()));
         let store = Self {
             inner: Arc::new(StoreInner {
                 conn: Mutex::new(Some(conn)),
@@ -480,7 +481,7 @@ impl DownloadStore {
                     inner: Arc::new(StoreInner {
                         conn: Mutex::new(None),
                         default_dir,
-                        client: build_client(),
+                        client: Mutex::new((vbox_core::net::config_key(), build_client())),
                         controls: Mutex::new(HashMap::new()),
                         emitter: Mutex::new(None),
                         last_emit: Mutex::new(HashMap::new()),
@@ -2378,6 +2379,16 @@ impl StoreInner {
             .map_err(|e| format!("读取下载文件失败: {e}"))
     }
 
+    /// 读取当前网络模式对应的下载客户端；模式 / 代理地址变化时重建连接池。
+    fn http_client(&self) -> reqwest::blocking::Client {
+        let key = vbox_core::net::config_key();
+        let mut guard = self.client.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.0 != key {
+            *guard = (key, build_client());
+        }
+        guard.1.clone()
+    }
+
     fn http_get(
         &self,
         url: &str,
@@ -2385,7 +2396,7 @@ impl StoreInner {
         range_start: Option<u64>,
         timeout: Option<Duration>,
     ) -> Result<reqwest::blocking::Response, String> {
-        let mut request = self.client.get(url);
+        let mut request = self.http_client().get(url);
         // 分片/小文件请求加超时：避免个别卡死的连接把单线程下载 worker 永久占住
         // （表现为「暂停后再点继续一直不动」，其实 worker 卡在上一个请求里）。
         if let Some(timeout) = timeout {
@@ -2403,7 +2414,10 @@ impl StoreInner {
     }
 
     fn fetch_text(&self, url: &str, headers: &HashMap<String, String>) -> StepResult<String> {
-        let mut request = self.client.get(url).timeout(Duration::from_secs(30));
+        let mut request = self
+            .http_client()
+            .get(url)
+            .timeout(Duration::from_secs(30));
         for (key, value) in headers {
             if !key.trim().is_empty() && !value.trim().is_empty() {
                 request = request.header(key.trim(), value.trim());
@@ -3211,20 +3225,24 @@ fn task_site_name(task: &DownloadTask) -> String {
 }
 
 fn build_client() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .danger_accept_invalid_certs(true)
         .user_agent(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
              (KHTML, like Gecko) Chrome/120 Safari/537.36",
-        )
+        );
+    vbox_core::net::apply_network(builder)
         .build()
         .unwrap_or_else(|err| {
             crate::logs::push(
                 "error",
-                format!("下载 HTTP 客户端创建失败，改用默认客户端: {err}"),
+                format!("下载 HTTP 客户端创建失败，改用默认直连客户端: {err}"),
             );
-            reqwest::blocking::Client::new()
+            reqwest::blocking::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap_or_else(|_| reqwest::blocking::Client::new())
         })
 }
 

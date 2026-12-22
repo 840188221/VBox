@@ -546,6 +546,52 @@ export interface SearchPrefs {
   threads: number
 }
 
+/** 出网代理模式（三选一，<app_data_dir>/network.json） */
+export type NetworkMode = 'system' | 'direct' | 'custom'
+
+/** 内置 GitHub 国内代理线路 */
+export interface GithubMirrorInfo {
+  id: string
+  /** 展示名（通常是域名） */
+  name: string
+  /** 前缀（原始 GitHub URL 直接拼在后面） */
+  prefix: string
+  note: string
+}
+
+/** 一条 GitHub 国内线路的测速结果 */
+export interface GithubProxyTestResult {
+  id: string
+  name: string
+  prefix: string
+  ok: boolean
+  /** 首字节耗时（毫秒） */
+  latencyMs: number
+  /** 总耗时（毫秒） */
+  totalMs: number
+  /** 下载阶段估算速度（KB/s） */
+  speedKbps: number
+  sizeBytes: number
+  error: string | null
+}
+
+/** 网络代理设置（后端返回含只读探测结果；GitHub 国内代理是独立开关） */
+export interface NetworkPrefs {
+  mode: NetworkMode
+  /** 自定义 HTTP(S) 代理地址（如 http://127.0.0.1:7890） */
+  customProxy: string
+  /** 独立开关：GitHub 请求走国内代理线路（可和任意出网模式同时开启） */
+  githubProxy: boolean
+  /** 选中的 GitHub 国内线路 id */
+  githubMirror: string
+  /** 系统 / 环境变量探测到的代理地址（无则 null） */
+  systemProxy: string | null
+  /** 当前出网模式实际生效的代理地址（直连为 null） */
+  activeProxy: string | null
+  /** 可选 GitHub 国内代理线路 */
+  githubMirrors: GithubMirrorInfo[]
+}
+
 /* ---------------- 抓包 / 调试 ---------------- */
 
 /** VBox 自身 HTTP 请求日志（network_log；不是系统级抓包） */

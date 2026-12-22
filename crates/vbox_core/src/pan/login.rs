@@ -50,9 +50,10 @@ pub const LOGIN_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKi
 
 /// 构建登录专用 HTTP 客户端（比影视源默认 6s 超时更长，覆盖扫码长轮询）。
 pub fn login_client() -> Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(LOGIN_TIMEOUT_SECS))
-        .user_agent(LOGIN_UA)
+        .user_agent(LOGIN_UA);
+    crate::net::apply_network(builder)
         .build()
         .map_err(CoreError::Http)
 }

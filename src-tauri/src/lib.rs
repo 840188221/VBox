@@ -20,6 +20,7 @@ mod media_crypto;
 #[cfg(target_os = "macos")]
 mod macos_video;
 mod menu;
+mod network_prefs;
 mod pan_credentials;
 mod playback_cache;
 mod player;
@@ -277,6 +278,13 @@ pub fn run() {
             // drpy 运行缓存落在应用数据目录：沙箱 / 只读 HOME 下系统临时目录不可写。
             vbox_core::node::set_drpy_root(Some(data_dir.join("drpy")));
 
+            // 网络代理设置最先加载并注入 vbox_core 全局配置：后续 AppState（云盘搜索）、
+            // 下载 worker、HLS 代理等新建的 HTTP 客户端都会按该模式出网。
+            let network_store = network_prefs::NetworkPrefsStore::new(&data_dir);
+            let network_prefs = network_store.load();
+            network_prefs::apply_to_core(&network_prefs);
+            app.manage(network_store);
+
             let state = commands::AppState::new(data_dir.clone());
 
             // 下载库先建：HLS 边下边播的缓存目录挂在下载缓存下（<下载目录>/cache/hls），
@@ -475,6 +483,9 @@ pub fn run() {
             commands::refresh_node_status,
             commands::network_log,
             commands::network_clear,
+            network_prefs::network_prefs,
+            network_prefs::network_set_prefs,
+            network_prefs::github_proxy_test,
             logs::logs_recent,
             logs::logs_clear,
             logs::logs_export,

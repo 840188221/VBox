@@ -143,11 +143,12 @@ fn download_to_inner(url: &str, dest: &Path) -> Result<()> {
 
 /// 字幕站专用客户端：伪装 UA + cookie 库存 + 放行自签名证书。
 fn client() -> Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))
         .user_agent(UA)
         .cookie_store(true)
-        .danger_accept_invalid_certs(true)
+        .danger_accept_invalid_certs(true);
+    crate::net::apply_network(builder)
         .build()
         .map_err(CoreError::Http)
 }

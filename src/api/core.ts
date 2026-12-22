@@ -39,7 +39,10 @@ import type {
   LiveSource,
   LoadedConfig,
   LogEntry,
+  GithubProxyTestResult,
   NetworkEvent,
+  NetworkMode,
+  NetworkPrefs,
   NodeStatus,
   OnlineSubtitle,
   Parser,
@@ -225,6 +228,31 @@ export function searchPrefs() {
 // 保存搜索设置，返回生效后的值
 export function searchSetPrefs(prefs: SearchPrefs) {
   return invoke<SearchPrefs>('search_set_prefs', { prefs })
+}
+
+/* ---------------- 网络代理 ---------------- */
+
+// 读取网络代理设置（含系统代理探测结果）
+export function networkPrefs() {
+  return invoke<NetworkPrefs>('network_prefs')
+}
+// 保存网络代理设置并立即应用；返回生效后的完整视图
+export function networkSetPrefs(
+  mode: NetworkMode,
+  customProxy: string,
+  githubProxy: boolean,
+  githubMirror: string,
+) {
+  return invoke<NetworkPrefs>('network_set_prefs', {
+    mode,
+    customProxy,
+    githubProxy,
+    githubMirror,
+  })
+}
+// 测试全部内置 GitHub 国内代理线路（延迟与下载速度）
+export function githubProxyTest() {
+  return invoke<GithubProxyTestResult[]>('github_proxy_test')
 }
 // 播放解析：站点 + flag + 剧集 url/id + 指定解析器 → PlayResult
 export function resolve(params: ResolveParams) {

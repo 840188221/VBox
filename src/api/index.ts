@@ -52,7 +52,11 @@ import type {
   LiveSource,
   LoadedConfig,
   LogEntry,
+  GithubMirrorInfo,
+  GithubProxyTestResult,
   NetworkEvent,
+  NetworkMode,
+  NetworkPrefs,
   OnlineSubtitle,
   Parser,
   PlaybackCachePrefs,
@@ -404,6 +408,158 @@ export async function searchSetPrefs(prefs: SearchPrefs): Promise<SearchPrefs> {
     return next
   }
   return core.searchSetPrefs(next)
+}
+
+/* ---------------- 网络代理 ---------------- */
+
+const DEMO_NETWORK_PREFS_KEY = 'vbox.network.prefs'
+const DEMO_GITHUB_MIRRORS: GithubMirrorInfo[] = [
+  { id: 'gh-proxy', name: 'gh-proxy.com', prefix: 'https://gh-proxy.com/', note: '常用主站' },
+  { id: 'ghfast', name: 'ghfast.top', prefix: 'https://ghfast.top/', note: '常用线路' },
+  { id: 'ghproxy-net', name: 'ghproxy.net', prefix: 'https://ghproxy.net/', note: '备用线路' },
+  { id: 'gh-proxy-org', name: 'gh-proxy.org', prefix: 'https://gh-proxy.org/', note: '备用线路' },
+  { id: 'fastgit', name: 'fastgit.cc', prefix: 'https://fastgit.cc/', note: '备用线路' },
+  {
+    id: 'ghproxy-imciel',
+    name: 'ghproxy.imciel.com',
+    prefix: 'https://ghproxy.imciel.com/',
+    note: '备用线路',
+  },
+]
+const DEMO_NETWORK_MODES: NetworkMode[] = ['system', 'direct', 'custom']
+const DEMO_DEFAULT_MIRROR = DEMO_GITHUB_MIRRORS[0].id
+
+interface DemoNetworkState {
+  mode: NetworkMode
+  customProxy: string
+  githubProxy: boolean
+  githubMirror: string
+}
+
+/** 浏览器预览的代理地址归一化（与桌面端 http(s) 校验保持同口径） */
+function normalizeDemoProxy(raw: string): string | null {
+  const text = raw.trim()
+  if (!text) return null
+  const candidate = text.includes('://') ? text : `http://${text}`
+  try {
+    const url = new URL(candidate)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    if (!url.hostname) return null
+    return candidate.replace(/\/+$/, '')
+  } catch {
+    return null
+  }
+}
+
+function demoMirrorId(id: unknown): string {
+  return typeof id === 'string' && DEMO_GITHUB_MIRRORS.some((item) => item.id === id)
+    ? id
+    : DEMO_DEFAULT_MIRROR
+}
+
+function readDemoNetworkState(): DemoNetworkState {
+  try {
+    const raw = localStorage.getItem(DEMO_NETWORK_PREFS_KEY)
+    if (!raw) return { mode: 'system', customProxy: '', githubProxy: true, githubMirror: DEMO_DEFAULT_MIRROR }
+    const data = JSON.parse(raw) as {
+      mode?: string
+      customProxy?: string
+      githubProxy?: boolean
+      githubMirror?: string
+    }
+    // 兼容旧版演示数据：mode=github → 系统代理 + 独立 GitHub 开关开启
+    if (data.mode === 'github') {
+      return {
+        mode: 'system',
+        customProxy: typeof data.customProxy === 'string' ? data.customProxy : '',
+        githubProxy: data.githubProxy ?? true,
+        githubMirror: demoMirrorId(data.githubMirror),
+      }
+    }
+    const mode = DEMO_NETWORK_MODES.includes(data.mode as NetworkMode)
+      ? (data.mode as NetworkMode)
+      : 'system'
+    return {
+      mode,
+      customProxy: typeof data.customProxy === 'string' ? data.customProxy : '',
+      githubProxy: typeof data.githubProxy === 'boolean' ? data.githubProxy : true,
+      githubMirror: demoMirrorId(data.githubMirror),
+    }
+  } catch {
+    return { mode: 'system', customProxy: '', githubProxy: true, githubMirror: DEMO_DEFAULT_MIRROR }
+  }
+}
+
+function demoNetworkPrefsView(state: DemoNetworkState): NetworkPrefs {
+  return {
+    mode: state.mode,
+    customProxy: state.customProxy,
+    githubProxy: state.githubProxy,
+    githubMirror: state.githubMirror,
+    systemProxy: null,
+    activeProxy: state.mode === 'custom' ? state.customProxy : null,
+    githubMirrors: DEMO_GITHUB_MIRRORS.map((item) => ({ ...item })),
+  }
+}
+
+/** 读取网络代理设置（浏览器预览仅存 localStorage，仅用于展示设置项） */
+export async function networkPrefs(): Promise<NetworkPrefs> {
+  if (!demoMode) return core.networkPrefs()
+  return demoNetworkPrefsView(readDemoNetworkState())
+}
+
+/** 保存网络代理设置并返回生效后的视图 */
+export async function networkSetPrefs(input: {
+  mode: NetworkMode
+  customProxy: string
+  githubProxy: boolean
+  githubMirror: string
+}): Promise<NetworkPrefs> {
+  if (!demoMode) {
+    return core.networkSetPrefs(
+      input.mode,
+      input.customProxy,
+      input.githubProxy,
+      input.githubMirror,
+    )
+  }
+  const normalized = input.mode === 'custom' ? normalizeDemoProxy(input.customProxy) : null
+  if (input.mode === 'custom' && !normalized) {
+    throw new Error('自定义代理地址无效：请填写 http:// 或 https:// 代理（例如 http://127.0.0.1:7890）')
+  }
+  const saved: DemoNetworkState = {
+    mode: input.mode,
+    customProxy:
+      normalized ??
+      (input.customProxy.trim()
+        ? (normalizeDemoProxy(input.customProxy) ?? input.customProxy.trim())
+        : ''),
+    githubProxy: input.githubProxy,
+    githubMirror: demoMirrorId(input.githubMirror),
+  }
+  try {
+    localStorage.setItem(DEMO_NETWORK_PREFS_KEY, JSON.stringify(saved))
+  } catch {
+    /* 忽略 */
+  }
+  return demoNetworkPrefsView(saved)
+}
+
+/** GitHub 国内代理测速（浏览器预览返回演示数据，桌面端真实测速） */
+export async function githubProxyTest(): Promise<GithubProxyTestResult[]> {
+  if (!demoMode) return core.githubProxyTest()
+  await new Promise((resolve) => window.setTimeout(resolve, 900))
+  return DEMO_GITHUB_MIRRORS.map((mirror, index) => ({
+    id: mirror.id,
+    name: mirror.name,
+    prefix: mirror.prefix,
+    ok: index !== 1,
+    latencyMs: 260 + index * 180,
+    totalMs: 520 + index * 240,
+    speedKbps: Math.max(80, 2600 - index * 380),
+    sizeBytes: 77563,
+    error: index === 1 ? '请求超时' : null,
+  }))
 }
 
 /* ---------------- 解析 / 抓包 ---------------- */

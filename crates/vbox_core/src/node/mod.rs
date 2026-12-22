@@ -332,6 +332,7 @@ fn tail(text: &str) -> String {
 fn run_node(cmd: &NodeCmd, host: &Path, request: &str) -> Result<(String, String)> {
     let mut command = Command::new(&cmd.program);
     crate::hide_console(&mut command);
+    crate::net::apply_process_env(&mut command);
     let mut child = command
         .arg(host)
         .current_dir(host.parent().unwrap_or(Path::new(".")))
