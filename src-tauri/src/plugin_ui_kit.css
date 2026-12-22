@@ -4,6 +4,13 @@
  */
 
 .vbox-card,
+.vbox-panel,
+.vbox-empty,
+.vbox-btn,
+.vbox-input-wrap,
+.vbox-tag-button,
+.vbox-stat,
+.vbox-page-header,
 .vbox-poster-card,
 .vbox-poster-skeleton {
   box-sizing: border-box;
@@ -19,6 +26,179 @@
   color: var(--text);
 }
 
+/* 通用布局 / 页面基础：与 VBox 原生 .page / .panel 层级一致 */
+.vbox-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vbox-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vbox-panel {
+  min-width: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+  color: var(--text);
+}
+
+.vbox-page-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 56px;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+  color: var(--text);
+}
+
+.vbox-page-header__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-title);
+  font-weight: 650;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vbox-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.vbox-page-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-display);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.vbox-section-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-title);
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.vbox-body-text {
+  margin: 0;
+  color: var(--text-regular);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.vbox-hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* 通用按钮：默认轻操作、primary 实心主色，与 VBox 控件层级一致 */
+.vbox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text-regular);
+  font: inherit;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast, 0.12s) var(--ease, ease),
+    color var(--dur-fast, 0.12s) var(--ease, ease),
+    box-shadow var(--dur-fast, 0.12s) var(--ease, ease),
+    transform var(--dur-fast, 0.12s) var(--ease, ease);
+}
+
+.vbox-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.vbox-btn:active {
+  transform: scale(0.98);
+}
+
+.vbox-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.vbox-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
+
+.vbox-btn--primary {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+
+.vbox-btn--primary:hover {
+  background: var(--accent-hover, var(--accent));
+  color: var(--text-on-accent);
+}
+
+.vbox-btn--quiet {
+  background: transparent;
+  color: var(--text-regular);
+}
+
+.vbox-btn--quiet:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.vbox-btn--sm {
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  font-size: var(--fs-meta);
+}
+
+.vbox-btn--lg {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+}
+
 .vbox-tag {
   display: inline-flex;
   align-items: center;
@@ -32,6 +212,285 @@
   font-size: 11px;
   line-height: 1.5;
   white-space: nowrap;
+}
+
+.vbox-tag-button {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--fs-meta);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast, 0.12s) var(--ease, ease),
+    color var(--dur-fast, 0.12s) var(--ease, ease),
+    border-color var(--dur-fast, 0.12s) var(--ease, ease),
+    box-shadow var(--dur-fast, 0.12s) var(--ease, ease);
+}
+
+.vbox-tag-button:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.vbox-tag-button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.vbox-tag-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 表单输入：VBox 凹槽底 + 主色焦点环 */
+.vbox-input-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vbox-input-wrap {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  box-shadow: inset 0 0 0 1px var(--border-light);
+  transition:
+    background-color var(--dur-fast, 0.12s) var(--ease, ease),
+    box-shadow var(--dur-fast, 0.12s) var(--ease, ease);
+}
+
+.vbox-input-wrap:hover {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.vbox-input-wrap:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    var(--ring);
+}
+
+.vbox-input-wrap__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-muted);
+}
+
+.vbox-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: 1.4;
+}
+
+.vbox-input::placeholder {
+  color: var(--text-faint);
+}
+
+.vbox-input-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast, 0.12s) var(--ease, ease),
+    color var(--dur-fast, 0.12s) var(--ease, ease);
+}
+
+.vbox-input-clear:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.vbox-input-clear:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.vbox-field-label {
+  display: block;
+  margin: 0;
+  color: var(--text-regular);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+/* 状态提示 */
+.vbox-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  color: var(--text-regular);
+  font-size: var(--fs-meta);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.vbox-notice__icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.vbox-notice__title {
+  display: block;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.vbox-notice__desc {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+}
+
+.vbox-notice--warning {
+  background: var(--warning-weak);
+}
+
+.vbox-notice--warning .vbox-notice__icon {
+  color: var(--warning);
+}
+
+.vbox-notice--danger {
+  background: var(--danger-weak);
+}
+
+.vbox-notice--danger .vbox-notice__icon {
+  color: var(--danger);
+}
+
+.vbox-notice--info {
+  background: var(--info-weak);
+}
+
+.vbox-notice--info .vbox-notice__icon {
+  color: var(--info);
+}
+
+/* 空态 */
+.vbox-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-6) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+  color: var(--text);
+  text-align: center;
+}
+
+.vbox-empty--plain {
+  padding: var(--space-5) var(--space-3);
+  background: transparent;
+  box-shadow: none;
+}
+
+.vbox-empty__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-xl);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+.vbox-empty__title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-title);
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.vbox-empty__desc {
+  max-width: 46ch;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.vbox-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+/* 统计格 */
+.vbox-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: var(--space-2);
+}
+
+.vbox-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--space-3) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  text-align: center;
+}
+
+.vbox-stat__value {
+  color: var(--text);
+  font-size: var(--fs-title);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.vbox-stat__label {
+  color: var(--text-muted);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
 }
 
 /* 工具条 / 分段筛选 / 圆形按钮：与 VBox 下载页等页面头部一致（卡片底 + 阴影） */
@@ -50,7 +509,16 @@
   gap: 2px;
 }
 
+.vbox-segmented--inset {
+  background: var(--surface-inset);
+  box-shadow: none;
+}
+
 .vbox-segmented__item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: 32px;
   padding: 0 var(--space-3);
   border: none;
@@ -83,6 +551,21 @@
   background: var(--accent);
   color: var(--text-on-accent);
   font-weight: 600;
+}
+
+.vbox-segmented__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .vbox-icon-btn {
@@ -403,6 +886,41 @@
   animation: vbox-ui-skeleton-pulse 1.4s ease-in-out infinite;
 }
 
+.vbox-skeleton {
+  width: 100%;
+  height: 14px;
+  border-radius: var(--radius-sm);
+}
+
+.vbox-skeleton--title {
+  width: 38%;
+  height: 20px;
+}
+
+.vbox-skeleton--line {
+  width: 100%;
+  height: 12px;
+}
+
+.vbox-skeleton--short {
+  width: 56%;
+}
+
+.vbox-skeleton--avatar {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: var(--radius-pill);
+}
+
+.vbox-skeleton-group {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 @keyframes vbox-ui-skeleton-pulse {
   0%,
   100% {
@@ -421,8 +939,16 @@
   .vbox-poster-card__action,
   .vbox-poster-card__progress-fill,
   .vbox-segmented__item,
-  .vbox-icon-btn {
+  .vbox-icon-btn,
+  .vbox-btn,
+  .vbox-tag-button,
+  .vbox-input-wrap,
+  .vbox-input-clear {
     transition: none;
+  }
+
+  .vbox-btn:active {
+    transform: none;
   }
 
   .vbox-poster-skeleton__cover,
