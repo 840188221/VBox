@@ -3075,6 +3075,12 @@ function episodeText(episode: Episode, index: number): string {
   height: 32px;
 }
 
+/* 分辨率/倍速按钮带文字，保持自适应宽度，避免紧凑模式下图标文字互相挤压 */
+.player-controls.is-compact .pc-btn.quality-btn,
+.player-controls.is-compact .pc-btn.rate-btn {
+  width: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
 
   .player-controls,
