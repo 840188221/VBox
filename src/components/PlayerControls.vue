@@ -197,6 +197,8 @@ type MoreRightSub = 'danmaku' | 'enhance' | 'rate' | 'quality' | 'download' | 's
 
 const rootRef = ref<HTMLElement | null>(null)
 const barWidth = ref(0)
+const rootWidth = ref(0)
+const compactLayout = computed(() => rootWidth.value > 0 && rootWidth.value <= 760)
 const moreLeftOpen = ref(false)
 const moreRightOpen = ref(false)
 /** 「更多」菜单内联展开的二级选项，避免关闭菜单后弹层锚点失效导致漂移 */
@@ -365,7 +367,10 @@ let resizeObserver: ResizeObserver | null = null
 onMounted(() => {
   if (!rootRef.value || typeof ResizeObserver === 'undefined') return
   resizeObserver = new ResizeObserver((entries) => {
-    barWidth.value = entries[0]?.contentRect.width ?? 0
+    const entry = entries[0]
+    barWidth.value = entry?.contentRect.width ?? 0
+    const target = entry?.target as HTMLElement | undefined
+    rootWidth.value = target?.getBoundingClientRect().width ?? rootWidth.value
   })
   resizeObserver.observe(rootRef.value)
 })
@@ -790,7 +795,12 @@ function episodeText(episode: Episode, index: number): string {
   <div
     ref="rootRef"
     class="player-controls"
-    :class="{ 'is-visible': visible, 'is-disabled': disabled, 'is-mini': mini }"
+    :class="{
+      'is-visible': visible,
+      'is-disabled': disabled,
+      'is-mini': mini,
+      'is-compact': compactLayout,
+    }"
     role="toolbar"
     aria-label="播放控制条"
     @click.stop
@@ -3045,26 +3055,24 @@ function episodeText(episode: Episode, index: number): string {
 
 /* 小窗 = 铺满窗口的纯播放器视图，控制条保持常规尺寸（无需压缩） */
 
-/* 窄窗格压缩间距，避免按钮换行溢出 */
-@media (max-width: 720px) {
-  .player-controls {
-    padding-right: var(--space-2);
-    padding-left: var(--space-2);
-  }
+/* 窄窗格压缩间距，避免按钮换行溢出（与插件 760px 响应式同步） */
+.player-controls.is-compact {
+  padding-right: var(--space-2);
+  padding-left: var(--space-2);
+}
 
-  .buttons-row {
-    gap: var(--space-1);
-  }
+.player-controls.is-compact .buttons-row {
+  gap: var(--space-1);
+}
 
-  .pc-btn {
-    width: 28px;
-    height: 28px;
-  }
+.player-controls.is-compact .pc-btn {
+  width: 28px;
+  height: 28px;
+}
 
-  .pc-btn-main {
-    width: 32px;
-    height: 32px;
-  }
+.player-controls.is-compact .pc-btn-main {
+  width: 32px;
+  height: 32px;
 }
 
 @media (prefers-reduced-motion: reduce) {
