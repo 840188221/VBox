@@ -1,4 +1,4 @@
-# VBox 应用型插件规范 v1.1（SDK 1.2.0）
+# VBox 应用型插件规范 v1.1（SDK 1.3.0）
 
 > 状态：规范 v1.1；插件管理、运行时、开发者模式与本文列出的全部能力均已实现。插件调用能力前仍必须用 `vbox.supports()` 检测并准备降级。VBox 现有的滤镜资源包（`<app_data_dir>/plugins/` 下的 GLSL / lavfi 包）是另一套机制，不受本文影响。
 
@@ -255,7 +255,7 @@ form-action 'none';
 
 - `vbox.app.sdkVersion` 是宿主 SDK 版本；插件清单的 `sdk` 范围必须包含它。
 - `vbox.supports(capability)` 返回宿主是否实现了某能力。它**不**检查权限；调用是否被允许仍以安装时授予的权限为准。
-- 当前 SDK 1.2.0 状态：
+- 当前 SDK 1.3.0 状态：
 
 | 能力 | `supports` 键 | 状态 | 权限 |
 | --- | --- | --- | --- |
@@ -278,6 +278,7 @@ form-action 'none';
 | 登录窗口 | `auth.login` | 已实现 | `auth` |
 | 本地文件选择 | `files.pick` | 已实现 | `files` |
 | 宿主 UI / 日志 / 主题 | `ui`、`log`、`theme` | 首期 | 无 |
+| VBox UI Kit 公共样式 / 海报卡片 | `ui.kit` | 已实现（SDK 1.3.0） | 无 |
 
 当前已包含 `player.embed`（`player.play` 的 `element` 选项）、`player.controls`（宿主渲染 VBox 原版播放器控制条，插件声明按钮与分辨率选项）、`player.surface`（独立表面句柄：`setFit` / `setSource` / `autoPause` / `destroy`）、`player.tracks`（轨道读取、音轨/字幕切换、本地字幕选择与加载）、`danmaku`（宿主用 `danmaku` 库渲染弹幕叠加层，原生播放器与插件共用）、`auth.login`（登录窗口 + 按插件隔离的持久化 Cookie 容器）、`crypto`（同步加密原语，纯本地计算、无需权限）、`media.stream`（带登录态的预览流代理，复用 HlsProxy）、`media.prefetch`（批量解析并在插件页内预加载图片，配合宿主磁盘缓存与缓存策略）、`files.pick`（统一原生文件选择器）与 `filters`（插件会话级附加已安装滤镜包，不修改全局设置）。调用前仍应用 `vbox.supports()` 检测能力并准备降级界面。
 
@@ -337,7 +338,7 @@ form-action 'none';
 
 ```ts
 vbox.app // { id, name, version, sdkVersion, hostVersion, isDev }
-vbox.supports('player.surface') // boolean；当前宿主 SDK 1.2.0
+vbox.supports('player.surface') // boolean；当前宿主 SDK 1.3.0
 vbox.log.info('loaded', { count })
 ```
 
@@ -682,6 +683,10 @@ const off = vbox.theme.onChange((mode) => {
 - `toast` 纯文本，不允许 HTML；`confirm` 的标题、按钮文案由插件提供，样式由宿主统一（危险操作用 `danger: true` 把确认按钮标红）；不使用浏览器原生 `alert` / `confirm` / `prompt`（沙箱下被禁用）。
 - `copyText` 复制纯文本；`openUrl` 仅接受 `http:` / `https:`，在用户手势内调用，宿主可用系统浏览器打开。
 - 主题：宿主在 iframe 文档上注入设计 token 与基础样式，并在 `<html>` 设置 `data-vbox-theme="light"` 或 `"dark"`；`vbox.theme.tokens` 是当前 token 的快照，`onChange` 在主题切换后触发。插件应只使用 token，不写死颜色（详见第 8 节）。
+- **SDK UI Kit（SDK 1.3.0）**：宿主随 SDK 注入公共样式 `<style id="vbox-ui-kit">`，提供与 VBox 宿主一致的卡片与海报卡片样式（只依赖设计 token，跟随主题与亚克力变化）：
+  - 布局 / 通用：`.vbox-card`、`.vbox-tag`、`.vbox-poster-grid`、`.vbox-poster-skeleton`（配合 BEM 元素 `__cover` / `__line` / `__line--short`）。
+  - 海报卡片：`.vbox-poster-card`（状态 `.is-disabled`），元素 `.vbox-poster-card__cover`、`__img`、`__fallback`、`__badge`（修饰 `--rating`）、`__actions`、`__action`、`__progress`、`__progress-fill`、`__meta`、`__title`、`__line`、`__line--desc`。封面固定 `2:3`，标题 2 行截断，其余信息单行省略；hover/focus 上浮并显示操作按钮。
+  - JS 便捷方法：`vbox.ui.posterCard(options)` 返回一个填充了类名、结构、键盘/点击语义和操作按钮的 `HTMLElement`；`vbox.ui.kitVersion` 为 UI Kit 版本（当前 `1.0.0`）；支持检测使用 `vbox.supports('ui.kit')`。Vue / React 组件可直接按上述类名渲染，也可以用 `posterCard()` 生成节点。
 
 ### 7.9 vbox.auth（auth.login 能力）
 
@@ -778,7 +783,7 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 ```
 
-- 只注入 token、基础样式和 SDK，不注入 VBox 的 Vue 组件、Element Plus 样式或页面布局 CSS；插件需要自带 UI 组件库并按自己的包分发。
+- 只注入 token、基础样式、SDK 与公开 VBox UI Kit 样式；不注入 VBox 的私有 Vue 组件或 Element Plus 样式。插件可直接使用 UI Kit 公开 `.vbox-*` 类或 `vbox.ui.posterCard()`，其余 UI 组件库仍按自己的包分发。
 
 常用 token（键名以 `--` 开头）：
 
@@ -899,4 +904,4 @@ button, input, select, textarea { font: inherit; color: inherit; }
 - 播放器是单实例单 mpv：现有命令 `player_open` 接收 URL 与请求头，`player_set_rect` 控制覆盖矩形的定位，`player_set_fit` 控制 contain/cover 填充，Windows 用主窗口 HWND 起窗 + 透明 WebView 挖洞露画面，macOS 用子窗口贴合内容视图。`player.embed` 与 `player.surface` 通过插件页里的占位元素矩形驱动同一套定位：SDK 逐帧测量元素并上报 `player.rect`，宿主把 mpv 的裁剪/挖洞放到背景层，保证 iframe 内的 DOM 覆盖层不会被裁掉；`player.surface` 额外提供 fit/setSource/autoPause 状态机，停止表面后恢复 contain。需要小心与页面切换、设置弹层、亚克力窗口、全屏的合成顺序。
 - 网络请求应复用 VBox 既有 Rust HTTP 栈与代理/证书设置；本地媒体代理可扩展现有 `local_server.rs` 的 Range 文件服务，新增按令牌鉴权、按插件隔离的路由，并设置正确的 CSP 源与 CORS 头；严禁让现有仅按路径访问本地文件的代理路由暴露给插件。
 - 现有 `src-tauri/tauri.conf.json` 的 CSP 与 capabilities 需要为插件 iframe、SDK 桥和受控媒体源单独放行；不要为了插件把主窗口的来源限制整体放开。SDK 注入脚本由宿主从可信协议下发，插件不能伪造宿主侧 CSP。
-- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）、带登录态的预览流代理（`media.stream`）、插件会话滤镜（`filters`）、宿主控制条（`player.controls`）、弹幕叠加层（`danmaku`）、独立表面（`player.surface`）、轨道（`player.tracks`）、图片批量预取/缓存（`media.prefetch`）、统一文件选择（`files.pick`）与统一收藏/历史（`history` / `favorites`，`library` 权限）均已完成；宿主 SDK 版本随能力更新递增（当前 1.2.0）。仓库签名排在后面。
+- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）、带登录态的预览流代理（`media.stream`）、插件会话滤镜（`filters`）、宿主控制条（`player.controls`）、弹幕叠加层（`danmaku`）、独立表面（`player.surface`）、轨道（`player.tracks`）、图片批量预取/缓存（`media.prefetch`）、统一文件选择（`files.pick`）与统一收藏/历史（`history` / `favorites`，`library` 权限）均已完成；宿主 SDK 版本随能力更新递增（当前 1.3.0）。仓库签名排在后面。

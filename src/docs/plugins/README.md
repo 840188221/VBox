@@ -76,8 +76,9 @@ const handle = await vbox.player.play({
 | `vbox.filters` | 已实现 | 插件会话级附加已安装的 GLSL / lavfi 滤镜包，不修改 VBox 全局滤镜设置 |
 | `vbox.media.stream` | 已实现 | 带登录态的受控视频预览流代理（供 `<video>` 临时预览，不替代 mpv 主播放） |
 | `vbox.auth.openLogin` | 已实现 | 按插件隔离的登录窗口与持久化 Cookie 容器 |
+| `vbox.ui` UI Kit / `vbox.ui.posterCard` | 已实现（SDK 1.3.0） | 宿主注入 `.vbox-*` 公共样式，统一卡片与海报卡片（`ui.kit`） |
 
-**当前状态（SDK 1.2.0）：** 插件管理、插件运行时、独立表面、轨道、图片批量预取/缓存、统一文件选择、插件仓库索引（官方源与自定义源、列表展示、兼容版本选择、安装与更新提示）与开发者模式均已实现。VBox 已支持应用型插件的本地/网络安装、启停与卸载（设置 → 插件），并可在「插件仓库」中直接从 `VBox-plugins` 仓库索引查看插件列表与更新；也支持在「开发者模式」中持久化登记本地目录并在 VBox 运行时中调试（`vbox.app.isDev` 为 `true`）；可填写 Vite dev server 地址直接走 HMR 开发，清单/入口变化会自动刷新重载。插件通过 `vbox.supports(name)` 判断能力是否可用，调用前仍须检测并准备降级界面（例如 `vbox.player.mount` 不可用时改用带 `options.element` 的 `vbox.player.play`）。插件页面根背景保持透明以继承 VBox 的 `.app-content` 背景（支持亚克力），只给卡片等局部容器设置背景；示例中的竖屏视频流用 `vbox.player.play` + `options.element`（`player.embed`）播放宿主 libmpv，并用 `scroll-snap` 做上下滑动切换，不使用 iframe 内 `<video>`。
+**当前状态（SDK 1.3.0）：** 插件管理、插件运行时、独立表面、轨道、图片批量预取/缓存、统一文件选择、SDK UI Kit 公共样式 / 海报卡片、插件仓库索引（官方源与自定义源、列表展示、兼容版本选择、安装与更新提示）与开发者模式均已实现。VBox 已支持应用型插件的本地/网络安装、启停与卸载（设置 → 插件），并可在「插件仓库」中直接从 `VBox-plugins` 仓库索引查看插件列表与更新；也支持在「开发者模式」中持久化登记本地目录并在 VBox 运行时中调试（`vbox.app.isDev` 为 `true`）；可填写 Vite dev server 地址直接走 HMR 开发，清单/入口变化会自动刷新重载。插件通过 `vbox.supports(name)` 判断能力是否可用，调用前仍须检测并准备降级界面（例如 `vbox.player.mount` 不可用时改用带 `options.element` 的 `vbox.player.play`）。插件页面根背景保持透明以继承 VBox 的 `.app-content` 背景（支持亚克力），只给卡片等局部容器设置背景；示例中的竖屏视频流用 `vbox.player.play` + `options.element`（`player.embed`）播放宿主 libmpv，并用 `scroll-snap` 做上下滑动切换，不使用 iframe 内 `<video>`。
 
 ## 阅读与维护约定
 

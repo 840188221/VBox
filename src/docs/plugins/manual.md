@@ -1,6 +1,6 @@
 # VBox 插件开发手册
 
-本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.2.0）。
+本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.3.0）。
 
 > 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed` / `player.surface`）、宿主控制条（`player.controls`）、字幕/音轨轨道（`player.tracks`）、弹幕（`danmaku`）、统一文件选择（`files.pick`）、图片批量预取（`media.prefetch`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式均已实现。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
 
@@ -198,7 +198,7 @@ const off = vbox.theme.onChange((mode) => {
 })
 ```
 
-支持的完整 token 表见规范第 8 节。不要使用 `--el-*` 变量或 VBox 的 CSS 类名，它们不是稳定接口。
+支持的完整 token 表见规范第 8 节。不要使用 `--el-*` 内部变量；公开的 SDK UI Kit 类名（`.vbox-*`）是稳定接口。
 
 ### 3.3 背景透明与亚克力
 
@@ -207,6 +207,47 @@ const off = vbox.theme.onChange((mode) => {
 - 宿主容器、iframe 元素和插件文档的 `html` / `body` 都不设置背景色；VBox 注入的基础样式会强制 `html, body { background: transparent !important; }`。
 - 不要给 `html`、`body`、`#app` 或全屏根容器设置不透明背景（例如 `background: var(--bg)` 铺满整页）。需要背景、卡片或面板时，把背景放在局部容器上并使用 `--surface-card`、`--surface-2` 等主题 token。
 - 进入全屏的视频流、播放器等沉浸式页面时，可以给该页面自己的舞台容器设置深色背景；普通内容页不要用全屏不透明遮罩把 VBox 背景盖住。
+
+### 3.4 使用 SDK UI Kit（SDK 1.3.0）
+
+宿主随 SDK 注入公开样式 `<style id="vbox-ui-kit">`，提供与 VBox 首页一致的卡片样式，插件不需要复制一份：
+
+```html
+<!-- 也可以直接用 vbox.ui.posterCard() 创建同样结构的 DOM -->
+<div class="vbox-poster-grid">
+  <div class="vbox-poster-card" role="button" tabindex="0">
+    <span class="vbox-poster-card__cover">
+      <img class="vbox-poster-card__img" src="..." alt="" />
+      <span class="vbox-poster-card__badge">共 95 集</span>
+      <span class="vbox-poster-card__progress"><span class="vbox-poster-card__progress-fill" style="width: 35%"></span></span>
+    </span>
+    <span class="vbox-poster-card__meta">
+      <span class="vbox-poster-card__title">短剧标题</span>
+      <span class="vbox-poster-card__line">现代 · 甜宠</span>
+      <span class="vbox-poster-card__line vbox-poster-card__line--desc">简介…</span>
+    </span>
+  </div>
+</div>
+```
+
+```ts
+// 需要先检测：if (vbox.supports('ui.kit'))
+const grid = document.querySelector('.vbox-poster-grid')!
+grid.appendChild(
+  vbox.ui.posterCard({
+    title: '短剧标题',
+    cover: await vbox.media.image({ url: rawCover }),
+    badge: '共 95 集',
+    subtitle: '现代 · 甜宠',
+    description: '简介…',
+    progress: 35,
+    onOpen: () => openPlay(item),
+  }),
+)
+```
+
+- 公开类名：`vbox-card`、`vbox-tag`、`vbox-poster-grid`、`vbox-poster-card` 及其 BEM 元素（`__cover` / `__img` / `__fallback` / `__badge` / `__actions` / `__action` / `__progress` / `__progress-fill` / `__meta` / `__title` / `__line` / `__line--desc`）、`vbox-poster-skeleton`（`__cover` / `__line` / `__line--short`）、`vbox-skeleton`。样式完全由 token 驱动，自动适配亮/暗主题。
+- `vbox.ui.kitVersion` 返回 UI Kit 版本（当前 `1.0.0`）；`vbox.supports('ui.kit')` 用于检测宿主是否支持。
 
 ## 4. 开发期预览与 mock
 
