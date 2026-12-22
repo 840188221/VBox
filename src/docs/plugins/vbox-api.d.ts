@@ -573,6 +573,8 @@ interface VBoxPlayerControlEpisode {
   title: string
 }
 
+type VBoxDanmakuFontFamily = 'default' | 'sans' | 'serif' | 'kai' | 'round'
+
 interface VBoxPlayerControlsOptions {
   /** 显示哪些按钮；省略 = 宿主支持的全部按钮（无 filters 权限时不含 enhance） */
   buttons?: VBoxPlayerControlButton[]
@@ -588,6 +590,12 @@ interface VBoxPlayerControlsOptions {
   danmakuSpeed?: number
   danmakuFontSize?: number
   danmakuArea?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+  /** 弹幕字体：default（默认）/ sans（黑体）/ serif（宋体）/ kai（楷体）/ round（圆体） */
+  danmakuFontFamily?: VBoxDanmakuFontFamily
+  /** 弹幕粗细（字重 100-900，面板提供 400 细体 / 600 中等 / 800 粗体） */
+  danmakuFontWeight?: number
+  /** 弹幕颜色（#RRGGBB / rgb() 等 CSS 颜色） */
+  danmakuColor?: string
   miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null
@@ -607,6 +615,9 @@ interface VBoxPlayerControlsAction {
     | 'set-danmaku-speed'
     | 'set-danmaku-font-size'
     | 'set-danmaku-area'
+    | 'set-danmaku-font-family'
+    | 'set-danmaku-font-weight'
+    | 'set-danmaku-color'
     | 'toggle-mini-progress'
     | 'select-quality'
     | 'set-intro'
@@ -619,6 +630,12 @@ interface VBoxPlayerControlsAction {
   qualityId?: string
   /** set-danmaku-area 动作附带的显示区域 */
   area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+  /** set-danmaku-font-family 动作附带的字体 */
+  fontFamily?: VBoxDanmakuFontFamily
+  /** set-danmaku-font-weight 动作附带的字重 */
+  fontWeight?: number
+  /** set-danmaku-color 动作附带的颜色 */
+  color?: string
   /** volume 动作附带 0-100 的音量值 */
   value?: number
   /** mute/volume 同步宿主执行后的静音状态 */
@@ -762,6 +779,12 @@ interface VBoxDanmakuOptions {
   opacity?: number
   /** 弹幕可用高度：25% / 50% / 75% / 100%（默认 quarter） */
   area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+  /** 弹幕字体（默认 default） */
+  fontFamily?: VBoxDanmakuFontFamily
+  /** 弹幕字重（100-900，默认 600） */
+  fontWeight?: number
+  /** 弹幕颜色（默认 #ffffff；单条 item.color 优先） */
+  color?: string
 }
 
 interface VBoxDanmakuUpdate {
@@ -770,6 +793,9 @@ interface VBoxDanmakuUpdate {
   fontSize?: number
   opacity?: number
   area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+  fontFamily?: VBoxDanmakuFontFamily
+  fontWeight?: number
+  color?: string
 }
 
 interface VBoxDanmakuHandle {

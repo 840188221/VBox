@@ -7,6 +7,7 @@ import PlayerControls from '@/components/PlayerControls.vue'
 import * as api from '@/api'
 import { usePlaybackStore } from '@/store/playback'
 import type {
+  DanmakuFontFamily,
   Episode,
   PluginInfo,
   PluginPlayerControlsAction,
@@ -389,6 +390,9 @@ onBeforeUnmount(() => {
       :danmaku-speed="config.danmakuSpeed ?? 150"
       :danmaku-font-size="config.danmakuFontSize ?? 16"
       :danmaku-area="config.danmakuArea ?? 'quarter'"
+      :danmaku-font-family="config.danmakuFontFamily ?? 'default'"
+      :danmaku-font-weight="config.danmakuFontWeight ?? 600"
+      :danmaku-color="config.danmakuColor ?? '#ffffff'"
       :mini-progress="Boolean(config.miniProgress)"
       :enhance="sessionEnhance"
       :plugin-items="pluginItems"
@@ -417,6 +421,13 @@ onBeforeUnmount(() => {
         (value: 'quarter' | 'half' | 'threeQuarter' | 'full') =>
           emitAction('set-danmaku-area', { area: value })
       "
+      @set-danmaku-font-family="
+        (value: DanmakuFontFamily) => emitAction('set-danmaku-font-family', { fontFamily: value })
+      "
+      @set-danmaku-font-weight="
+        (value: number) => emitAction('set-danmaku-font-weight', { fontWeight: value })
+      "
+      @set-danmaku-color="(value: string) => emitAction('set-danmaku-color', { color: value })"
       @toggle-mini-progress="emitAction('toggle-mini-progress')"
       @select-quality="(qualityId: string) => emitAction('select-quality', { qualityId })"
       @set-intro="emitAction('set-intro')"

@@ -542,6 +542,7 @@ if (vbox.supports('player.controls')) {
 - 宿主直接执行原生命令：播放/暂停、seek、音量/静音、倍速、全屏（以及 `enhance` 浮层里的会话滤镜开关）；`volume` / `mute` 执行后向插件派发同名 `action` 仅用于同步插件本地状态。其余变化发 `action` 给插件处理：`prev`、`next`、`replay`、`select-episode`（带 `index`）、`toggle-loop`、`toggle-danmaku`、`select-quality`（带 `qualityId`）、`set-intro` / `clear-intro`、`set-outro` / `clear-outro`。插件处理后用 `update()` 回写 `activeEpisode`、`activeQuality`、`loop`、`danmaku`、`introSec`、`outroSec` 等声明式状态。
 - `update(patch)` 只合并传入字段（浅合并，数组/对象整体替换）；`setHidden(true)` 用于插件打开自己的评论抽屉/全集弹层/表单时让出底部交互区域，关闭后恢复。控制条自身会根据播放状态与鼠标活动自动显隐（暂停/播完时保持可见）。
 - 同一时刻每个插件会话只允许挂载一个控制条，重复 `mount()` 返回 `E_BUSY`；`controls.destroy()` 或 iframe 重载/页面卸载会移除控制条并清理会话滤镜。宿主只在内嵌原生播放进行中显示控制条，覆盖层播放由宿主自己的播放器页面控件接管。
+- 弹幕设置：`danmakuSettings: true` 时弹幕按钮显示宿主弹幕设置浮层（显示区域、字体 `danmakuFontFamily`：`default` / `sans` / `serif` / `kai` / `round`、粗细 `danmakuFontWeight`：400 细体 / 600 中等 / 800 粗体、颜色 `danmakuColor`、不透明度、速度、字号）；对应变化通过 `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color` 等 action 回传插件。按钮收进「更多操作」后仍保留同一弹幕设置二级浮层。弹幕叠加层按这些配置渲染，并将文本中的 `[笑哭]` 等平台表情码转换为 Emoji（附带 Emoji 字体回退）。
 - 控制条只负责 UI：播放画面仍是 `vbox.player.play(..., { element })` 的内嵌 mpv；`vbox.player.controls` 本身不启动播放。
 
 #### 7.4.6 字幕 / 音轨轨道：`vbox.player.tracks`（`player.tracks`，已实现）

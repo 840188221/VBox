@@ -1,7 +1,14 @@
 <!-- 弹幕叠加层：轻量 DOM 轨道渲染，暂停时保留画面并冻结位移（不重新入场、不回退）。 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { DanmakuOverlayItem } from '@/types'
+import type { DanmakuFontFamily, DanmakuOverlayItem } from '@/types'
+import {
+  DEFAULT_DANMAKU_FONT_FAMILY,
+  DEFAULT_DANMAKU_FONT_WEIGHT,
+  danmakuFontStack,
+  formatDanmakuText,
+  normalizeDanmakuFontWeight,
+} from '@/utils/danmaku'
 
 const props = withDefaults(
   defineProps<{
@@ -20,8 +27,24 @@ const props = withDefaults(
     rate?: number
     /** 弹幕可用高度：25% / 50% / 75% / 100% */
     area?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+    /** 全局字体：default / sans / serif / kai / round */
+    fontFamily?: DanmakuFontFamily
+    /** 全局字重（100-900） */
+    fontWeight?: number
+    /** 全局颜色；单条 item.color 优先 */
+    color?: string
   }>(),
-  { epoch: 0, speed: 150, fontSize: 16, opacity: 1, rate: 1, area: 'quarter' },
+  {
+    epoch: 0,
+    speed: 150,
+    fontSize: 16,
+    opacity: 1,
+    rate: 1,
+    area: 'quarter',
+    fontFamily: DEFAULT_DANMAKU_FONT_FAMILY,
+    fontWeight: DEFAULT_DANMAKU_FONT_WEIGHT,
+    color: '',
+  },
 )
 
 interface ActiveComment {
@@ -32,6 +55,8 @@ interface ActiveComment {
   duration: number
   width: number
   y: number
+  /** 单条弹幕自带的颜色（B 站等来源）；为空时跟随全局颜色设置 */
+  ownColor?: string
 }
 
 const host = ref<HTMLElement | null>(null)
@@ -122,7 +147,7 @@ function spawn(item: DanmakuOverlayItem): void {
   const mode = normalizeMode(item.mode)
   const fontSize = Math.max(8, Math.min(64, Number(item.fontSize) || props.fontSize))
   const node = document.createElement('div')
-  node.textContent = item.text
+  node.textContent = formatDanmakuText(item.text)
   node.style.position = 'absolute'
   node.style.left = '0'
   node.style.top = '0'
@@ -131,10 +156,10 @@ function spawn(item: DanmakuOverlayItem): void {
   // 宿主全局 `* { transition: all .1s }` 会让弹幕从初始位置滑入轨道，必须显式关闭
   node.style.transition = 'none'
   node.style.pointerEvents = 'none'
-  node.style.fontWeight = '600'
+  node.style.fontWeight = String(normalizeDanmakuFontWeight(props.fontWeight))
   node.style.lineHeight = '1.35'
-  node.style.fontFamily = 'inherit'
-  node.style.color = item.color || 'rgba(255, 255, 255, 0.88)'
+  node.style.fontFamily = danmakuFontStack(props.fontFamily)
+  node.style.color = item.color || props.color || 'rgba(255, 255, 255, 0.88)'
   node.style.fontSize = `${fontSize}px`
   node.style.textShadow = '0 1px 4px rgba(0, 0, 0, 0.72)'
   node.style.transform = 'translate3d(-9999px, -9999px, 0)'
@@ -172,6 +197,7 @@ function spawn(item: DanmakuOverlayItem): void {
     duration: Math.max(0.4, (stageWidth + width) / speed),
     width,
     y,
+    ownColor: item.color,
   }
   active.push(entry)
   updatePosition(entry)
@@ -240,6 +266,21 @@ watch(
 watch(
   () => props.area,
   () => resetAt(props.currentTime),
+)
+
+// 字体 / 粗细 / 颜色设置即时应用到屏幕上的弹幕与新弹幕
+watch(
+  () => [props.fontFamily, props.fontWeight, props.color] as const,
+  () => {
+    const family = danmakuFontStack(props.fontFamily)
+    const weight = String(normalizeDanmakuFontWeight(props.fontWeight))
+    for (const item of active) {
+      item.el.style.fontFamily = family
+      item.el.style.fontWeight = weight
+      item.el.style.color = item.ownColor || props.color || 'rgba(255, 255, 255, 0.88)'
+      item.width = item.el.offsetWidth || item.width
+    }
+  },
 )
 
 watch(
