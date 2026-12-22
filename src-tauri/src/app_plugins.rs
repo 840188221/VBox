@@ -3619,10 +3619,60 @@ pub async fn ext_auth_open_login(
         .unwrap_or(180)
         .clamp(30, 900);
 
+    let window_width = options
+        .get("windowWidth")
+        .and_then(Value::as_u64)
+        .unwrap_or(520)
+        .clamp(360, 1920) as f64;
+    let window_height = options
+        .get("windowHeight")
+        .and_then(Value::as_u64)
+        .unwrap_or(720)
+        .clamp(480, 1200) as f64;
+    let auto_click_text = options
+        .get("autoClickText")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+
     let label = format!("ext-login-{}", next_token());
-    let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.clone()))
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.clone()))
         .title("账号登录")
-        .inner_size(520.0, 720.0)
+        .inner_size(window_width, window_height);
+    if let Some(text) = auto_click_text {
+        let target = serde_json::to_string(&text).unwrap_or_else(|_| "\"登录\"".to_string());
+        let script = format!(
+            r#"(function() {{
+  var target = {target};
+  var attempts = 0;
+  function modalOpen() {{
+    return !!document.querySelector('.web-login-container, [class*="login-dialog"], input[placeholder="请输入手机号"]');
+  }}
+  function tick() {{
+    attempts += 1;
+    if (modalOpen() || attempts > 80) {{
+      window.clearInterval(timer);
+      return;
+    }}
+    if (document.readyState === 'loading') return;
+    var nodes = document.querySelectorAll('button, a, [role="button"]');
+    for (var i = 0; i < nodes.length; i += 1) {{
+      var el = nodes[i];
+      if ((el.textContent || '').trim() !== target) continue;
+      var rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      el.click();
+      return;
+    }}
+  }}
+  var timer = window.setInterval(tick, 300);
+}})();"#,
+            target = target
+        );
+        builder = builder.initialization_script(&script);
+    }
+    let window = builder
         .build()
         .map_err(|err| format!("打开登录窗口失败: {err}"))?;
 
