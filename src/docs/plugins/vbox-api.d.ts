@@ -272,6 +272,7 @@ interface VBoxUi {
    * .vbox-segmented__item / .vbox-poster-grid / .vbox-poster-skeleton /
    * .vbox-poster-card、__cover、__img、__fallback、__badge、__actions、__action、
    * __progress、__progress-fill、__meta、__title、__line、__line--desc。
+   * 放进 .vbox-toolbar 内的 .vbox-icon-btn 自动变为 32px、--surface-2 底且无投影。
    */
   posterCard(options: VBoxPosterCardOptions): HTMLElement
   /** 轻提示，纯文本 */
