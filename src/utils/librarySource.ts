@@ -12,8 +12,8 @@ export interface LibrarySourceOption {
 
 export const LIBRARY_BUILTIN_SOURCES: LibrarySourceOption[] = [
   { key: 'vod', label: '点播', kind: 'vod' },
-  { key: 'live', label: '直播', kind: 'live' },
   { key: 'cloud', label: '云盘', kind: 'cloud' },
+  { key: 'live', label: '直播', kind: 'live' },
 ]
 
 export function pluginSourceKey(pluginId: string): string {
