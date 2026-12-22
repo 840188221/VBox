@@ -128,6 +128,20 @@
   box-shadow: none;
 }
 
+.vbox-toolbar .vbox-icon-btn {
+  width: 32px;
+  height: 32px;
+  background: var(--surface-2);
+  color: var(--text-regular);
+  box-shadow: none;
+}
+
+.vbox-toolbar .vbox-icon-btn:hover {
+  background: var(--surface-3);
+  color: var(--text-strong);
+  box-shadow: none;
+}
+
 .vbox-icon-btn.is-active {
   background: var(--accent);
   color: var(--text-on-accent);
