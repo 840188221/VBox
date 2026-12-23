@@ -50,12 +50,23 @@ function clearHideTimer(): void {
 }
 
 const hidden = computed(() => Boolean(props.config.hidden))
+const loading = computed(() => Boolean(props.config.loading))
+const pluginHovering = computed(() => Boolean(props.config.hovering))
+const hostHovering = ref(false)
+/** 只有真正进入播放（有画面、未暂停、未缓冲）后才允许自动隐藏 */
+const isActivelyPlaying = computed(
+  () =>
+    status.value === 'playing' &&
+    !state.value.paused &&
+    !state.value.buffering &&
+    state.value.videoReady,
+)
 
 function scheduleHide(): void {
   clearHideTimer()
-  if (disposed || hidden.value || panelOpen.value) return
-  const state = status.value
-  if (state !== 'playing' && state !== 'opening' && state !== 'buffering') return
+  if (disposed || hidden.value || panelOpen.value || loading.value) return
+  if (pluginHovering.value || hostHovering.value) return
+  if (!isActivelyPlaying.value) return
   hideTimer = window.setTimeout(() => {
     hideTimer = undefined
     show.value = false
@@ -73,6 +84,34 @@ watch(
   () => noticeActivity(),
 )
 
+watch(loading, (value) => {
+  if (disposed || !props.active || hidden.value || panelOpen.value) return
+  if (value) {
+    clearHideTimer()
+    show.value = true
+  } else if (show.value) {
+    scheduleHide()
+  }
+})
+
+watch([pluginHovering, hostHovering], ([plugin, host]) => {
+  if (disposed || !props.active || hidden.value || panelOpen.value) return
+  if (plugin || host) {
+    clearHideTimer()
+    show.value = true
+  } else if (show.value) {
+    scheduleHide()
+  }
+})
+
+watch(
+  () => [props.config.activeEpisode, props.config.episodes?.length ?? 0] as const,
+  ([index, length], [oldIndex, oldLength]) => {
+    if (index === oldIndex && length === oldLength) return
+    noticeActivity()
+  },
+)
+
 watch(
   () => [props.active, hidden.value, panelOpen.value] as const,
   ([active, isHidden, panel]) => {
@@ -86,25 +125,25 @@ watch(
       show.value = true
       return
     }
-    if (show.value) scheduleHide()
+    show.value = true
+    scheduleHide()
   },
   { immediate: true },
 )
 
-watch(status, (nextStatus) => {
-  if (disposed || !props.active || hidden.value || panelOpen.value) return
-  if (nextStatus === 'idle' || nextStatus === 'error') {
+watch(isActivelyPlaying, (playing) => {
+  if (disposed || !props.active || hidden.value || panelOpen.value || loading.value) return
+  if (playing) {
+    if (show.value) scheduleHide()
+  } else {
     clearHideTimer()
-    return
+    show.value = true
   }
-  // 切集时 opening → playing 不自动弹出控制条，只由鼠标活动显示
-  if (show.value) scheduleHide()
 })
 
 const visible = computed(() => {
   if (!props.active || hidden.value) return false
   if (panelOpen.value) return true
-  if (status.value === 'idle' || status.value === 'error') return false
   return show.value
 })
 
@@ -376,6 +415,8 @@ onBeforeUnmount(() => {
     @pointerdown="noticeActivity"
   >
     <PlayerControls
+      @pointerenter="hostHovering = true"
+      @pointerleave="hostHovering = false"
       :state="state"
       :visible="visible"
       :buttons="config.buttons"
@@ -383,6 +424,7 @@ onBeforeUnmount(() => {
       :active-quality="config.activeQuality ?? ''"
       :episodes="episodes"
       :active-episode="config.activeEpisode ?? -1"
+      :episodes-external="Boolean(config.episodesExternal)"
       :loop="Boolean(config.loop)"
       :danmaku="Boolean(config.danmaku)"
       :danmaku-settings="Boolean(config.danmakuSettings)"
@@ -412,6 +454,7 @@ onBeforeUnmount(() => {
       @next="emitAction('next')"
       @replay="emitAction('replay')"
       @select-episode="(index: number) => emitAction('select-episode', { index })"
+      @episodes="emitAction('episodes')"
       @toggle-loop="emitAction('toggle-loop')"
       @toggle-danmaku="emitAction('toggle-danmaku')"
       @set-danmaku-opacity="(value: number) => emitAction('set-danmaku-opacity', { value })"

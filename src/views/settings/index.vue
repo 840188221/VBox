@@ -198,7 +198,7 @@ watch(() => route.query.section, applySectionQuery)
         id="anchor-appearance"
         class="settings-cards"
       >
-        <div class="settings-card vbox-panel"><AppearanceSection /></div>
+        <AppearanceSection />
       </div>
 
       <!-- 网络与日志：网络与抓包 / 运行日志 -->

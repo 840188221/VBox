@@ -37,6 +37,7 @@ import type {
   ErrorEvent,
   SourceHealth,
   SubscriptionPrefs,
+  WindowBackdropMode,
   DownloadStartPayload,
   DownloadTask,
   DoubanHome,
@@ -1142,7 +1143,7 @@ function demoAppPluginOverview(): AppPluginOverview {
   return {
     root: '',
     dataRoot: '',
-    sdkVersion: '1.3.0',
+    sdkVersion: '1.7.0',
     disabled: false,
     lastError: '',
     plugins,
@@ -1867,7 +1868,7 @@ export const refreshNodeStatus = core.refreshNodeStatus
 
 /* ---------------- 窗口外观 ---------------- */
 
-/** 窗口是否已应用原生毛玻璃（Windows Acrylic）；浏览器预览恒为 false */
+/** 窗口是否已应用原生背景材质（Windows Acrylic / Mica / Mica Art）；浏览器预览恒为 false */
 export async function windowBackdrop(): Promise<boolean> {
   if (!isTauri) return false
   try {
@@ -1877,11 +1878,65 @@ export async function windowBackdrop(): Promise<boolean> {
   }
 }
 
-/** 运行时开关原生毛玻璃（Windows Acrylic）；非 Tauri 返回 false */
-export async function windowSetAcrylic(enabled: boolean): Promise<boolean> {
+/** 当前持久化的窗口背景模式；浏览器预览恒为 off */
+export async function windowBackdropMode(): Promise<WindowBackdropMode> {
+  if (!isTauri) return 'off'
+  try {
+    return await core.windowBackdropMode()
+  } catch {
+    return 'off'
+  }
+}
+
+/** 保存窗口背景偏好（不立即应用，重启后生效）；浏览器预览返回 false */
+export async function windowSaveBackdrop(
+  mode: WindowBackdropMode,
+  dark?: boolean | null,
+): Promise<boolean> {
   if (!isTauri) return false
   try {
-    return await core.windowSetAcrylic(enabled)
+    return await core.windowSaveBackdrop(mode, dark)
+  } catch {
+    return false
+  }
+}
+
+/** 运行时应用窗口背景模式并持久化；非 Tauri 返回 false */
+export async function windowSetBackdrop(
+  mode: WindowBackdropMode,
+  dark?: boolean | null,
+): Promise<boolean> {
+  if (!isTauri) return false
+  try {
+    return await core.windowSetBackdrop(mode, dark)
+  } catch {
+    return false
+  }
+}
+
+/** 同步主题明暗到 Mica / Mica Art 的 DWM 深色属性；非 Tauri 返回 false */
+export async function windowSetBackdropDark(dark: boolean): Promise<boolean> {
+  if (!isTauri) return false
+  try {
+    return await core.windowSetBackdropDark(dark)
+  } catch {
+    return false
+  }
+}
+
+/** 重启应用以应用原生窗口背景材质 */
+export async function windowRestartApp(): Promise<void> {
+  if (!isTauri) return
+  await core.windowRestartApp()
+}
+
+/** 设置当前 WebView 缩放比例（1 = 100%）；非 Tauri 返回 false */
+export async function windowSetZoom(scale: number): Promise<boolean> {
+  if (!isTauri) return false
+  try {
+    const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+    await getCurrentWebview().setZoom(scale)
+    return true
   } catch {
     return false
   }

@@ -9,7 +9,7 @@
     pluginId: '',
     name: '',
     version: '',
-    sdkVersion: '1.3.0',
+    sdkVersion: '1.7.0',
     hostVersion: '',
     isDev: false,
     permissions: [],
@@ -21,6 +21,10 @@
   var downloadListeners = new Set()
   var playerHandles = new Map()
   var controlsHandles = new Map()
+  var controlsVisibilityListeners = new Set()
+  var controlsVisibilityKnown = false
+  var controlsVisibleState = false
+  var autoControlsHover = false
   var danmakuHandles = new Set()
   var trackListeners = new Set()
   var pendingPlayerEvents = new Map()
@@ -53,6 +57,7 @@
     'ui.kit',
     'log',
     'theme',
+    'system.clock',
   ]
 
   function rpcError(code, message, details) {
@@ -179,6 +184,8 @@
     if (name === 'controls-visible') {
       try {
         var controlsVisible = Boolean(payload && payload.visible)
+        controlsVisibleState = controlsVisible
+        controlsVisibilityKnown = true
         document.documentElement.setAttribute(
           'data-player-controls',
           controlsVisible ? 'visible' : 'hidden',
@@ -186,6 +193,13 @@
         window.dispatchEvent(
           new CustomEvent('vbox:controls-visible', { detail: { visible: controlsVisible } }),
         )
+        controlsVisibilityListeners.forEach(function (listener) {
+          try {
+            listener(controlsVisible)
+          } catch (error) {
+            report('error', ['controls visibility listener error: ' + error])
+          }
+        })
       } catch (error) {
         /* 忽略 */
       }
@@ -769,6 +783,7 @@
           })
         : src.episodes
     }
+    if (hasOwnKey(src, 'episodesExternal')) out.episodesExternal = Boolean(src.episodesExternal)
     if (hasOwnKey(src, 'activeEpisode')) out.activeEpisode = src.activeEpisode
     if (hasOwnKey(src, 'qualities')) {
       out.qualities = Array.isArray(src.qualities)
@@ -810,6 +825,8 @@
         typeof src.outroSec === 'number' && isFinite(src.outroSec) ? src.outroSec : null
     }
     if (hasOwnKey(src, 'hidden')) out.hidden = Boolean(src.hidden)
+    if (hasOwnKey(src, 'loading')) out.loading = Boolean(src.loading)
+    if (hasOwnKey(src, 'hovering')) out.hovering = Boolean(src.hovering)
     return partial ? out : out
   }
 
@@ -823,15 +840,56 @@
     })
   }
 
+  function closestControlsHoverTarget(target) {
+    var el = target && target.nodeType === 1 ? target : target && target.parentElement
+    if (!el || typeof el.closest !== 'function') return false
+    try {
+      return Boolean(el.closest('[data-vbox-controls-hover]'))
+    } catch (error) {
+      return false
+    }
+  }
+
+  function applyAutoControlsHover(over) {
+    if (over === autoControlsHover) return
+    autoControlsHover = over
+    controlsHandles.forEach(function (record, controlsId) {
+      var next = Boolean(record.manualHovering || autoControlsHover)
+      if (next === record.hovering) return
+      record.hovering = next
+      rpc('player.controls.update', {
+        controlsId: controlsId,
+        patch: { hovering: next },
+      }).catch(function () {})
+    })
+  }
+
+  function onControlsPointerActivity(event) {
+    applyAutoControlsHover(closestControlsHoverTarget(event && event.target))
+    sendControlsActivity()
+  }
+
+  function onControlsPointerOut(event) {
+    if (event && event.relatedTarget) return
+    applyAutoControlsHover(false)
+  }
+
+  function onControlsWindowBlur(event) {
+    if (event && event.target !== window) return
+    applyAutoControlsHover(false)
+  }
+
   function bindControlsActivity() {
     if (controlsActivityBound) return
     controlsActivityBound = true
     controlsActivityHandlers = {
-      pointermove: sendControlsActivity,
-      pointerdown: sendControlsActivity,
+      pointermove: onControlsPointerActivity,
+      pointerdown: onControlsPointerActivity,
       touchstart: sendControlsActivity,
       keydown: sendControlsActivity,
       wheel: sendControlsActivity,
+      pointerout: onControlsPointerOut,
+      blur: onControlsWindowBlur,
     }
     Object.keys(controlsActivityHandlers).forEach(function (type) {
       window.addEventListener(type, controlsActivityHandlers[type], true)
@@ -845,6 +903,7 @@
       window.removeEventListener(type, controlsActivityHandlers[type], true)
     })
     controlsActivityHandlers = null
+    autoControlsHover = false
   }
 
   function handlePlayerControlsEvent(payload) {
@@ -866,20 +925,32 @@
       if (!supports('player.controls')) {
         return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 player.controls'))
       }
+      var normalizedOptions = copyControlsOptions(options || {}, false)
       return rpc('player.controls.mount', {
-        options: copyControlsOptions(options || {}, false),
+        options: normalizedOptions,
       }).then(function (result) {
         var controlsId = result && result.controlsId
         if (!controlsId) throw rpcError('E_INTERNAL', '宿主未返回控制条 id')
-        var record = { listeners: { action: new Set() } }
+        var manualHovering = Boolean(normalizedOptions.hovering)
+        var record = {
+          listeners: { action: new Set() },
+          manualHovering: manualHovering,
+          hovering: Boolean(manualHovering || autoControlsHover),
+        }
         controlsHandles.set(controlsId, record)
         bindControlsActivity()
         return {
           id: controlsId,
           update: function (patch) {
+            var normalizedPatch = copyControlsOptions(patch || {}, true)
+            if (hasOwnKey(normalizedPatch, 'hovering')) {
+              record.manualHovering = Boolean(normalizedPatch.hovering)
+              normalizedPatch.hovering = Boolean(record.manualHovering || autoControlsHover)
+              record.hovering = normalizedPatch.hovering
+            }
             return rpc('player.controls.update', {
               controlsId: controlsId,
-              patch: copyControlsOptions(patch || {}, true),
+              patch: normalizedPatch,
             }).then(function () {})
           },
           setHidden: function (hidden) {
@@ -905,6 +976,23 @@
           },
         }
       })
+    },
+    /** 监听宿主控制条整体显隐；注册后若宿主已同步过状态会立即回调一次。 */
+    onVisibility: function (listener) {
+      if (typeof listener !== 'function') {
+        throw rpcError('E_INVALID_ARGUMENT', 'listener 必须是函数')
+      }
+      controlsVisibilityListeners.add(listener)
+      if (controlsVisibilityKnown) {
+        try {
+          listener(controlsVisibleState)
+        } catch (error) {
+          report('error', ['controls visibility listener error: ' + error])
+        }
+      }
+      return function () {
+        controlsVisibilityListeners.delete(listener)
+      }
     },
   }
 
@@ -1667,14 +1755,33 @@
     },
   }
 
+  function detectWindowKind() {
+    try {
+      var params = new URLSearchParams(window.location.search || '')
+      return params.get('vbox_window') === 'popup' ? 'popup' : 'main'
+    } catch (error) {
+      return 'main'
+    }
+  }
+
   var app = Object.freeze({
     id: boot.pluginId || '',
     name: boot.name || '',
     version: boot.version || '',
-    sdkVersion: boot.sdkVersion || '1.3.0',
+    sdkVersion: boot.sdkVersion || '1.7.0',
     hostVersion: boot.hostVersion || '',
     isDev: Boolean(boot.isDev),
+    windowKind: detectWindowKind(),
   })
+
+  var system = {
+    clock: function () {
+      if (!supports('system.clock')) {
+        return Promise.reject(rpcError('E_NOT_SUPPORTED', '当前宿主不支持 system.clock'))
+      }
+      return rpc('system.clock', {})
+    },
+  }
 
   function supports(capability) {
     return CAPABILITIES.indexOf(capability) >= 0
@@ -1683,6 +1790,7 @@
   Object.defineProperty(window, 'vbox', {
     value: Object.freeze({
       app: app,
+      system: system,
       theme: theme,
       ui: ui,
       log: log,
@@ -1896,6 +2004,7 @@
     })
     controlsHandles.clear()
     unbindControlsActivity()
+    controlsVisibilityListeners.clear()
     danmakuHandles.forEach(function (danmakuId) {
       rpc('danmaku.destroy', { danmakuId: danmakuId }).catch(function () {})
     })

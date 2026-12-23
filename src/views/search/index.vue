@@ -25,6 +25,7 @@ import {
   type SearchSiteRef,
 } from '@/store/search'
 import { useUiStore } from '@/store/ui'
+import { isSameNavRoute, navReturnTarget } from '@/router/navMemory'
 import { classifySite } from '@/utils/siteSupport'
 import type { SearchHit, VideoItem } from '@/types'
 
@@ -245,13 +246,16 @@ const compactTitle = computed(
 
 const compactRefreshing = computed(() => refreshing.value || searchStore.loading)
 
-/** 紧凑模式返回：优先回到上一页（详情 / 列表），无历史时才回点播首页 */
+/** 紧凑模式返回：优先回到同一级菜单内的上一页（详情 / 列表），跨菜单历史或
+ *  无历史时用同级来源页兜底，再没有才回点播首页 */
 function onCompactBack() {
-  if (window.history.length > 1) {
+  const nav = String(route.meta.nav ?? '')
+  const previous = (window.history.state as { back?: unknown } | null)?.back
+  if (isSameNavRoute(router, previous, nav) && previous !== route.fullPath) {
     router.back()
     return
   }
-  goBack()
+  void router.push(navReturnTarget(router, nav, '/vod'))
 }
 
 onMounted(() => {

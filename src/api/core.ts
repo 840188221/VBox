@@ -27,6 +27,7 @@ import type {
   ImportResult,
   SourceHealth,
   SubscriptionPrefs,
+  WindowBackdropMode,
   DownloadStartPayload,
   DownloadTask,
   DoubanHome,
@@ -1044,14 +1045,34 @@ export function refreshNodeStatus() {
 
 /* ---------------- 窗口外观 ---------------- */
 
-// 窗口是否已应用原生毛玻璃（Acrylic / Blur），前端据此开启半透明外壳
+// 窗口是否已应用原生背景材质（Acrylic / Mica / Mica Art）
 export function windowBackdrop() {
   return invoke<boolean>('window_backdrop')
 }
 
-// 运行时开关原生毛玻璃：主动重设 DWM backdrop，避免仅靠 CSS 切换后整页发灰
-export function windowSetAcrylic(enabled: boolean) {
-  return invoke<boolean>('window_set_acrylic', { enabled })
+// 当前持久化的窗口背景模式
+export function windowBackdropMode() {
+  return invoke<WindowBackdropMode>('window_backdrop_mode')
+}
+
+// 保存窗口背景偏好（不立即应用，重启后由后端 setup 统一应用）
+export function windowSaveBackdrop(mode: WindowBackdropMode, dark?: boolean | null) {
+  return invoke<boolean>('window_save_backdrop', { mode, dark: dark ?? null })
+}
+
+// 运行时应用窗口背景模式并持久化（启动后同步旧偏好 / 迁移兼容）
+export function windowSetBackdrop(mode: WindowBackdropMode, dark?: boolean | null) {
+  return invoke<boolean>('window_set_backdrop', { mode, dark: dark ?? null })
+}
+
+// 同步主题明暗到 Mica / Mica Art 的 DWM 深色属性
+export function windowSetBackdropDark(dark: boolean) {
+  return invoke<boolean>('window_set_backdrop_dark', { dark })
+}
+
+// 重启应用（切换原生窗口背景材质后重新创建窗口）
+export function windowRestartApp() {
+  return invoke<void>('window_restart_app')
 }
 
 /* ---------------- 本地媒体 ---------------- */

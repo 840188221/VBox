@@ -1,10 +1,10 @@
 # VBox 插件开发手册
 
-本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.3.0）。
+本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.7.0）。
 
-> 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed` / `player.surface`）、宿主控制条（`player.controls`）、字幕/音轨轨道（`player.tracks`）、弹幕（`danmaku`）、统一文件选择（`files.pick`）、图片批量预取（`media.prefetch`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）与开发者模式均已实现。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
+> 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed` / `player.surface`）、宿主控制条（`player.controls`）、字幕/音轨轨道（`player.tracks`）、弹幕（`danmaku`）、统一文件选择（`files.pick`）、图片批量预取（`media.prefetch`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）、收藏与历史（`history` / `favorites`）、系统时钟（`system.clock`）、SDK UI Kit（`ui.kit`）与开发者模式均已实现。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
 
-完整可运行示例位于 `VBox-plugins` 仓库的 `plugins/vbox-hello/`：它覆盖所有公开能力（包括规划能力的降级处理），并通过 `player.embed` 与宿主 libmpv 演示竖屏视频流的上下滑动切换；既可以通过开发者模式直接打开目录调试，也可以使用 `vbox-hello` 插件包安装运行。
+完整可运行示例位于 `VBox-plugins` 仓库的 `plugins/vbox-hello/`：它演示网络、媒体、播放、下载、滤镜、存储与开发者模式的常用用法及降级处理，并通过 `player.embed` 与宿主 libmpv 演示竖屏视频流的上下滑动切换；既可以通过开发者模式直接打开目录调试，也可以使用 `vbox-hello` 插件包安装运行。
 
 ## 1. 你需要会什么
 
@@ -251,7 +251,7 @@ grid.appendChild(
 
 ## 4. 开发期预览与 mock
 
-VBox 目前还没有可用的应用型插件宿主（正在实现），因此开发早期可以先用浏览器预览界面。浏览器里没有 `window.vbox`，需要一个仅用于开发的 mock；**不要把 mock 打进发布包**。
+开发早期或没有 VBox 时可以先用浏览器预览界面（真实 VBox 已支持应用型插件宿主与开发者模式）。浏览器里没有 `window.vbox`，需要一个仅用于开发的 mock；**不要把 mock 打进发布包**。
 
 ```ts
 // DEV ONLY：src/dev-mock.ts，在开发环境入口里条件调用
@@ -263,9 +263,22 @@ export function installDevMock() {
       id: 'com.example.douyin',
       name: '抖音',
       version: '1.0.0',
-      sdkVersion: '1.0.0',
+      sdkVersion: '1.7.0',
       hostVersion: '0.0.0-dev',
       isDev: true,
+      windowKind: 'main',
+    },
+    system: {
+      clock: async () => {
+        const now = new Date()
+        const pad = (v: number) => String(v).padStart(2, '0')
+        return {
+          epochMs: now.getTime(),
+          time: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+          utcOffsetMinutes: -now.getTimezoneOffset(),
+          timeZone: 'Local',
+        }
+      },
     },
     supports: () => true,
     theme: {
@@ -347,7 +360,7 @@ async function fetchFeed(cursor = 0) {
     return data
   } catch (err: any) {
     if (err?.code === 'E_HTTP' && err.details?.status === 401) {
-      // 未登录：引导去登录（auth 规划）
+      // 未登录：引导去登录（auth.login）
       return { list: [], next: cursor }
     }
     if (err?.code === 'E_NOT_ALLOWED') {
@@ -393,7 +406,7 @@ if (vbox.supports('media.prefetch')) {
 
 ### 5.3 视频预览流（`media.stream`，已实现）
 
-如果只想在 iframe 里用 `<video>` 做一个轻量预览（不需要 mpv 滤镜/字幕），等宿主支持后：
+如果只想在 iframe 里用 `<video>` 做一个轻量预览（不需要 mpv 滤镜/字幕），使用已实现的 `media.stream`：
 
 ```ts
 if (vbox.supports('media.stream')) {
@@ -446,6 +459,8 @@ async function playItem(item: FeedItem) {
 要点：
 
 - 覆盖层由 VBox 绘制控件，插件不要自己画进度条/音量条；播放时插件页仍在后台存活。
+- `vbox.player.prefetch(source)` 可在后台预下载并解密 CENC 加密 MP4 到共享缓存，之后 `play()` 同地址 + `decryptKey` 直接命中，不打断当前播放；调用前检查该方法存在（旧宿主可能没有）。
+- `handle.on('progress')` 载荷包含 `time` / `duration` / `percent` / `bufferSpeedBps`（当前网络缓冲速度，字节/秒；0 表示未知或未在下载），可用来显示播放器 HUD 的实时网速。
 - `play()` 会接管当前 VBox 原生播放（全局只有一路播放器）。
 - 用 `vbox.filters.apply(['artcnn'])` 可以在覆盖层里使用已安装的滤镜包（见第 8 节）。
 - 需要把 mpv 画面直接嵌在插件页面的某个元素里（例如竖屏视频流的每一张卡片）时，给 `play()` 传 `options.element`，见 6.2。
@@ -519,17 +534,29 @@ if (vbox.supports('player.controls')) {
     danmaku: true,
   })
   controls.on('action', (action) => {
-    // prev / next / replay / select-episode / toggle-loop / toggle-danmaku /
-    // select-quality / set-intro / set-outro 等由插件执行，再用 update() 回写状态。
+    // prev / next / replay / episodes / select-episode / toggle-loop / toggle-danmaku /
+    // toggle-mini-progress / select-quality / set-intro / set-outro / set-danmaku-* 等由插件执行，再用 update() 回写状态。
     if (action.type === 'next') { /* 切换下一集 */ }
+  })
+  // 加载/切集阶段声明 loading，控制条保持显示；切集前即使已自动隐藏也会先显示
+  await controls.update({ loading: true })
+  await controls.update({ loading: false })
+  // 跟随宿主控制条整体显隐（自绘顶栏/信息区/HUD 用）
+  const offVisibility = vbox.player.controls.onVisibility((visible) => {
+    root.classList.toggle('is-ui-hidden', !visible)
   })
 }
 ```
 
 - 播放/暂停、进度拖拽、音量/静音、倍速、全屏和 `enhance` 会话滤镜浮层由宿主直接执行；`episodes` 驱动选集浮层，`qualities` 驱动分辨率浮层（`activeQuality` 为选中项 id）。
+- `episodesExternal: true` 时「选集」按钮不打开宿主内置选集浮层，点击改为向插件派发 `episodes` action；插件可借此打开自绘选集弹窗（旧宿主会忽略该字段并保留内置浮层作为降级）。
 - `danmakuSettings: true` 时弹幕按钮会显示宿主弹幕设置浮层：显示区域、字体（`danmakuFontFamily`：默认/黑体/宋体/楷体/圆体）、粗细（`danmakuFontWeight`：细体/中等/粗体）、颜色（`danmakuColor`）、不透明度、滚动速度、字号；收听 `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color` 等 action 并回写 `update()`。弹幕按钮收进「更多操作」后仍保留同一弹幕设置二级浮层。
+- 控制条自动隐藏规则：只有真正进入播放（`playing` 且有画面、未暂停、未缓冲）后，鼠标空闲约 2.8 秒才自动隐藏；加载、切集、暂停、缓冲、播完时保持可见。切集/切推荐时先通过 `controls.update({ loading: true })`（以及 `activeEpisode`/`episodes` 变化）让宿主立即显示控制条，开始播放后再关闭 `loading` 交给宿主倒计时。
+- 控制条显隐与悬停：
+  - 插件不要自己实现一套与宿主不同步的显隐计时器；用 `vbox.player.controls.onVisibility(listener)` 订阅整体显隐（SDK 也维护 `<html data-player-controls="visible|hidden">` 和全屏属性 `data-player-fullscreen`；旧宿主可退回 `window.addEventListener('vbox:controls-visible', ...)`）。
+  - 插件自绘 UI（顶栏、左下信息/选集区、右侧互动栏等）容器加 `data-vbox-controls-hover` 属性，SDK 自动跟踪指针悬停并通过 `hovering` 通知宿主暂停自动隐藏倒计时；也可以手动 `controls.update({ hovering: true/false })`（自动与手动值取或）。
 - 先检测 `vbox.supports('player.controls')`；缺失时退回覆盖层播放以保留宿主原版控件。打开自己的抽屉/弹层时调用 `controls.setHidden(true)`，关闭后恢复；`controls.destroy()` 或页面卸载会移除控制条并清理会话滤镜。
-- 启用 `enhance` 按钮需要 `filters` 权限；按钮只能取 `vbox-api.d.ts` 中的 `VBoxPlayerControlButton` 列表。
+- 启用 `enhance` 按钮需要 `filters` 权限；按钮只能取 `vbox-api.d.ts` 中的 `VBoxPlayerControlButton` 列表（含 `mini-progress`）。
 
 ### 6.5 表面 API（`player.surface`，已实现）
 
@@ -601,6 +628,19 @@ const files = await vbox.files.pickMultiple({ filters: [{ name: '图片', extens
 - `pick()` 取消返回 `null`，`pickMultiple()` 取消返回 `[]`；只返回用户明确选择的普通文件。标题 ≤ 80 字符、最多 8 个过滤器、每个过滤器最多 16 个扩展名（字母数字，长度 1–16）。
 - 插件沙箱仍无法直接读文件内容；路径只能交给需要本地路径的宿主能力（如 `addSubtitle`，且另受本会话选择白名单限制）。不要持久化或泄露本地路径。
 
+### 6.5.3 系统时钟（`vbox.system.clock`，已实现）
+
+```ts
+if (vbox.supports('system.clock')) {
+  const clock = await vbox.system.clock()
+  // clock.time 形如 '10:32:16'，可直接做播放器右上角时钟
+  renderClock(clock.time)
+}
+```
+
+- `clock()` 返回 `{ epochMs, time, utcOffsetMinutes, timeZone }`：宿主当前 UTC 毫秒时间戳、宿主本地 `HH:mm:ss`、相对 UTC 的分钟偏移（东为正）和 IANA 时区名（未知为空串）。
+- 纯本地读取，无权限要求；调用前用 `vbox.supports('system.clock')` 检测。旧宿主可降级为浏览器本地 `new Date()` 格式化。
+
 ### 6.6 弹幕叠加层（`vbox.danmaku`，已实现）
 
 ```ts
@@ -623,7 +663,7 @@ if (vbox.supports('danmaku')) {
 - 宿主用 `danmaku` 库把弹幕叠加在原生播放器上，跟随宿主播放进度自动显隐、暂停与 seek；VBox 原生播放器的弹幕也改为使用同一组件与库（不再走 mpv ASS 字幕）。
 - `timeMs` 毫秒；`mode` 支持 `rtl` / `ltr` / `top` / `bottom`，也兼容 B 站数值（4 底部、5 顶部）；`color` 可传 `0xRRGGBB` 或 CSS 颜色。最多 10000 条，单条文本截断 200 字符。
 - 全局外观支持 `fontFamily`（`default` / `sans` / `serif` / `kai` / `round`）、`fontWeight`（100-900）与 `color`；单条 `item.color` 优先。文本中的 `[笑哭]`、`[赞]` 等平台表情码会转为 Emoji 并附带 Emoji 字体回退。
-- 切集用 `setItems()`（重置游标），分页/新发用 `addItems()`（按 id 或时间+文本去重）；打开插件自己的抽屉/弹层时可 `setEnabled(false)`；`destroy()` 或 iframe 卸载移除。需要 `player` 权限，同一插件会话只允许一个弹幕层。
+- 切集用 `setItems()`（重置游标），分页/新发用 `addItems()`（按 id 或时间+文本去重）；打开插件自己的抽屉/弹层时可 `setEnabled(false)`；`update()` 可更新 `enabled` / `speed` / `fontSize` / `opacity` / `area` / `fontFamily` / `fontWeight` / `color`；`destroy()` 或 iframe 卸载移除。需要 `player` 权限，同一插件会话只允许一个弹幕层。
 
 ## 7. 下载：`vbox.download`
 
@@ -735,13 +775,21 @@ await vbox.favorites.remove('series-123')
 
 ```ts
 if (vbox.supports('auth.login')) {
-  await vbox.auth.openLogin({
+  const { success } = await vbox.auth.openLogin({
     url: 'https://www.douyin.com/',
-    title: '登录抖音',
+    readyCookie: 'sessionid', // 判定登录成功的 Cookie 名，默认 sessionid
+    timeoutSecs: 180,
+    autoClickText: '登录',     // 可选：自动点击文字匹配的登录入口，直接展示扫码/验证码弹窗
   })
-  // 窗口关闭后自己验证是否登录成功
-  const me = await vbox.net.json('https://www.douyin.com/aweme/v1/web/aweme/me/')
-  updateLoginState(me)
+  if (!success) {
+    // 用户取消或超时
+  } else {
+    // 窗口关闭后自己验证是否登录成功
+    const me = await vbox.net.json('https://www.douyin.com/aweme/v1/web/aweme/me/')
+    updateLoginState(me)
+  }
+  const { loggedIn } = await vbox.auth.status()
+  // 退出登录：await vbox.auth.logout()
 }
 ```
 
@@ -827,6 +875,10 @@ sha256sum douyin-1.0.0.vboxpkg
 - 白屏/脚本不执行：检查 `base: './'`、入口文件和资源路径；`eval` / `new Function` 被 CSP 禁止（Vue 运行时模板编译器会用到）。
 - 页面导航失效：不要用 history 路由和 `history.pushState`，用 hash 路由；不要使用 `target="_blank"`。
 - 播放没有画面：`player.embed` 需要宿主支持（先检查 `vbox.supports('player.embed')`）；确认占位元素有非零尺寸、在 iframe 可见区域内且页面根节点透明；播放错误看 `handle.on('error')`。信息流里不要用 `<video>` 冒充 mpv。
+- 控制条不显示/切集后闪隐：检查是否声明了 `loading: true`、是否在切集前同步 `activeEpisode`/`episodes`，并确认用 `onVisibility` 同步自绘 UI；只在真正播放后由宿主自动隐藏。
+- 独立窗口没有接力状态：确认 `vbox.app.windowKind === 'popup'`（旧宿主看 hash `?handoff=1`）、共享 `vbox.storage` 快照已写入且未过期，且没有保存播放地址/密钥；独立窗口是新的 iframe 会话，不共享内存状态。
+- 切插件后页面/播放状态异常：宿主会保活最近多个插件 iframe（切走时暂停播放），不要假设切走会触发卸载清理；恢复显示时重新同步控制条/表面/播放状态。
+- 修改样式后界面仍是旧样子：Vite dev server 可能缓存了 CSS/JS transform，重启插件 dev server 与 VBox 再验证。
 
 常见错误码与处理：
 
@@ -835,7 +887,7 @@ sha256sum douyin-1.0.0.vboxpkg
 | `E_PERMISSION_DENIED` | 清单没有授予对应权限，或用户停用了插件 | 检查 `permissions`，引导用户查看插件权限 |
 | `E_NOT_ALLOWED` | 主机不在 `net` 白名单、设置了被禁止的请求头 | 补全白名单；移除 `Cookie` / `Host` 等头 |
 | `E_NOT_FOUND` | 滤镜包 id 拼错或未安装；任务不属于本插件 | 先 `list()`；使用自己任务 id |
-| `E_BUSY` | 播放器或规划中的表面正忙（已有播放/表面） | 先停止旧句柄；同一个插件同时只保留一路原生播放 |
+| `E_BUSY` | 播放器或表面正忙（已有播放/表面） | 先停止旧句柄；同一个插件同时只保留一路原生播放 |
 | `E_PLAYER` | 片源无法打开；对已停止句柄操作 | 监听 `error` 事件；为句柄状态做保护 |
 | `E_STORAGE_QUOTA` | 超过 5 MB 配额 | 清理旧记录、压缩数据 |
 | `E_HTTP` | 接口返回 4xx/5xx | 检查 `err.details.status`，处理登录失效/限流 |
@@ -929,3 +981,45 @@ vbox.theme.onChange((mode) => {
 ```
 
 打包时把 `plugin.json` 和 `dist/` 放在 ZIP 根目录即可。这个插件只有一个导航项「Hello」、只申请 `storage` 权限、不需要网络，是验证安装与权限流程的最小样本。
+
+## 14. 实战经验：沉浸式播放插件
+
+以下经验来自 `vbox-hongguo`（红果短剧）等沉浸式信息流插件的开发与调试，适用于任何依赖宿主 mpv 画面、宿主控制条和自绘全屏 UI 的插件。
+
+### 14.1 控制条与自绘 UI 的显隐由宿主统一
+
+- 不要复制或猜测宿主控制条的显隐计时器。宿主控制条只在真正播放（`playing` 且有画面、未暂停、未缓冲）后，鼠标空闲约 2.8 秒才会自动隐藏；加载、切集、暂停、缓冲、播完、鼠标悬停在控制条或插件 UI 上时必须保持可见。
+- 切集/切换推荐短剧/解析片源的整个阶段用 `controls.update({ loading: true })`；播放真正开始后再传 `false`。同时更新 `episodes` / `activeEpisode` / `qualities` / `activeQuality`，让宿主即使原本已隐藏控制条也先重新显示。
+- 自绘顶栏、信息区、选集条、互动栏等容器加 `data-vbox-controls-hover`，SDK 自动跟踪指针悬停并更新 `hovering`；需要手动控制时再用 `update({ hovering })`（两者取或）。不要把悬停判断写成一堆全局 `pointermove` + `getBoundingClientRect()` 矩形计算。
+- 插件自己的 UI 跟随宿主控制条显隐：用 `vbox.player.controls.onVisibility(...)`（旧宿主退回 `vbox:controls-visible` 事件），SDK 还维护 `data-player-controls="visible|hidden"` 与 `data-player-fullscreen` 属性。不要在插件里另起计时器；宿主发来的显隐事件是唯一真实来源。
+- 打开插件自己的抽屉/选集弹窗时用 `controls.setHidden(true)`，关闭后恢复；不要卸载控制条。
+
+### 14.2 独立窗口与状态接力
+
+- 宿主支持把插件打开为独立窗口（`#/plugin-window/...`），这是新的 iframe 会话，不是把主窗口 iframe 搬过去。用 `vbox.app.windowKind === 'popup'` 判断（旧宿主可兼容 hash 里的 `?handoff=1`）。
+- 两个窗口共享 `vbox.storage` 与按插件隔离的 Cookie 容器，但不共享内存。可把状态写入一个带版本号的快照 key（例如 `hongguo.handoff.v1`）：
+  - 字段包含 `version`、`savedAt`、当前队列/详情/集下标/进度/详情模式等；
+  - 恢复端校验版本、`savedAt` 未过期（例如 3 分钟内）、数组与详情结构合法、集下标在范围内；
+  - 只保存 ID、标题、封面、进度、模式等非敏感元数据，不保存播放 URL、解密密钥、Cookie/令牌；
+  - 写入防抖（约 250–300 ms）+ 播放进度最多每秒一次；写入失败静默降级，不影响正常播放；
+  - 恢复后调用 `player.play` 并从保存进度续播，同时恢复自己的 UI 状态。
+- 不要通过 URL 传递大段 JSON；URL 只用于普通路由/短参数（如 `#/home?play=<id>`）。独立窗口恢复失败时回退普通本地恢复（例如最近观看记录）。
+
+### 14.3 宿主保活与多插件常驻
+
+- 主窗口会保活最近打开的多个插件 iframe（默认最多 8 个常驻条目），切换到设置/其它插件时只是隐藏并暂停原生播放，不卸载页面。插件不能假设切走就会触发 `onBeforeUnmount`/`pagehide` 做状态清理或保存。
+- 自己的保存点要在状态变化、暂停、切集、页面隐藏时主动落盘；恢复显示时重新同步控制条、弹幕、表面/播放句柄状态。
+- 仍然必须在真正卸载时清理所有监听、定时器、观察者、播放/表面句柄、弹幕和滤镜会话，避免内存与宿主资源泄漏。
+
+### 14.4 本地记录、进度与 HUD
+
+- 需要「每集独立进度」这类宿主 `vbox.history` 没有的结构时，用 `vbox.storage` 保存带版本号的本地记录（裁剪到合理条数/体积），只存 ID、下标、位置、时长等；云端 `vbox.history` 只记录最近观看节点，两者可以并存。
+- 宿主 `vbox.history` / `vbox.favorites` 需要清单声明 `library` 权限；先 `vbox.supports('history' / 'favorites')` 检测并降级。
+- 播放 HUD：用 `vbox.system.clock()`（先 `vbox.supports('system.clock')` 检测，旧宿主回退 `Date`）和 `progress` 事件的 `bufferSpeedBps`（0 也显示 `0 KB/s`）；隐藏/后台时停止时钟定时器，避免无意义 DOM 更新。
+- 所有 URL（包括图片/流/字幕内的地址）都要经过 `net` 白名单；图片使用 `vbox.media.image/prefetch`，预览流使用 `vbox.media.stream` 并记得 `release()`。
+
+### 14.5 调试与交付
+
+- 开发者模式：登记插件目录并填 Vite dev server 地址（`http://localhost:5173` / `http://127.0.0.1:5173`）即可保留 HMR；修改清单/入口会自动重载。
+- 如果改了 CSS/样式后界面仍是旧的，先重启插件 dev server 与 VBox（Vite 可能缓存旧 transform）；再用真实宿主逐项验证控制条显隐、切集/切推荐、悬停、独立窗口接力、评论/弹幕抽屉和多插件切换。
+- 交付前至少运行 `npm test`（如有）、`npm run build`、`node tests/audit-dist.mjs`；类型声明 `vbox-api.d.ts` 必须从宿主文档原样复制，不能手写近似类型；汇报写明真实宿主的验证范围与未验证项。

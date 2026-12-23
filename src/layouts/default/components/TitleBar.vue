@@ -7,14 +7,26 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import SolarIcon from '@/components/SolarIcon.vue'
 import MorphIcon from '@/components/MorphIcon.vue'
 import { useUiStore } from '@/store/ui'
+import { usePluginsStore } from '@/store/plugins'
 import { isTauri } from '@/api'
 
 const route = useRoute()
+const plugins = usePluginsStore()
 
 const ui = useUiStore()
 
-/** 标题栏显示的当前页面名（路由 meta.title） */
-const pageTitle = computed<string>(() => String(route.meta.title ?? ''))
+/** 标题栏显示的当前页面名：插件页优先显示具体插件名，其余取路由 meta.title */
+const pageTitle = computed<string>(() => {
+  if (route.name === 'plugin') {
+    const key = String(route.params.key ?? '')
+    const page = String(route.params.page ?? '')
+    const entry =
+      plugins.navItems.find((item) => item.key === key && item.page === page) ||
+      plugins.navItems.find((item) => item.key === key)
+    if (entry?.pluginName || entry?.title) return entry.pluginName || entry.title
+  }
+  return String(route.meta.title ?? '')
+})
 
 // 浏览器预览（非 Tauri）下 getCurrentWindow() 会因缺少 __TAURI_INTERNALS__ 抛错，
 // 因此必须延迟到确认运行在 Tauri 内再获取窗口对象。

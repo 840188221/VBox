@@ -4,17 +4,17 @@
      - 底部：纯文字信息块（名称 / 简介 / 版本 / 协议 / 版权）+ 横排小图标（主题、设置）
      - 展开 / 折叠由标题栏最左侧按钮控制（ui.sidebarCollapsed），折叠时还原为 64px 图标栏 -->
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import SolarIcon from '@/components/SolarIcon.vue'
 import { solarIcons, type SolarIconName } from '@/icons/solar'
 import { navTarget } from '@/router/navMemory'
 import ThemeToggle from './ThemeToggle.vue'
 import { useUiStore } from '@/store/ui'
+import { formatError, isTauri, pluginWindowOpen } from '@/api'
 import { appVersion, updatesSupported } from '@/api/update'
 import { useUpdateStore } from '@/store/update'
 import { usePluginsStore } from '@/store/plugins'
-import { usePluginHostStore } from '@/store/pluginHost'
 
 interface NavItem {
   /** 对应 route.meta.nav（点播详情、搜索页都归在 vod 下） */
@@ -22,6 +22,8 @@ interface NavItem {
   to: string
   label: string
   icon: SolarIconName
+  /** 插件自身图标（图片 / data URL）；存在时替代 icon 显示 */
+  iconImage?: string | null
   /** 应用插件入口：值为会话 key，用于在 /plugin/:key/:page 下高亮 */
   pluginKey?: string
   page?: string
@@ -37,7 +39,6 @@ const ui = useUiStore()
 const route = useRoute()
 const router = useRouter()
 const plugins = usePluginsStore()
-const pluginHost = usePluginHostStore()
 
 /** 展开 / 折叠由 store 统一管理（标题栏按钮切换，窗口 < 960px 自动折叠） */
 const collapsed = computed<boolean>(() => ui.sidebarCollapsed)
@@ -65,6 +66,7 @@ const pluginItems = computed<NavItem[]>(() =>
       entry.icon && entry.icon in solarIcons
         ? (entry.icon as SolarIconName)
         : 'box',
+    iconImage: entry.pluginIcon,
     pluginKey: entry.key,
     page: entry.page,
   })),
@@ -148,48 +150,18 @@ function targetFor(nav: string, fallback: string): string {
   return isActive(nav) ? fallback : navTarget(nav, fallback)
 }
 
-/** 当前插件入口是否处于浮窗态 */
-function isPluginFloating(item: NavItem): boolean {
-  return (
-    !!item.pluginKey &&
-    pluginHost.floating &&
-    pluginHost.key === item.pluginKey &&
-    pluginHost.page === (item.page ?? '')
-  )
-}
-
-/**
- * 插件浮窗 / 缩回：与停靠态共用同一个常驻 iframe，仅切换面板布局，
- * 不重建窗口、不重新加载插件页面。若当前不在该插件页，先导航过去再开启浮窗。
- */
-async function togglePluginFloating(item: NavItem): Promise<void> {
+/** 在独立 Tauri 窗口中打开插件；浏览器预览退回当前窗口路由 */
+async function openPluginWindow(item: NavItem): Promise<void> {
   if (!item.pluginKey) return
-  const key = item.pluginKey
-  const page = item.page ?? ''
-  const same =
-    route.name === 'plugin' &&
-    String(route.params.key ?? '') === key &&
-    String(route.params.page ?? '') === page
-  const isFloating =
-    pluginHost.floating && pluginHost.key === key && pluginHost.page === page
-  if (isFloating) {
-    if (same) {
-      pluginHost.setFloating(false)
-      return
-    }
-    // 浮窗打开时主窗口可能已切到别的页面：缩回时先回到插件路由再停靠
-    await router.push({ name: 'plugin', params: { key, page } })
-    await nextTick()
-    pluginHost.setFloating(false)
+  if (!isTauri) {
+    void router.push(item.to)
     return
   }
-  if (same) {
-    pluginHost.setFloating(true)
-    return
+  try {
+    await pluginWindowOpen(item.pluginKey, item.page ?? '', item.label)
+  } catch (error) {
+    ui.notify(`打开独立窗口失败：${formatError(error)}`, 'error')
   }
-  await router.push({ name: 'plugin', params: { key, page } })
-  await nextTick()
-  pluginHost.setFloating(true)
 }
 </script>
 
@@ -221,7 +193,16 @@ async function togglePluginFloating(item: NavItem): Promise<void> {
               :aria-current="isActive(item.nav, item) ? 'page' : undefined"
               :title="item.label"
             >
+              <img
+                v-if="item.iconImage"
+                class="nav-icon nav-plugin-icon"
+                :src="item.iconImage"
+                alt=""
+                aria-hidden="true"
+                draggable="false"
+              />
               <SolarIcon
+                v-else
                 class="nav-icon"
                 :size="18"
                 :name="item.icon"
@@ -233,12 +214,11 @@ async function togglePluginFloating(item: NavItem): Promise<void> {
               v-if="item.pluginKey"
               type="button"
               class="nav-popout"
-              :class="{ 'is-active': isPluginFloating(item) }"
-              :aria-label="isPluginFloating(item) ? `缩回 ${item.label}` : `在浮窗中打开 ${item.label}`"
-              :title="isPluginFloating(item) ? `缩回 ${item.label}` : `在浮窗中打开 ${item.label}`"
-              @click.prevent.stop="togglePluginFloating(item)"
+              :aria-label="`在独立窗口打开 ${item.label}`"
+              :title="`在独立窗口打开 ${item.label}`"
+              @click.prevent.stop="openPluginWindow(item)"
             >
-              <SolarIcon :name="isPluginFloating(item) ? 'quit-pip' : 'pip'" :size="15" />
+              <SolarIcon name="pip" :size="15" />
             </button>
           </div>
         </section>
@@ -499,6 +479,13 @@ async function togglePluginFloating(item: NavItem): Promise<void> {
 
 .nav-icon {
   flex-shrink: 0;
+}
+
+.nav-plugin-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  object-fit: cover;
 }
 
 .nav-label {
