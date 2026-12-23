@@ -52,18 +52,20 @@ html.dark { color-scheme: dark; }
 // ── 按语义色批量派生 Element Plus 完整色阶（light-1 ~ light-9 / dark-2） ──
 // 只写 light-1/3/5/7/9 会漏掉 EP 组件实际用到的 light-2/4/6/8（例如 el-tag 边框用 light-8），
 // 漏掉的号会落回 Element 默认调色板（蓝色 / 绿色），与主题色差异明显。
-// 亮色主题：light-N = 混入 N×10% 白色；dark-2 = 混入 20% 黑色
+// 亮色主题：light-N = 主题色 N 级透明度（light-1 最浓 90% → light-9 最淡 10%），
+// 铺在白色/暗色页面底上同样得到“由主题色变淡”的观感，并且天然适配玻璃模式；
+// dark-2 仍保持实色混黑，供按下/描边使用。
 @mixin color-scale-light($name, $color) {
   @for $i from 1 through 9 {
-    --el-color-#{$name}-light-#{$i}: #{el-light($color, $i * 10%)};
+    --el-color-#{$name}-light-#{$i}: color-mix(in srgb, var(--el-color-#{$name}) #{100% - $i * 10%}, transparent);
   }
   --el-color-#{$name}-dark-2: #{el-dark($color, 20%)};
 }
 
-// 暗色主题：light-N = 混入 N×10% 黑色（越浅号越贴近暗背景）；dark-2 = 混入 20% 白色
+// 暗色主题：light-N 同样用主题色透明度（在暗色底上会自然得到更深的同色系）；dark-2 = 混入 20% 白色
 @mixin color-scale-dark($name, $color) {
   @for $i from 1 through 9 {
-    --el-color-#{$name}-light-#{$i}: #{el-dark($color, $i * 10%)};
+    --el-color-#{$name}-light-#{$i}: color-mix(in srgb, var(--el-color-#{$name}) #{100% - $i * 10%}, transparent);
   }
   --el-color-#{$name}-dark-2: #{el-light($color, 20%)};
 }

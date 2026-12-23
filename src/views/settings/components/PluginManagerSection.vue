@@ -91,17 +91,51 @@ const canAddRepo = computed(
   () => /^https:\/\//i.test(repoUrlInput.value.trim()) && !repoAddBusy.value,
 )
 
-/** 已安装插件 id → 仓库中可更新的条目（同一插件多个仓库时取首个提供更新的条目） */
-const updateTargets = computed(() => {
-  const map = new Map<string, AppPluginRepoPlugin>()
-  for (const repo of repoOverview.value?.repos ?? []) {
-    for (const entry of repo.plugins) {
-      if (!entry.updateAvailable || !entry.latest) continue
-      if (!map.has(entry.id)) map.set(entry.id, entry)
-    }
+const installedById = computed<Map<string, AppPluginInfo>>(
+  () => new Map(overview.value.plugins.map((plugin) => [plugin.id, plugin])),
+)
+
+/** 合并视图：插件仓库条目带上已安装实例，已装状态 / 启停 / 卸载都直接落在同一行。 */
+interface PluginRepoRow {
+  entry: AppPluginRepoPlugin
+  installed: AppPluginInfo | null
+  /** 仓库索引图标优先；未提供时回退已安装清单里的图标（data URL） */
+  icon: string | null
+}
+
+interface PluginRepoGroup {
+  repo: AppPluginRepoEntry
+  rows: PluginRepoRow[]
+}
+
+const repoGroups = computed<PluginRepoGroup[]>(() =>
+  (repoOverview.value?.repos ?? []).map((repo) => ({
+    repo,
+    rows: repo.plugins.map((entry) => {
+      const installed = installedById.value.get(entry.id) ?? null
+      return {
+        entry,
+        installed,
+        icon: entry.icon || installed?.icon || null,
+      }
+    }),
+  })),
+)
+
+/** 已安装但不在任何仓库里的插件（本地安装包 / 仓库已移除），追加在同一列表末尾管理。 */
+const extraInstalled = computed<AppPluginInfo[]>(() => {
+  const listed = new Set<string>()
+  for (const repo of repoGroups.value) {
+    for (const row of repo.rows) listed.add(row.entry.id)
   }
-  return map
+  return overview.value.plugins.filter((plugin) => !listed.has(plugin.id))
 })
+
+const initialLoading = computed(
+  () => (loading.value || repoLoading.value) && !repoOverview.value,
+)
+
+const refreshing = computed(() => loading.value || repoLoading.value)
 
 const canRemoteSubmit = computed(
   () => /^https:\/\//i.test(remoteUrl.value.trim()) && !remoteBusy.value,
@@ -142,16 +176,16 @@ function formatSize(bytes: number): string {
 }
 
 function storeStatusText(entry: AppPluginRepoPlugin): string {
-  if (!entry.latest) return '无兼容版本'
-  if (entry.updateAvailable) return `可更新至 v${entry.latest.version}`
+  if (entry.updateAvailable && entry.latest) return `可更新至 v${entry.latest.version}`
   if (entry.installedVersion) return `已安装 v${entry.installedVersion}`
+  if (!entry.latest) return '无兼容版本'
   return '未安装'
 }
 
 function storeStatusClass(entry: AppPluginRepoPlugin): string {
-  if (!entry.latest) return 'is-error'
   if (entry.updateAvailable) return 'is-update'
   if (entry.installedVersion) return 'is-on'
+  if (!entry.latest) return 'is-error'
   return ''
 }
 
@@ -200,31 +234,30 @@ async function loadRepos(manual = false) {
   repoError.value = ''
   try {
     repoOverview.value = await api.appPluginRepoRefresh()
-    if (manual) ui.notify('插件仓库列表已刷新', 'success')
+    if (manual) ui.notify('插件列表已刷新', 'success')
   } catch (error) {
     repoError.value = api.formatError(error)
-    if (manual) ui.notify('刷新插件仓库失败：' + repoError.value, 'error')
+    if (manual) ui.notify('刷新插件列表失败：' + repoError.value, 'error')
   } finally {
     repoLoading.value = false
   }
+}
+
+async function refreshAll() {
+  if (refreshing.value || busy.value || repoBusy.value) return
+  await Promise.all([load(), loadRepos(true)])
 }
 
 function repoInstallKey(entry: AppPluginRepoPlugin): string {
   return `install:${entry.source}:${entry.id}`
 }
 
-function updateLoading(pluginId: string): boolean {
-  const target = updateTargets.value.get(pluginId)
-  return !!target && repoBusy.value === repoInstallKey(target)
+function repoEntryBusy(entry: AppPluginRepoPlugin): boolean {
+  return repoBusy.value === repoInstallKey(entry)
 }
 
-function canUpdateAction(pluginId: string): boolean {
-  return !busy.value && !repoLoading.value && (!repoBusy.value || updateLoading(pluginId))
-}
-
-function updatePlugin(plugin: AppPluginInfo) {
-  const target = updateTargets.value.get(plugin.id)
-  if (target) void installFromRepo(target)
+function repoEntryDisabled(entry: AppPluginRepoPlugin): boolean {
+  return !!busy.value || (!!repoBusy.value && !repoEntryBusy(entry)) || repoLoading.value
 }
 
 async function installFromRepo(entry: AppPluginRepoPlugin) {
@@ -603,8 +636,12 @@ async function openUrl(url?: string | null) {
   }
 }
 
-function openHomepage(plugin: AppPluginInfo) {
-  void openUrl(plugin.homepage)
+function uninstallEntry(row: PluginRepoRow) {
+  if (row.installed) void uninstall(row.installed)
+}
+
+function onToggleEntry(row: PluginRepoRow, value: unknown) {
+  if (row.installed) void onToggle(row.installed, Boolean(value))
 }
 
 let devChangedUnlisten: (() => void) | null = null
@@ -652,20 +689,36 @@ onBeforeUnmount(() => {
       </div>
       <div class="plugin-head-actions">
         <el-button
+          circle
           :loading="busy === 'dir'"
           :disabled="!overview.root || !!busy"
+          aria-label="打开插件目录"
+          title="打开插件目录"
           @click="openDir"
         >
           <template #icon><SolarIcon name="folder-open" /></template>
-          打开插件目录
+        </el-button>
+        <el-button
+          circle
+          :loading="refreshing"
+          :disabled="!!busy || !!repoBusy"
+          aria-label="刷新插件列表"
+          title="刷新插件列表"
+          @click="refreshAll"
+        >
+          <template #icon><SolarIcon name="refresh" /></template>
         </el-button>
         <el-button :loading="busy === 'pick'" :disabled="!!busy" @click="openLocalInstall">
           <template #icon><SolarIcon name="folder-open" /></template>
           本地安装
         </el-button>
-        <el-button type="primary" :disabled="!!busy" @click="openRemoteInstall">
+        <el-button :disabled="!!busy" @click="openRemoteInstall">
           <template #icon><SolarIcon name="download" /></template>
           网络安装
+        </el-button>
+        <el-button :disabled="!!busy || !!repoBusy || repoLoading" @click="openRepoDialog">
+          <template #icon><SolarIcon name="add" /></template>
+          添加仓库
         </el-button>
       </div>
     </header>
@@ -675,100 +728,200 @@ onBeforeUnmount(() => {
         应用插件已被安全模式禁用：当前以 <code>VBOX_DISABLE_APP_PLUGINS=1</code> 启动，
         已安装插件不会加载；去掉该环境变量后重启即可恢复。
       </HintBar>
-      <HintBar v-else variant="info">
-        插件是运行在 VBox 沙箱中的 HTML 应用。安装前会校验包内容并展示申请的权限，
-        启用、停用与卸载都在本页管理。
-      </HintBar>
-
       <HintBar v-if="overview.lastError" variant="error">{{ overview.lastError }}</HintBar>
+      <HintBar v-if="repoError" variant="error">{{ repoError }}</HintBar>
 
-      <div v-if="loading && !overview.plugins.length" class="plugin-loading">读取插件列表…</div>
+      <div v-if="initialLoading" class="plugin-loading">正在读取插件列表…</div>
 
-      <div v-else-if="!overview.plugins.length" class="plugin-empty">
-        <div class="plugin-empty-icon">
-          <SolarIcon name="box" :size="30" />
-        </div>
-        <p class="plugin-empty-title">还没有安装插件</p>
-        <p class="plugin-empty-desc">
-          安装 <code>.vboxpkg</code> 插件包，或从 HTTPS 地址获取插件。插件清单可以声明自己的左侧导航入口。
-        </p>
-        <div class="plugin-empty-actions">
-          <el-button :loading="busy === 'pick'" :disabled="!!busy" @click="openLocalInstall">
-            <template #icon><SolarIcon name="folder-open" /></template>
-            本地安装
-          </el-button>
-          <el-button type="primary" :disabled="!!busy" @click="openRemoteInstall">
-            <template #icon><SolarIcon name="download" /></template>
-            网络安装
-          </el-button>
-        </div>
-      </div>
-
-      <ul v-else class="plugin-list">
-        <li v-for="plugin in overview.plugins" :key="plugin.id" class="plugin-row">
-          <div class="plugin-icon">
-            <img v-if="plugin.icon" :src="plugin.icon" :alt="plugin.name" />
-            <SolarIcon v-else name="box" :size="24" />
+      <template v-else>
+        <div v-for="group in repoGroups" :key="group.repo.url" class="plugin-repo">
+          <div class="plugin-repo-head">
+            <div class="plugin-repo-source">
+              <span class="plugin-repo-name">
+                {{ group.repo.official ? 'VBox 插件库' : '自定义仓库' }}
+              </span>
+              <span class="plugin-repo-url" :title="group.repo.url">{{ group.repo.url }}</span>
+            </div>
+            <el-button
+              v-if="!group.repo.official"
+              link
+              type="danger"
+              :disabled="!!busy || !!repoBusy || repoLoading"
+              @click="removeRepo(group.repo)"
+            >
+              移除
+            </el-button>
           </div>
+          <HintBar v-if="group.repo.error" variant="error">{{ group.repo.error }}</HintBar>
+          <ul v-else-if="group.rows.length" class="plugin-store-list">
+            <li
+              v-for="row in group.rows"
+              :key="`${group.repo.url}#${row.entry.id}`"
+              class="plugin-store-row"
+            >
+              <div class="plugin-icon plugin-store-icon">
+                <img v-if="row.icon" :src="row.icon" :alt="row.entry.name" />
+                <SolarIcon v-else name="box" :size="22" />
+              </div>
+              <div class="plugin-store-main">
+                <div class="plugin-store-head">
+                  <span class="plugin-store-name">{{ row.entry.name }}</span>
+                  <span class="plugin-status" :class="storeStatusClass(row.entry)">
+                    <span class="plugin-status-dot" />
+                    {{ storeStatusText(row.entry) }}
+                  </span>
+                  <button
+                    v-if="row.entry.homepage"
+                    type="button"
+                    class="plugin-home"
+                    :title="row.entry.homepage"
+                    @click="openUrl(row.entry.homepage)"
+                  >
+                    <SolarIcon name="square-arrow-right-up" :size="12" />
+                    项目地址
+                  </button>
+                </div>
+                <p class="plugin-store-meta">{{ storeMetaText(row.entry) }}</p>
+                <p v-if="row.entry.summary" class="plugin-store-desc">{{ row.entry.summary }}</p>
+                <div v-if="row.entry.latest?.permissions.length" class="plugin-tags">
+                  <span
+                    v-for="permission in row.entry.latest.permissions"
+                    :key="permission"
+                    class="plugin-tag"
+                  >
+                    {{ permissionLabel(permission) }}
+                  </span>
+                </div>
+                <div
+                  v-if="row.installed && expanded.includes(row.installed.id)"
+                  class="plugin-details"
+                >
+                  <dl class="detail-grid">
+                    <dt>插件 ID</dt>
+                    <dd>{{ row.installed.id }}</dd>
+                    <dt>入口页面</dt>
+                    <dd>{{ row.installed.entry }}</dd>
+                    <dt>SDK 范围</dt>
+                    <dd>{{ row.installed.sdk }}</dd>
+                    <dt>安装来源</dt>
+                    <dd>{{ sourceText(row.installed.source) }}</dd>
+                    <dt>作者</dt>
+                    <dd>{{ row.installed.author || '未提供' }}</dd>
+                    <dt>可访问主机</dt>
+                    <dd>{{ row.installed.net.length ? row.installed.net.join('、') : '无' }}</dd>
+                    <dt>导航入口</dt>
+                    <dd>{{ navText(row.installed) }}</dd>
+                  </dl>
+                </div>
+              </div>
+              <div class="plugin-store-side">
+                <el-button
+                  v-if="row.entry.latest && !row.installed"
+                  type="primary"
+                  size="small"
+                  :loading="repoEntryBusy(row.entry)"
+                  :disabled="repoEntryDisabled(row.entry)"
+                  @click="installFromRepo(row.entry)"
+                >
+                  安装
+                </el-button>
+                <el-button
+                  v-else-if="row.entry.latest && row.entry.updateAvailable && row.installed"
+                  type="primary"
+                  size="small"
+                  :loading="repoEntryBusy(row.entry)"
+                  :disabled="repoEntryDisabled(row.entry)"
+                  @click="installFromRepo(row.entry)"
+                >
+                  更新
+                </el-button>
+                <template v-if="row.installed">
+                  <div class="plugin-switch">
+                    <span class="plugin-switch-label">
+                      {{ row.installed.enabled ? '启用中' : '已停用' }}
+                    </span>
+                    <el-switch
+                      :model-value="row.installed.enabled"
+                      :disabled="overview.disabled || !!busy"
+                      :aria-label="`启用或停用 ${row.entry.name}`"
+                      @change="(value) => onToggleEntry(row, Boolean(value))"
+                    />
+                  </div>
+                  <div class="plugin-row-actions plugin-row-actions--end">
+                    <el-button link type="primary" size="small" @click="toggleExpanded(row.entry.id)">
+                      {{ expanded.includes(row.entry.id) ? '收起' : '详情' }}
+                    </el-button>
+                    <el-button
+                      link
+                      type="danger"
+                      size="small"
+                      :loading="busy === `remove:${row.entry.id}`"
+                      :disabled="!!busy"
+                      @click="uninstallEntry(row)"
+                    >
+                      卸载
+                    </el-button>
+                  </div>
+                </template>
+              </div>
+            </li>
+          </ul>
+          <p v-else class="plugin-store-empty">该仓库暂无可用插件。</p>
+        </div>
 
-          <div class="plugin-main">
-            <div class="plugin-title-line">
-              <span class="plugin-name">{{ plugin.name }}</span>
-              <span class="plugin-version">v{{ plugin.version }}</span>
-              <span class="plugin-badge" :class="{ 'is-off': !plugin.enabled }">
-                {{ plugin.enabled ? '已启用' : '已停用' }}
-              </span>
-              <span v-if="plugin.nav.length" class="plugin-badge">
-                {{ plugin.nav.length }} 个导航入口
-              </span>
-              <span v-if="updateTargets.has(plugin.id)" class="plugin-badge is-update">
-                可更新至 v{{ updateTargets.get(plugin.id)?.latest?.version }}
-              </span>
-              <button
-                v-if="plugin.homepage"
-                type="button"
-                class="plugin-home"
-                :title="plugin.homepage"
-                @click="openHomepage(plugin)"
-              >
-                <SolarIcon name="square-arrow-right-up" :size="12" />
-                主页
-              </button>
+        <ul v-if="extraInstalled.length" class="plugin-store-list plugin-extra-installed">
+          <li v-for="plugin in extraInstalled" :key="plugin.id" class="plugin-store-row">
+            <div class="plugin-icon plugin-store-icon">
+              <img v-if="plugin.icon" :src="plugin.icon" :alt="plugin.name" />
+              <SolarIcon v-else name="box" :size="22" />
             </div>
-
-            <p class="plugin-meta">{{ metaText(plugin) }}</p>
-            <p v-if="plugin.description" class="plugin-desc">{{ plugin.description }}</p>
-
-            <div class="plugin-tags">
-              <span v-for="permission in plugin.permissions" :key="permission" class="plugin-tag">
-                {{ permissionLabel(permission) }}
-              </span>
-              <span v-if="!plugin.permissions.length" class="plugin-tag is-muted">无特殊权限</span>
+            <div class="plugin-store-main">
+              <div class="plugin-store-head">
+                <span class="plugin-store-name">{{ plugin.name }}</span>
+                <span class="plugin-version">v{{ plugin.version }}</span>
+                <span class="plugin-status" :class="{ 'is-on': plugin.enabled }">
+                  <span class="plugin-status-dot" />
+                  {{ plugin.enabled ? '已启用' : '已停用' }}
+                </span>
+                <button
+                  v-if="plugin.homepage"
+                  type="button"
+                  class="plugin-home"
+                  :title="plugin.homepage"
+                  @click="openUrl(plugin.homepage)"
+                >
+                  <SolarIcon name="square-arrow-right-up" :size="12" />
+                  项目地址
+                </button>
+              </div>
+              <p class="plugin-store-meta">{{ metaText(plugin) }}</p>
+              <p v-if="plugin.description" class="plugin-store-desc">{{ plugin.description }}</p>
+              <div class="plugin-tags">
+                <span v-for="permission in plugin.permissions" :key="permission" class="plugin-tag">
+                  {{ permissionLabel(permission) }}
+                </span>
+                <span v-if="!plugin.permissions.length" class="plugin-tag is-muted">无特殊权限</span>
+              </div>
+              <div v-if="expanded.includes(plugin.id)" class="plugin-details">
+                <dl class="detail-grid">
+                  <dt>插件 ID</dt>
+                  <dd>{{ plugin.id }}</dd>
+                  <dt>入口页面</dt>
+                  <dd>{{ plugin.entry }}</dd>
+                  <dt>SDK 范围</dt>
+                  <dd>{{ plugin.sdk }}</dd>
+                  <dt>安装来源</dt>
+                  <dd>{{ sourceText(plugin.source) }}</dd>
+                  <dt>作者</dt>
+                  <dd>{{ plugin.author || '未提供' }}</dd>
+                  <dt>可访问主机</dt>
+                  <dd>{{ plugin.net.length ? plugin.net.join('、') : '无' }}</dd>
+                  <dt>导航入口</dt>
+                  <dd>{{ navText(plugin) }}</dd>
+                </dl>
+              </div>
             </div>
-
-            <div class="plugin-row-actions">
-              <el-button link type="primary" @click="toggleExpanded(plugin.id)">
-                {{ expanded.includes(plugin.id) ? '收起详情' : '查看详情' }}
-              </el-button>
-              <el-button
-                v-if="updateTargets.has(plugin.id)"
-                link
-                type="primary"
-                :loading="updateLoading(plugin.id)"
-                :disabled="!canUpdateAction(plugin.id)"
-                @click="updatePlugin(plugin)"
-              >
-                更新
-              </el-button>
-              <el-button
-                link
-                type="danger"
-                :loading="busy === `remove:${plugin.id}`"
-                :disabled="!!busy"
-                @click="uninstall(plugin)"
-              >
-                卸载
-              </el-button>
+            <div class="plugin-store-side">
               <div class="plugin-switch">
                 <span class="plugin-switch-label">{{ plugin.enabled ? '启用中' : '已停用' }}</span>
                 <el-switch
@@ -778,142 +931,33 @@ onBeforeUnmount(() => {
                   @change="(value) => onToggle(plugin, Boolean(value))"
                 />
               </div>
-            </div>
-
-            <div v-if="expanded.includes(plugin.id)" class="plugin-details">
-              <dl class="detail-grid">
-                <dt>插件 ID</dt>
-                <dd>{{ plugin.id }}</dd>
-                <dt>入口页面</dt>
-                <dd>{{ plugin.entry }}</dd>
-                <dt>SDK 范围</dt>
-                <dd>{{ plugin.sdk }}</dd>
-                <dt>安装来源</dt>
-                <dd>{{ sourceText(plugin.source) }}</dd>
-                <dt>作者</dt>
-                <dd>{{ plugin.author || '未提供' }}</dd>
-                <dt>可访问主机</dt>
-                <dd>{{ plugin.net.length ? plugin.net.join('、') : '无' }}</dd>
-                <dt>导航入口</dt>
-                <dd>{{ navText(plugin) }}</dd>
-              </dl>
-            </div>
-          </div>
-        </li>
-      </ul>
-      </div>
-    </section>
-
-    <section class="settings-card vbox-panel" aria-labelledby="settings-plugin-store">
-      <header class="section-head">
-        <div class="section-head-text">
-          <div class="section-heading">
-            <h2 id="settings-plugin-store" class="section-title">插件仓库</h2>
-            <span class="plugin-dev-badge">官方源 · 安装与更新</span>
-          </div>
-        </div>
-        <div class="plugin-store-actions">
-            <el-button
-              :loading="repoLoading"
-              :disabled="!!busy || !!repoBusy"
-              @click="loadRepos(true)"
-            >
-              <template #icon><SolarIcon name="refresh" /></template>
-              刷新列表
-            </el-button>
-            <el-button
-              :disabled="!!busy || !!repoBusy || repoLoading"
-              @click="openRepoDialog"
-            >
-              <template #icon><SolarIcon name="add" /></template>
-              添加仓库
-            </el-button>
-        </div>
-      </header>
-      <div class="plugin-manage">
-        <p class="plugin-dev-desc">
-          从已配置的插件仓库索引读取插件列表；检测到新版本时可直接更新。默认提供 VBox
-          官方插件库，也可添加自定义 HTTPS 索引或 GitHub 仓库地址。
-        </p>
-        <HintBar v-if="repoError" variant="error">{{ repoError }}</HintBar>
-        <div v-if="repoLoading && !repoOverview" class="plugin-loading">正在读取插件仓库…</div>
-        <template v-else-if="repoOverview">
-          <div v-for="repo in repoOverview.repos" :key="repo.url" class="plugin-repo">
-            <div class="plugin-repo-head">
-              <div class="plugin-repo-source">
-                <span class="plugin-repo-name">{{ repo.official ? 'VBox 插件库' : '自定义仓库' }}</span>
-                <span class="plugin-repo-url" :title="repo.url">{{ repo.url }}</span>
+              <div class="plugin-row-actions plugin-row-actions--end">
+                <el-button link type="primary" size="small" @click="toggleExpanded(plugin.id)">
+                  {{ expanded.includes(plugin.id) ? '收起' : '详情' }}
+                </el-button>
+                <el-button
+                  link
+                  type="danger"
+                  size="small"
+                  :loading="busy === `remove:${plugin.id}`"
+                  :disabled="!!busy"
+                  @click="uninstall(plugin)"
+                >
+                  卸载
+                </el-button>
               </div>
-              <el-button
-                v-if="!repo.official"
-                link
-                type="danger"
-                :disabled="!!busy || !!repoBusy || repoLoading"
-                @click="removeRepo(repo)"
-              >
-                移除
-              </el-button>
             </div>
-            <HintBar v-if="repo.error" variant="error">{{ repo.error }}</HintBar>
-            <ul v-else-if="repo.plugins.length" class="plugin-store-list">
-              <li
-                v-for="entry in repo.plugins"
-                :key="`${repo.url}#${entry.id}`"
-                class="plugin-store-row"
-              >
-                <div class="plugin-store-main">
-                  <div class="plugin-store-head">
-                    <span class="plugin-store-name">{{ entry.name }}</span>
-                    <button
-                      v-if="entry.homepage"
-                      type="button"
-                      class="plugin-home"
-                      :title="entry.homepage"
-                      @click="openUrl(entry.homepage)"
-                    >
-                      <SolarIcon name="square-arrow-right-up" :size="12" />
-                      项目地址
-                    </button>
-                    <span class="plugin-status" :class="storeStatusClass(entry)">
-                      <span class="plugin-status-dot" />
-                      {{ storeStatusText(entry) }}
-                    </span>
-                  </div>
-                  <p class="plugin-store-meta">{{ storeMetaText(entry) }}</p>
-                  <p v-if="entry.summary" class="plugin-store-desc">{{ entry.summary }}</p>
-                  <div v-if="entry.latest?.permissions.length" class="plugin-tags">
-                    <span
-                      v-for="permission in entry.latest.permissions"
-                      :key="permission"
-                      class="plugin-tag"
-                    >
-                      {{ permissionLabel(permission) }}
-                    </span>
-                  </div>
-                </div>
-                <div class="plugin-store-side">
-                  <el-button
-                    v-if="entry.latest && (!entry.installedVersion || entry.updateAvailable)"
-                    type="primary"
-                    size="small"
-                    :loading="repoBusy === repoInstallKey(entry)"
-                    :disabled="
-                      !!busy ||
-                      (!!repoBusy && repoBusy !== repoInstallKey(entry)) ||
-                      repoLoading
-                    "
-                    @click="installFromRepo(entry)"
-                  >
-                    {{ entry.installedVersion ? '更新' : '安装' }}
-                  </el-button>
-                  <span v-else-if="entry.latest" class="plugin-store-state">已是最新</span>
-                </div>
-              </li>
-            </ul>
-            <p v-else class="plugin-dev-empty">该仓库暂无插件。</p>
-          </div>
-        </template>
-      </div>
+          </li>
+        </ul>
+
+        <p
+          v-if="!repoGroups.length && !extraInstalled.length && !repoError"
+          class="plugin-store-empty"
+        >
+          暂无可用插件。
+        </p>
+      </template>
+    </div>
     </section>
 
     <section class="settings-card vbox-panel" aria-labelledby="settings-plugin-dev">
@@ -943,28 +987,34 @@ onBeforeUnmount(() => {
         <HintBar v-if="devError" variant="error">读取开发插件失败：{{ devError }}</HintBar>
         <ul v-if="devSessions.length" class="plugin-dev-list">
           <li v-for="dev in devSessions" :key="dev.key" class="plugin-dev-row">
-            <div class="plugin-dev-main">
-              <div class="plugin-title-line">
-                <span class="plugin-name">{{ dev.name || '（清单不可用）' }}</span>
-                <span v-if="dev.version" class="plugin-version">v{{ dev.version }}</span>
-                <span class="plugin-badge">开发中</span>
-                <span v-if="dev.devServer" class="plugin-badge">Vite · {{ dev.devServer }}</span>
-                <span v-if="!dev.enabled" class="plugin-badge is-off">已停用</span>
-                <span v-if="!dev.available" class="plugin-badge is-off">不可用</span>
-                <span v-if="dev.contributes.nav.length" class="plugin-badge">
-                  {{ dev.contributes.nav.length }} 个导航入口
-                </span>
+            <div class="plugin-dev-summary">
+              <div class="plugin-icon plugin-dev-icon">
+                <img v-if="dev.icon" :src="dev.icon" :alt="dev.name" />
+                <SolarIcon v-else name="box" :size="22" />
               </div>
-              <p class="plugin-dev-meta">
-                {{ dev.pluginId || '—' }} · {{ dev.entry || '—' }} ·
-                {{ dev.devServer ? '开发服务器模式（HMR）' : '目录静态文件模式' }}
-              </p>
-              <p class="plugin-dev-path" :title="dev.root">{{ dev.root }}</p>
-              <HintBar v-if="dev.error" variant="error">{{ dev.error }}</HintBar>
-              <div v-if="dev.permissions.length" class="plugin-tags">
-                <span v-for="permission in dev.permissions" :key="permission" class="plugin-tag">
-                  {{ permissionLabel(permission) }}
-                </span>
+              <div class="plugin-dev-main">
+                <div class="plugin-title-line">
+                  <span class="plugin-name">{{ dev.name || '（清单不可用）' }}</span>
+                  <span v-if="dev.version" class="plugin-version">v{{ dev.version }}</span>
+                  <span class="plugin-badge">开发中</span>
+                  <span v-if="dev.devServer" class="plugin-badge">Vite · {{ dev.devServer }}</span>
+                  <span v-if="!dev.enabled" class="plugin-badge is-off">已停用</span>
+                  <span v-if="!dev.available" class="plugin-badge is-off">不可用</span>
+                  <span v-if="dev.contributes.nav.length" class="plugin-badge">
+                    {{ dev.contributes.nav.length }} 个导航入口
+                  </span>
+                </div>
+                <p class="plugin-dev-meta">
+                  {{ dev.pluginId || '—' }} · {{ dev.entry || '—' }} ·
+                  {{ dev.devServer ? '开发服务器模式（HMR）' : '目录静态文件模式' }}
+                </p>
+                <p class="plugin-dev-path" :title="dev.root">{{ dev.root }}</p>
+                <HintBar v-if="dev.error" variant="error">{{ dev.error }}</HintBar>
+                <div v-if="dev.permissions.length" class="plugin-tags">
+                  <span v-for="permission in dev.permissions" :key="permission" class="plugin-tag">
+                    {{ permissionLabel(permission) }}
+                  </span>
+                </div>
               </div>
             </div>
             <div class="plugin-dev-row-actions">
@@ -1422,6 +1472,26 @@ onBeforeUnmount(() => {
   border-bottom: none;
 }
 
+.plugin-store-row .plugin-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+}
+
+.plugin-extra-installed {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-lighter);
+}
+
+.plugin-store-empty {
+  margin: 0;
+  padding: 12px 0 2px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  text-align: center;
+}
+
 .plugin-store-main {
   min-width: 0;
   flex: 1;
@@ -1494,11 +1564,12 @@ onBeforeUnmount(() => {
   flex: none;
 }
 
-.plugin-store-state {
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-muted);
-  white-space: nowrap;
+.plugin-store-side .plugin-switch {
+  margin-left: 0;
+}
+
+.plugin-store-side .plugin-row-actions {
+  margin-top: 0;
 }
 
 .plugin-dev-badge {
@@ -1557,6 +1628,20 @@ onBeforeUnmount(() => {
 
 .plugin-dev-row .plugin-badge.is-off {
   color: var(--warning);
+}
+
+.plugin-dev-summary {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.plugin-dev-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
 }
 
 .plugin-dev-main {
@@ -1834,6 +1919,10 @@ onBeforeUnmount(() => {
 
 .plugin-row-actions .el-button {
   margin-left: 0;
+}
+
+.plugin-row-actions--end {
+  justify-content: flex-end;
 }
 
 .plugin-switch {

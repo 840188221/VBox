@@ -404,14 +404,18 @@ pub fn run() {
                     eprintln!("[probe] open log window failed: {err}");
                 }
             }
-            // 窗口毛玻璃（仅 Windows）：窗口本身 `transparent: true`，这里叠加原生 Acrylic，
-            // 让自定义标题栏 / 侧栏透出桌面（类似微信 4.0 的亚克力）；内容区仍由 CSS 保持不透明。
-            // 失败（旧系统 / 远程桌面）时静默回退，前端不会加 acrylic-on，外观与之前一致。
-            let acrylic = app
+            // 窗口背景材质（仅 Windows）：读取持久化偏好，在窗口首次显示前只应用一次，
+            // 避免运行中重复 clear/apply 导致 DWM 不刷新（亚克力偶发失效的根因）。
+            // 失败（旧系统 / 远程桌面）时静默回退为不透明外壳。
+            let window_backdrop = window_effect::WindowBackdrop::load(&data_dir);
+            let backdrop_applied = app
                 .get_webview_window("main")
-                .map(|window| window_effect::apply(&window))
+                .map(|window| {
+                    window_effect::apply(&window, window_backdrop.mode(), window_backdrop.dark())
+                })
                 .unwrap_or(false);
-            app.manage(window_effect::WindowBackdrop::new(acrylic));
+            window_backdrop.set_applied(backdrop_applied);
+            app.manage(window_backdrop);
 
             // 兜底：窗口以 `visible: false` 创建，首屏绘制后由前端 `show()`；
             // 若前端始终加载失败，8 秒后强制显示，避免只有进程没有窗口。
@@ -429,7 +433,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             window_effect::window_backdrop,
-            window_effect::window_set_acrylic,
+            window_effect::window_backdrop_mode,
+            window_effect::window_save_backdrop,
+            window_effect::window_set_backdrop,
+            window_effect::window_set_backdrop_dark,
+            window_effect::window_restart_app,
             // 应用更新：检查 / 后台下载 / 跨启动安装
             app_update::update_cached,
             app_update::update_check,

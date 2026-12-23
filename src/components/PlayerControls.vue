@@ -72,6 +72,8 @@ const props = withDefaults(
     episodes?: Episode[]
     /** 当前集在线路内的下标（-1 = 未选中） */
     activeEpisode?: number
+    /** 「选集」按钮不打开宿主内置选集弹层，改为向父组件派发 episodes 事件（插件自绘选集弹窗） */
+    episodesExternal?: boolean
     /** 可选字幕轨道（后端未接入时为空） */
     subtitleTracks?: PlayerTrack[]
     /** 可选音轨（后端未接入时为空） */
@@ -120,6 +122,7 @@ const props = withDefaults(
     miniProgress: false,
     episodes: () => [],
     activeEpisode: -1,
+    episodesExternal: false,
     subtitleTracks: () => [],
     audioTracks: () => [],
     activeSubtitle: '',
@@ -144,6 +147,7 @@ const emit = defineEmits<{
   (e: 'mute'): void
   (e: 'fullscreen'): void
   (e: 'select-episode', index: number): void
+  (e: 'episodes'): void
   (e: 'toggle-loop'): void
   (e: 'toggle-danmaku'): void
   (e: 'set-danmaku-opacity', value: number): void
@@ -948,8 +952,21 @@ function episodeText(episode: Episode, index: number): string {
               <SolarIcon name="close" :size="14" />
               <span class="track-text">清除片尾</span>
             </button>
+            <button
+              v-if="hasButton('episodes') && isLeftCollapsed('episodes') && episodesExternal"
+              type="button"
+              class="track-item"
+              :disabled="disabled"
+              aria-label="选集"
+              title="选集"
+              @click="moreLeftOpen = false; emit('episodes')"
+            >
+              <SolarIcon name="playlist" :size="14" />
+              <span class="track-text">选集</span>
+              <span class="track-lang">{{ episodes.length }} 集</span>
+            </button>
             <el-popover
-              v-if="hasButton('episodes') && isLeftCollapsed('episodes')"
+              v-else-if="hasButton('episodes') && isLeftCollapsed('episodes')"
               v-model:visible="moreEpisodesOpen"
               placement="right"
               :width="260"
@@ -1076,8 +1093,22 @@ function episodeText(episode: Episode, index: number): string {
         </button>
 
         <!-- 选集（弹层） -->
+        <button
+          v-if="hasButton('episodes') && !isLeftCollapsed('episodes') && episodesExternal"
+          type="button"
+          class="pc-btn"
+          :disabled="disabled"
+          aria-label="选集"
+          title="选集"
+          @click="emit('episodes')"
+        >
+          <SolarIcon
+            name="playlist"
+            :size="18"
+          />
+        </button>
         <el-popover
-          v-if="hasButton('episodes') && !isLeftCollapsed('episodes')"
+          v-else-if="hasButton('episodes') && !isLeftCollapsed('episodes')"
           v-model:visible="episodesOpen"
           placement="top"
           :width="260"

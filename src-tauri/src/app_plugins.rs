@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
-pub const SDK_VERSION: &str = "1.3.0";
+pub const SDK_VERSION: &str = "1.7.0";
 
 const ROOT_NAME: &str = "extensions";
 const DATA_ROOT_NAME: &str = "extensions-data";
@@ -350,6 +350,8 @@ struct RepoPluginRaw {
     #[serde(default)]
     icon: Option<String>,
     #[serde(default)]
+    order: Option<i64>,
+    #[serde(default)]
     homepage: Option<String>,
     #[serde(default)]
     versions: Vec<RepoVersionRaw>,
@@ -387,6 +389,7 @@ struct RepoPluginCatalog {
     name: String,
     summary: String,
     icon: Option<String>,
+    order: i64,
     homepage: Option<String>,
     versions: Vec<RepoVersionCatalog>,
 }
@@ -1086,6 +1089,8 @@ pub struct ExtDevSessionInfo {
     name: String,
     version: String,
     entry: String,
+    /// 清单图标（若目录内图标文件存在）转成 data URL，供设置页展示。
+    icon: Option<String>,
     dev_server: Option<String>,
     enabled: bool,
     available: bool,
@@ -1377,6 +1382,7 @@ impl DevPlugin {
             name: manifest.map(|m| m.name.clone()).unwrap_or_default(),
             version: manifest.map(|m| m.version.clone()).unwrap_or_default(),
             entry: manifest.map(|m| m.entry.clone()).unwrap_or_default(),
+            icon: manifest.and_then(|m| dev_icon_data_url(m, &self.root)),
             dev_server: self.dev_server.clone(),
             enabled: self.enabled,
             available: manifest.is_some(),
@@ -2985,7 +2991,7 @@ impl ExtStore {
             .map_err(|err| coded_error("E_INVALID_ARGUMENT", err))?;
         let cache_dir = lock(&self.runtime.media_cache_root)
             .clone()
-            .ok_or_else(|| coded_error("E_NOT_READY", "媒体缓存目录尚未初始化"))?;
+            .ok_or_else(|| coded_error("E_INTERNAL", "媒体缓存目录尚未初始化"))?;
         crate::media_crypto::fetch_and_decrypt_to_cache(&cache_dir, raw_url, headers, raw_key)
             .map_err(|err| {
                 if err.contains("下载") || err.contains("HTTP") || err.contains("读取") || err.contains("过大") || err.contains("为空") {
@@ -3098,7 +3104,7 @@ impl ExtStore {
             let local_path = self.open_cenc_cache_file(raw_url, &headers, raw_key)?;
             let id = next_token();
             let base = vbox_core::proxy::local_base()
-                .ok_or_else(|| coded_error("E_NOT_READY", "本地服务尚未就绪"))?;
+                .ok_or_else(|| coded_error("E_INTERNAL", "本地服务尚未就绪"))?;
             let proxy_url = format!("{}/stream/{id}", base.trim_end_matches('/'));
             self.runtime.put_stream_token(
                 id.clone(),
@@ -3125,7 +3131,7 @@ impl ExtStore {
         } else {
             let id = next_token();
             let base = vbox_core::proxy::local_base()
-                .ok_or_else(|| coded_error("E_NOT_READY", "本地服务尚未就绪"))?;
+                .ok_or_else(|| coded_error("E_INTERNAL", "本地服务尚未就绪"))?;
             let url = format!("{}/stream/{id}", base.trim_end_matches('/'));
             (id, url, None)
         };
@@ -4139,6 +4145,20 @@ fn read_manifest_from_dir(dir: &Path) -> Result<ExtManifest, String> {
         .map_err(|err| format!("plugin.json 解析失败: {err}"))
 }
 
+/// 开发插件目录的图标读取：图标文件缺失或超限时静默回退默认图标，不阻断开发目录加载。
+fn dev_icon_data_url(manifest: &ExtManifest, root: &Path) -> Option<String> {
+    let rel = manifest.icon.as_deref()?;
+    let mime = icon_mime(rel)?;
+    let path = root.join(rel);
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_ICON_BYTES {
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!("data:{mime};base64,{encoded}"))
+}
+
 fn details_from_manifest(manifest: &ExtManifest, dir: &Path) -> Result<ExtDetails, String> {
     let icon = match manifest.icon.as_deref() {
         Some(rel) => {
@@ -4617,6 +4637,7 @@ fn parse_repo_index_json(text: &str) -> Result<Vec<RepoPluginCatalog>, String> {
             ));
         }
         let icon = normalize_optional_repo_url(raw_plugin.icon.as_deref(), &format!("{id}.icon"))?;
+        let order = raw_plugin.order.unwrap_or(100);
         let homepage = normalize_optional_repo_url(
             raw_plugin.homepage.as_deref(),
             &format!("{id}.homepage"),
@@ -4728,10 +4749,13 @@ fn parse_repo_index_json(text: &str) -> Result<Vec<RepoPluginCatalog>, String> {
             name: name.to_string(),
             summary: summary.to_string(),
             icon,
+            order,
             homepage,
             versions,
         });
     }
+    // order 升序；未声明时默认 100，同值保持索引文件中的顺序（稳定排序）。
+    plugins.sort_by_key(|plugin| plugin.order);
     Ok(plugins)
 }
 
@@ -4857,12 +4881,17 @@ mod tests {
 
     #[test]
     fn sdk_version_is_bumped_with_capabilities() {
-        assert_eq!(SDK_VERSION, "1.3.0");
+        assert_eq!(SDK_VERSION, "1.7.0");
         assert!(PERMISSIONS.contains(&"files"));
         assert!(PERMISSIONS.contains(&"library"));
         assert!(UI_KIT_SOURCE.contains(".vbox-poster-card"));
         assert!(SDK_SOURCE.contains("posterCard"));
+        assert!(SDK_SOURCE.contains("episodesExternal"));
+        assert!(SDK_SOURCE.contains("system.clock"));
         assert!(SDK_SOURCE.contains("ui.kit"));
+        assert!(SDK_SOURCE.contains("windowKind"));
+        assert!(SDK_SOURCE.contains("onVisibility"));
+        assert!(SDK_SOURCE.contains("data-vbox-controls-hover"));
     }
 
     #[test]
@@ -5556,6 +5585,39 @@ mod tests {
         let fresh = repo_plugin_info(plugin, None, "custom", false);
         assert_eq!(fresh.installed_version, None);
         assert!(!fresh.update_available);
+    }
+
+    #[test]
+    fn repo_index_sorts_plugins_by_order_with_stable_ties() {
+        let base = repo_index_json();
+        let template = base["plugins"][0].clone();
+        let mut default = template.clone();
+        default["id"] = serde_json::json!("com.example.default");
+        let mut first = template.clone();
+        first["id"] = serde_json::json!("com.example.first");
+        first["order"] = serde_json::json!(20);
+        let mut second = template.clone();
+        second["id"] = serde_json::json!("com.example.second");
+        second["order"] = serde_json::json!(10);
+        let mut third = template;
+        third["id"] = serde_json::json!("com.example.third");
+        third["order"] = serde_json::json!(10);
+        let mut index = base;
+        index["plugins"] = serde_json::json!([first, default, second, third]);
+        let ids: Vec<String> = parse_repo_index_json(&index.to_string())
+            .unwrap()
+            .into_iter()
+            .map(|plugin| plugin.id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                "com.example.second".to_string(),
+                "com.example.third".to_string(),
+                "com.example.first".to_string(),
+                "com.example.default".to_string(),
+            ]
+        );
     }
 
     #[test]

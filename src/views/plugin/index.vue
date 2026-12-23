@@ -238,8 +238,11 @@ const iframeSrc = computed(() => {
   const current = session.value
   const base = current?.devBase || localBase.value
   if (!current || !base) return ''
-  const hash = page.value ? `#/${encodeURIComponent(page.value)}` : ''
-  return `${base.replace(/\/+$/, '')}/ext/${encodeURIComponent(current.sessionId)}/${entryPath.value}${hash}`
+  const hash = page.value ? `#/${encodeURIComponent(page.value)}` : '#/'
+  // 独立插件窗口：通过查询参数声明窗口角色，SDK 暴露为 vbox.app.windowKind；
+  // 状态接力仍由插件通过共享的 vbox.storage 完成。
+  const windowQuery = route.name === 'plugin-window' ? '?vbox_window=popup' : ''
+  return `${base.replace(/\/+$/, '')}/ext/${encodeURIComponent(current.sessionId)}/${entryPath.value}${windowQuery}${hash}`
 })
 
 function rpcError(code: string, message: string, details?: unknown): RpcError {
@@ -276,14 +279,14 @@ function asString(value: unknown): string {
 
 function requireSession(): ExtSessionInfo {
   const current = session.value
-  if (!current) throw rpcError('E_NOT_READY', '插件会话尚未就绪')
+  if (!current) throw rpcError('E_INTERNAL', '插件会话尚未就绪')
   return current
 }
 
 function requirePermission(permission: string): ExtSessionInfo {
   const current = requireSession()
   if (!current.permissions.includes(permission)) {
-    throw rpcError('E_PERMISSION', `插件清单未声明 ${permission} 权限`)
+    throw rpcError('E_PERMISSION_DENIED', `插件清单未声明 ${permission} 权限`)
   }
   return current
 }
@@ -484,6 +487,12 @@ function handleHostActive(active: boolean): void {
 }
 
 const pluginOverlayActive = computed(() => pluginEmbeddedActive.value && props.active)
+/** 内嵌播放中或插件加载/切集阶段保持控制条挂载可见（loading 由插件声明） */
+const pluginControlsActive = computed(
+  () =>
+    props.active &&
+    (pluginEmbeddedActive.value || Boolean(pluginControls.value?.config.loading)),
+)
 
 watch(
   () => props.active,
@@ -569,7 +578,7 @@ function sendTheme() {
 }
 
 watch(
-  () => [ui.resolvedMode, ui.hue, ui.acrylic],
+  () => [ui.resolvedMode, ui.hue, ui.backdrop],
   async () => {
     await nextTick()
     sendTheme()
@@ -720,20 +729,29 @@ watch(
 )
 
 watch(
-  () => [playback.snapshot.positionSec, playback.snapshot.durationSec],
+  () => [
+    playback.snapshot.positionSec,
+    playback.snapshot.durationSec,
+    playback.snapshot.bufferSpeedBps,
+  ],
   () => {
     const handle = activeHandle
     if (!isHandleLive(handle)) return
-    if (handle.state !== 'playing' && handle.state !== 'paused') return
+    if (handle.state !== 'opening' && handle.state !== 'playing' && handle.state !== 'paused') {
+      return
+    }
     const now = performance.now()
     if (now - handle.lastProgressAt < 200) return
     handle.lastProgressAt = now
-    const time = playback.snapshot.positionSec ?? 0
-    const duration = playback.snapshot.durationSec || 0
+    const snap = playback.snapshot
+    const time = snap.positionSec ?? 0
+    const duration = snap.durationSec || 0
+    const bufferSpeedBps = Math.max(0, Number(snap.bufferSpeedBps) || 0)
     sendPlayerEvent(handle.id, 'progress', {
       time,
       duration: duration > 0 ? duration : null,
       percent: duration > 0 ? Math.min(100, Math.max(0, (time / duration) * 100)) : null,
+      bufferSpeedBps,
     })
   },
 )
@@ -1566,6 +1584,12 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
       return { title: typeof row.title === 'string' ? row.title.slice(0, 200) : '' }
     })
   }
+  if (has('episodesExternal')) {
+    if (typeof raw.episodesExternal !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'episodesExternal 必须是布尔值')
+    }
+    out.episodesExternal = raw.episodesExternal
+  }
   if (has('activeEpisode')) {
     const value = Number(raw.activeEpisode)
     if (!Number.isFinite(value)) {
@@ -1668,6 +1692,18 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
     }
     out.hidden = raw.hidden
   }
+  if (has('loading')) {
+    if (typeof raw.loading !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'loading 必须是布尔值')
+    }
+    out.loading = raw.loading
+  }
+  if (has('hovering')) {
+    if (typeof raw.hovering !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'hovering 必须是布尔值')
+    }
+    out.hovering = raw.hovering
+  }
   return out
 }
 
@@ -1684,6 +1720,7 @@ function createPlayerControlsConfig(
           (key) => key !== 'enhance' || sessionInfo.permissions.includes('filters'),
         ),
     episodes: [],
+    episodesExternal: false,
     activeEpisode: -1,
     qualities: [],
     activeQuality: '',
@@ -1701,6 +1738,8 @@ function createPlayerControlsConfig(
     introSec: null,
     outroSec: null,
     hidden: false,
+    loading: false,
+    hovering: false,
   }
   const next = { ...defaults, ...patch }
   if (explicitButtons && next.buttons?.includes('enhance')) requirePermission('filters')
@@ -2509,7 +2548,7 @@ function ensureDownloadPolling(active: boolean) {
 
 async function syncDownloads(emitEvents: boolean): Promise<DownloadTask[]> {
   const current = session.value
-  if (!current) throw rpcError('E_NOT_READY', '插件会话尚未就绪')
+  if (!current) throw rpcError('E_INTERNAL', '插件会话尚未就绪')
   const siteKey = pluginSiteKey(current)
   const all = await api.downloadList()
   const mine = all.filter((task) => task.siteKey === siteKey)
@@ -2645,7 +2684,7 @@ function buildImageProxy(
     throw rpcError('E_INVALID_ARGUMENT', 'media.image 需要有效的 URL')
   }
   const base = localBase.value
-  if (!base) throw rpcError('E_NOT_READY', '本地服务尚未启动')
+  if (!base) throw rpcError('E_INTERNAL', '本地服务尚未启动')
   const current = requireSession()
   const query = new URLSearchParams({ url, sid: current.sessionId })
   const headers = asRecord(sourceRaw.headers)
@@ -2879,6 +2918,22 @@ async function dispatchRpc(method: string, params: Record<string, unknown>): Pro
     }
     case 'theme.get':
       return { mode: ui.resolvedMode, tokens: collectThemeTokens() }
+    case 'system.clock': {
+      const now = new Date()
+      const pad = (value: number) => String(value).padStart(2, '0')
+      let timeZone = ''
+      try {
+        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+      } catch {
+        timeZone = ''
+      }
+      return {
+        epochMs: now.getTime(),
+        time: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+        utcOffsetMinutes: -now.getTimezoneOffset(),
+        timeZone,
+      }
+    }
     default:
       throw rpcError('E_NOT_SUPPORTED', `未知的 SDK 方法: ${method}`)
   }
@@ -3044,7 +3099,7 @@ watch(iframeEl, (el, prev) => {
       :controls-id="pluginControls.id"
       :plugin-id="session ? session.pluginId || session.key : ''"
       :config="pluginControls.config"
-      :active="pluginOverlayActive"
+      :active="pluginControlsActive"
       :fullscreen="pluginFullscreen"
       :activity-tick="pluginControlsTick"
       @action="handlePluginControlsAction"

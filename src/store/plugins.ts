@@ -11,6 +11,8 @@ export interface PluginNavEntry {
   pluginName: string
   title: string
   icon: string | null
+  /** 插件清单声明的图标（data URL / 图片地址），侧栏优先于 nav.icon 展示 */
+  pluginIcon: string | null
   page: string
   order: number
   isDev: boolean
@@ -36,6 +38,7 @@ export const usePluginsStore = defineStore('plugins', {
             pluginName: plugin.name,
             title: nav.title,
             icon: nav.icon,
+            pluginIcon: plugin.icon,
             page: nav.page,
             order: nav.order,
             isDev: false,
@@ -51,6 +54,7 @@ export const usePluginsStore = defineStore('plugins', {
             pluginName: session.name,
             title: nav.title,
             icon: nav.icon,
+            pluginIcon: session.icon,
             page: nav.page,
             order: nav.order,
             isDev: true,

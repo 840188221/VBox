@@ -73,9 +73,9 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-danger) 55%, var(--surface)) !important;
 }
 
-/* 内部原生输入 / 文本域：透明背景，不画自己的边框 / 焦点框（焦点由外层 border + --ring 表达） */
+/* 内部原生输入：透明背景，不画自己的边框 / 焦点框（焦点由外层 border + --ring 表达）；
+   文本域的 .el-textarea__inner 本身就是控件外框，保留上面的 --surface-inset 底色与描边 */
 .el-input__inner,
-.el-textarea__inner,
 .el-select__input,
 .el-select__selected-item {
   background-color: transparent;
@@ -189,7 +189,7 @@
   line-height: 1.2;
   border-radius: var(--radius-pill);
   border: 1px solid var(--edge);
-  background: var(--surface);
+  background: var(--surface-card);
   color: var(--text-muted);
 }
 
@@ -220,7 +220,7 @@
 .el-tag--danger,
 .el-tag.is-active {
   border-color: color-mix(in srgb, var(--tag) 42%, transparent);
-  background: color-mix(in srgb, var(--tag) 16%, var(--el-bg-color-page));
+  background: color-mix(in srgb, var(--tag) 16%, var(--surface-card));
   color: color-mix(in srgb, var(--tag) 80%, var(--el-text-color-primary));
 }
 
@@ -254,4 +254,94 @@
     line-height: 24px;
     font-size: 12px;
   }
+}
+
+/* ============================================================
+   5. 玻璃模式：主题色透明度变量已覆盖大部分场景，这里只保留
+   变量管不到的兜底（主按钮、输入框焦点/描边、分割线文字、滑块、开关、单选多选选中态）。
+   ============================================================ */
+
+/* 主操作按钮保留主色，只带一点透明 */
+html.glass-on .el-button.el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-solid) {
+  --el-button-bg-color: color-mix(in srgb, var(--accent-solid) 88%, transparent);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--accent-solid-hover) 92%, transparent);
+  --el-button-active-bg-color: color-mix(in srgb, var(--accent-solid-active) 96%, transparent);
+}
+
+/* 输入框 / 文本域 / 下拉框：底色来自 --surface-inset，这里补描边、模糊与焦点 */
+html.glass-on .el-input__wrapper,
+html.glass-on .el-textarea__inner,
+html.glass-on .el-select__wrapper {
+  border-color: var(--glass-control-border);
+  backdrop-filter: blur(12px) saturate(1.05);
+  -webkit-backdrop-filter: blur(12px) saturate(1.05);
+}
+html.glass-on .el-input__wrapper:hover,
+html.glass-on .el-textarea__inner:hover,
+html.glass-on .el-select__wrapper:hover,
+html.glass-on .el-select__wrapper.is-hovering:not(.is-focused) {
+  border-color: var(--glass-control-border);
+}
+html.glass-on .el-input__wrapper.is-focus,
+html.glass-on .el-input__wrapper.is-focused,
+html.glass-on .el-input.is-focus .el-input__wrapper,
+html.glass-on .el-input__wrapper:focus-within,
+html.glass-on .el-textarea__inner:focus,
+html.glass-on .el-select__wrapper.is-focused,
+html.glass-on .el-select__wrapper.is-focus,
+html.glass-on .el-select__wrapper:focus-within {
+  background-color: var(--glass-control-bg-focus);
+  border-color: transparent;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-primary) 50%, transparent) !important;
+}
+html.glass-on .el-form-item.is-error .el-input__wrapper,
+html.glass-on .el-form-item.is-error .el-select__wrapper,
+html.glass-on .el-input__wrapper.is-error,
+html.glass-on .el-select__wrapper.is-error {
+  background-color: color-mix(in srgb, var(--el-color-danger) 8%, var(--glass-control-bg));
+  border-color: transparent;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-danger) 48%, transparent) !important;
+}
+
+/* 分割线文字底色（横线本身走 --el-border-color） */
+html.glass-on .el-divider__text {
+  background-color: color-mix(in srgb, var(--el-bg-color) 50%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* 滑块：轨道已随 --el-border-color-light 透明；进度条和手柄仍需单独覆盖 */
+html.glass-on .el-slider__bar {
+  background-color: color-mix(in srgb, var(--el-color-primary) 74%, transparent);
+}
+html.glass-on .el-slider__button {
+  background-color: color-mix(in srgb, var(--el-bg-color) 72%, transparent);
+  border-color: color-mix(in srgb, var(--el-color-primary) 86%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* 开关：关闭态轨道已随 border token 透明；选中态和白色圆点需覆盖 */
+html.glass-on .el-switch {
+  --el-switch-on-color: color-mix(in srgb, var(--el-color-primary) 78%, transparent);
+  --el-switch-off-color: color-mix(in srgb, var(--el-text-color-primary) 16%, transparent);
+}
+html.glass-on .el-switch__core .el-switch__action {
+  background-color: color-mix(in srgb, var(--el-bg-color) 82%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--el-text-color-primary) 18%, transparent);
+}
+
+/* 单选 / 多选：未选中底已随 --el-fill-color-blank 透明；选中态仍写死主色 */
+html.glass-on .el-radio__input.is-checked .el-radio__inner {
+  border-color: color-mix(in srgb, var(--el-color-primary) 85%, transparent);
+  background-color: color-mix(in srgb, var(--el-color-primary) 78%, transparent);
+}
+html.glass-on .el-checkbox__input.is-checked .el-checkbox__inner,
+html.glass-on .el-checkbox__input.is-indeterminate .el-checkbox__inner {
+  border-color: color-mix(in srgb, var(--el-color-primary) 85%, transparent);
+  background-color: color-mix(in srgb, var(--el-color-primary) 78%, transparent);
+}
+html.glass-on .el-radio.is-bordered.is-checked,
+html.glass-on .el-checkbox.is-bordered.is-checked {
+  border-color: color-mix(in srgb, var(--el-color-primary) 72%, transparent);
 }

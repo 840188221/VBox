@@ -53,8 +53,8 @@ function onKeydown(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
-  // 原生毛玻璃是否生效由 store.applyAcrylic() 主动 apply 并消费返回值来判断；
-  // 这里仅保留一次状态查询用于首屏探针（结果不参与开关状态，避免竞态重复提示）。
+  // 仅保留一次原生背景状态查询用于首屏探针；实际材质由后端按持久化偏好在窗口创建时应用，
+  // 前端 store.init() 只负责同步 CSS 类与主题明暗，不再重复 apply。
   void api.windowBackdrop()
 })
 onUnmounted(() => window.removeEventListener('keydown', onKeydown))

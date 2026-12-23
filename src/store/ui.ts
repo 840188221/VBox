@@ -2,8 +2,22 @@
 // 主题 class 的取值完全对齐 src/styles/theme.scss（听墨桌面端主题移植）：
 //   html.theme-<亮色主题>   /   html.dark.theme-<暗色主题>
 import { defineStore } from 'pinia'
-import { windowSetAcrylic } from '@/api'
-import type { ThemeHue, ThemeMode, ToastLevel, ToastMessage, UiPersist } from '@/types'
+import {
+  windowBackdropMode,
+  windowRestartApp,
+  windowSaveBackdrop,
+  windowSetBackdrop,
+  windowSetBackdropDark,
+  windowSetZoom,
+} from '@/api'
+import type {
+  ThemeHue,
+  ThemeMode,
+  ToastLevel,
+  ToastMessage,
+  UiPersist,
+  WindowBackdropMode,
+} from '@/types'
 
 const STORAGE_KEY = 'vbox.ui'
 /** 侧栏自动折叠阈值（窗口 < 960px 折叠为图标模式，frontend-design.md §2.3） */
@@ -75,16 +89,71 @@ function readPersisted(): Partial<UiPersist> {
   }
 }
 
-/** 默认亚克力：仅 Windows 桌面端默认开启（那里有原生 Acrylic）；
- *  浏览器预览 / macOS（暂无原生毛玻璃）默认关闭，避免透明外壳叠在桌面/白底上影响可读性。 */
-function defaultAcrylic(): boolean {
+export const WINDOW_BACKDROP_MODES: WindowBackdropMode[] = [
+  'off',
+  'acrylic',
+  'mica',
+  'mica-art',
+]
+
+/** 界面缩放档位：100%–150%，步进 5% */
+export const UI_ZOOM_LEVELS: number[] = Array.from({ length: 11 }, (_, i) => 100 + i * 5)
+export const DEFAULT_BACKDROP_TRANSPARENCY = 40
+export const DEFAULT_BACKGROUND_BLUR = 12
+export const DEFAULT_BACKGROUND_MASK = 50
+
+function normalizeZoom(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return 100
+  const stepped = Math.round(n / 5) * 5
+  return Math.min(150, Math.max(100, stepped))
+}
+
+function normalizeBlur(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return DEFAULT_BACKGROUND_BLUR
+  return Math.min(40, Math.max(0, Math.round(n)))
+}
+
+function normalizeTransparency(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return DEFAULT_BACKDROP_TRANSPARENCY
+  return Math.min(100, Math.max(0, Math.round(n)))
+}
+
+function normalizeMask(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return DEFAULT_BACKGROUND_MASK
+  return Math.min(100, Math.max(0, Math.round(n)))
+}
+
+function isBackdropMode(value: unknown): value is WindowBackdropMode {
+  return typeof value === 'string' && WINDOW_BACKDROP_MODES.includes(value as WindowBackdropMode)
+}
+
+function isTauriDesktop(): boolean {
   try {
-    const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-    const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
-    return isTauri && isWindows
+    return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
   } catch {
     return false
   }
+}
+
+/** 默认窗口背景：仅 Windows 桌面端默认亚克力；浏览器预览 / macOS 默认关闭。 */
+function defaultBackdrop(): WindowBackdropMode {
+  try {
+    const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
+    return isTauriDesktop() && isWindows ? 'acrylic' : 'off'
+  } catch {
+    return 'off'
+  }
+}
+
+function resolveBackdrop(saved: Partial<UiPersist>): WindowBackdropMode {
+  if (isBackdropMode(saved.backdrop)) return saved.backdrop
+  // 旧版持久化只有 acrylic 布尔值，按旧语义迁移。
+  if (typeof saved.acrylic === 'boolean') return saved.acrylic ? 'acrylic' : 'off'
+  return defaultBackdrop()
 }
 
 function systemPrefersDark(): boolean {
@@ -115,8 +184,20 @@ export const useUiStore = defineStore('ui', {
     hue: DEFAULT_HUE,
     /** 侧栏是否折叠为图标模式 */
     sidebarCollapsed: false,
-    /** 亚克力效果（侧边、标题栏与全局背景统一开关）：Windows 桌面端默认开启（见 defaultAcrylic） */
-    acrylic: defaultAcrylic(),
+    /** 窗口背景材质：off / acrylic / mica / mica-art（互斥） */
+    backdrop: defaultBackdrop(),
+    /** 界面透明度（0=不透明，100=高透明） */
+    backdropTransparency: DEFAULT_BACKDROP_TRANSPARENCY,
+    /** 仅侧边栏与标题栏应用背景材质 */
+    backdropShellOnly: false,
+    /** 自定义背景图 data URL */
+    backgroundImage: '',
+    /** 背景图模糊半径（px） */
+    backgroundBlur: DEFAULT_BACKGROUND_BLUR,
+    /** 背景图遮罩浓度（0–100） */
+    backgroundMask: DEFAULT_BACKGROUND_MASK,
+    /** 界面缩放百分比（100–150） */
+    zoom: 100,
     /** 全局提示（最多同时 3 条，4s 自动消失） */
     notices: [] as ToastMessage[],
   }),
@@ -164,9 +245,20 @@ export const useUiStore = defineStore('ui', {
         typeof saved.sidebarCollapsed === 'boolean'
           ? saved.sidebarCollapsed
           : window.innerWidth < SIDEBAR_COLLAPSE_WIDTH
-      // 亚克力：默认开启；老版本持久化数据没有该字段时按默认值迁移。
-      this.acrylic = typeof saved.acrylic === 'boolean' ? saved.acrylic : defaultAcrylic()
-      this.applyTheme()
+      // 背景材质：老版本只有 acrylic 布尔值，自动迁移到 backdrop。
+      this.backdrop = resolveBackdrop(saved)
+      this.backdropTransparency = normalizeTransparency(saved.backdropTransparency)
+      this.backdropShellOnly = typeof saved.backdropShellOnly === 'boolean' ? saved.backdropShellOnly : false
+      this.backgroundImage =
+        typeof saved.backgroundImage === 'string' && saved.backgroundImage.startsWith('data:image/')
+          ? saved.backgroundImage
+          : ''
+      this.backgroundBlur = normalizeBlur(saved.backgroundBlur)
+      this.backgroundMask = normalizeMask(saved.backgroundMask)
+      this.zoom = normalizeZoom(saved.zoom)
+      this.applyTheme(false)
+      void this.syncBackdropOnStartup()
+      void this.applyZoom()
 
       // 跟随系统：仅在 mode === 'system' 时生效
       try {
@@ -181,18 +273,21 @@ export const useUiStore = defineStore('ui', {
       // 窗口宽度变化 → 只自动折叠（< 960px 图标模式），不自动展开：
       // 展开 / 折叠由用户在标题栏最左侧手动控制，避免拉扯用户的显式选择
       window.addEventListener('resize', () => {
-        if (window.innerWidth < SIDEBAR_COLLAPSE_WIDTH && !this.sidebarCollapsed) {
+        // WebView 缩放也会触发 resize / 改变 innerWidth，这里按实际窗口宽度判断，
+        // 避免放大界面时侧栏被误判成小窗口而自动折叠。
+        const logicalWidth = window.innerWidth * (normalizeZoom(this.zoom) / 100)
+        if (logicalWidth < SIDEBAR_COLLAPSE_WIDTH && !this.sidebarCollapsed) {
           this.sidebarCollapsed = true
         }
       })
     },
 
     /** 把当前主题写入 <html>，并清除 index.html 的首屏兜底背景色 */
-    applyTheme() {
+    applyTheme(syncNative = true) {
       const def = this.hueDef
       const dark = this.resolvedMode === 'dark'
-      // 只维护 dark / theme-* 两类，保留 acrylic-on 等其它类：
-      // 整串覆盖 className 会把毛玻璃标记冲掉，导致切换主题后亚克力外壳失效。
+      // 只维护 dark / theme-* 两类，保留 glass-on / acrylic-on 等其它类：
+      // 整串覆盖 className 会把背景材质标记冲掉，导致切换主题后透明外壳失效。
       const root = document.documentElement
       root.classList.toggle('dark', dark)
       for (const cls of Array.from(root.classList)) {
@@ -200,59 +295,260 @@ export const useUiStore = defineStore('ui', {
       }
       root.classList.add(`theme-${dark ? def.dark : def.light}`)
       root.style.backgroundColor = ''
-      this.applyAcrylic()
+      this.applyBackdropClasses()
+      if (syncNative) void this.syncBackdropDark()
       this.persist()
     },
 
-    /** 把亚克力开关同步到 <html>（acrylic-on 同时决定外壳与卡片半透明背景） */
-    async applyAcrylic() {
-      const on = this.acrylic
-      document.documentElement.classList.toggle('acrylic-on', on)
-      // 同步原生 DWM backdrop：启动时关闭、运行中再打开必须重新 apply 一次，
-      // 否则 WebView2 会停在启动时的不透明合成状态，整页像蒙了一层灰。
-      // 关键点：消费后端返回的 applied，真实反映原生毛玻璃是否生效。
-      // 之前 void 丢弃结果，导致"开关亮着但窗口完全不透明"却毫无提示。
-      try {
-        const applied = await windowSetAcrylic(on)
-        if (on && applied === false) {
-          // 桌面端明确请求了原生毛玻璃但系统层应用失败（远程桌面 / 旧系统 / 透明效果关闭）。
-          // 保留 CSS 半透明外壳（比纯色好看），但把开关归位并提示，避免误导。
-          this.acrylic = false
-          document.documentElement.classList.remove('acrylic-on')
-          this.notify('当前环境不支持亚克力效果，已关闭', 'warning')
-          this.persist()
+    /** 把窗口背景模式、透明度与背景图同步到 <html>（glass-on 同时决定外壳与卡片半透明背景） */
+    applyBackdropClasses() {
+      const root = document.documentElement
+      const mode = this.backdrop
+      const hasImage = Boolean(this.backgroundImage)
+      const dark = this.resolvedMode === 'dark'
+      root.classList.toggle('glass-on', mode !== 'off' || hasImage)
+      root.classList.toggle('acrylic-on', mode === 'acrylic')
+      root.classList.toggle('mica-on', mode === 'mica')
+      root.classList.toggle('mica-art-on', mode === 'mica-art')
+      root.classList.toggle('glass-shell-only', mode !== 'off' && this.backdropShellOnly)
+      root.classList.toggle('has-bg-image', hasImage)
+      root.dataset.backdrop = mode
+      if (hasImage) {
+        root.style.setProperty('--app-bg-image', `url("${this.backgroundImage}")`)
+        root.style.setProperty('--app-bg-blur', `${normalizeBlur(this.backgroundBlur)}px`)
+        root.style.setProperty('--app-bg-mask-pct', `${normalizeMask(this.backgroundMask)}%`)
+      } else {
+        root.style.removeProperty('--app-bg-image')
+        root.style.removeProperty('--app-bg-blur')
+        root.style.removeProperty('--app-bg-mask-pct')
+      }
+      // 透明度 0 = 不透明实底，40 = 当前默认玻璃观感，100 = 高透出背景。
+      // 暗色模式保留最低面板/外壳底雾，避免 100% 透明度时文字失去对比度。
+      const t = normalizeTransparency(this.backdropTransparency) / 100
+      const remain = Math.max(0, 1 - t)
+      const clampPct = (value: number, min = 0) =>
+        Math.max(min, Math.min(100, Math.round(value)))
+      const minShell = dark ? 18 : 8
+      const minBg2 = dark ? 45 : 20
+      const minOverlay = dark ? 58 : 25
+      const minCard = dark ? 38 : 16
+      root.style.setProperty(
+        '--glass-bg-pct',
+        `${clampPct(100 * Math.pow(remain, 1.7), minShell)}%`,
+      )
+      root.style.setProperty(
+        '--glass-bg2-pct',
+        `${clampPct(100 * Math.pow(remain, 0.55), minBg2)}%`,
+      )
+      root.style.setProperty(
+        '--glass-overlay-pct',
+        `${clampPct(100 * Math.pow(remain, 0.65), minOverlay)}%`,
+      )
+      root.style.setProperty(
+        '--glass-card-pct',
+        `${clampPct(100 * Math.pow(remain, 2.5), minCard)}%`,
+      )
+    },
+
+    /** 调整界面透明度（仅背景材质 / 背景图生效，实时更新 CSS 变量并持久化） */
+    setBackdropTransparency(value: number) {
+      const next = normalizeTransparency(value)
+      if (next === this.backdropTransparency) return
+      this.backdropTransparency = next
+      this.applyBackdropClasses()
+      this.persist()
+    },
+
+    /** 仅侧边栏与标题栏应用背景效果（内容区保持不透明） */
+    setBackdropShellOnly(enabled: boolean) {
+      if (this.backdropShellOnly === enabled) return
+      this.backdropShellOnly = enabled
+      this.applyBackdropClasses()
+      this.persist()
+    },
+
+    setBackgroundImage(dataUrl: string): boolean {
+      if (!dataUrl.startsWith('data:image/')) return false
+      const previous = this.backgroundImage
+      this.backgroundImage = dataUrl
+      this.applyBackdropClasses()
+      if (!this.persist()) {
+        this.backgroundImage = previous
+        this.applyBackdropClasses()
+        this.notify('背景图片过大，无法保存到本地存储', 'warning')
+        return false
+      }
+      return true
+    },
+
+    clearBackgroundImage() {
+      if (!this.backgroundImage) return
+      this.backgroundImage = ''
+      this.applyBackdropClasses()
+      this.persist()
+    },
+
+    setBackgroundBlur(value: number) {
+      const next = normalizeBlur(value)
+      if (next === this.backgroundBlur) return
+      this.backgroundBlur = next
+      this.applyBackdropClasses()
+      this.persist()
+    },
+
+    /** 调整背景图遮罩浓度（0=无遮罩，100=完全遮住背景图） */
+    setBackgroundMask(value: number) {
+      const next = normalizeMask(value)
+      if (next === this.backgroundMask) return
+      this.backgroundMask = next
+      this.applyBackdropClasses()
+      this.persist()
+    },
+
+    /** 应用界面缩放（WebView 缩放；浏览器预览用 CSS zoom 兜底） */
+    async applyZoom() {
+      const scale = normalizeZoom(this.zoom) / 100
+      if (isTauriDesktop()) {
+        document.documentElement.style.zoom = ''
+        try {
+          const ok = await windowSetZoom(scale)
+          if (!ok) document.documentElement.style.zoom = scale === 1 ? '' : String(scale)
+        } catch {
+          document.documentElement.style.zoom = scale === 1 ? '' : String(scale)
         }
-      } catch {
-        // 浏览器预览 / 非 Tauri：命令不可用，静默回退，不打扰用户。
+      } else {
+        document.documentElement.style.zoom = scale === 1 ? '' : String(scale)
       }
     },
 
-    /** 亚克力效果总开关 */
-    setAcrylic(on: boolean) {
-      this.acrylic = on
-      this.applyAcrylic()
+    /** 设置界面缩放百分比（100–200，步进 5） */
+    setZoom(value: number) {
+      const next = normalizeZoom(value)
+      if (next === this.zoom) return
+      this.zoom = next
       this.persist()
+      void this.applyZoom()
     },
 
-    /** 恢复默认外观：跟随系统 + 默认配色 + 亚克力默认开启 */
+    /**
+     * 启动时核对后端持久化模式与前端本地偏好：
+     * - 一致：只同步主题明暗（Mica / Mica Art 的 DWM 深色属性），绝不重复 apply，
+     *   避免运行中 clear/apply 引发亚克力偶发失效；
+     * - 不一致（旧版本迁移 / 配置文件丢失）：按前端偏好应用一次并写回后端。
+     */
+    async syncBackdropOnStartup() {
+      if (!isTauriDesktop()) return
+      try {
+        const nativeMode = await windowBackdropMode()
+        if (nativeMode !== this.backdrop) {
+          const applied = await windowSetBackdrop(this.backdrop, this.isDark)
+          if (this.backdrop !== 'off' && !applied) {
+            this.backdrop = 'off'
+            this.applyBackdropClasses()
+            this.persist()
+            this.notify('当前环境不支持所选窗口背景效果，已关闭', 'warning')
+          }
+        } else {
+          await windowSetBackdropDark(this.isDark)
+        }
+      } catch {
+        // 非 Tauri / 命令不可用：静默忽略
+      }
+    },
+
+    /** 主题明暗切换时同步 Mica / Mica Art 的深色属性 */
+    async syncBackdropDark() {
+      if (!isTauriDesktop()) return
+      try {
+        await windowSetBackdropDark(this.isDark)
+      } catch {
+        // 忽略
+      }
+    },
+
+    /** 保存偏好：正式构建重启应用让新进程一次性应用；开发模式直接运行时应用（app.restart 会连带关掉 Vite） */
+    async commitBackdropChange(mode: WindowBackdropMode) {
+      if (!isTauriDesktop()) return
+      if (import.meta.env.DEV) {
+        try {
+          const applied = await windowSetBackdrop(mode, this.isDark)
+          if (mode !== 'off' && !applied) {
+            this.backdrop = 'off'
+            this.applyBackdropClasses()
+            this.persist()
+            await windowSaveBackdrop('off', this.isDark).catch(() => {})
+            this.notify('当前环境不支持所选窗口背景效果，已关闭', 'warning')
+          }
+        } catch {
+          this.notify('应用窗口背景效果失败', 'warning')
+        }
+        return
+      }
+      try {
+        await windowSaveBackdrop(mode, this.isDark)
+      } catch {
+        // 保存失败也继续重启，重启后前端会再次同步
+      }
+      this.notify('正在重启应用以应用窗口背景效果…', 'info')
+      await new Promise((resolve) => window.setTimeout(resolve, 450))
+      try {
+        await windowRestartApp()
+      } catch {
+        this.notify('重启应用失败，请手动重启以应用效果', 'warning')
+      }
+    },
+
+    /** 切换窗口背景材质（互斥；Windows 桌面端会自动重启应用确保生效） */
+    setBackdrop(mode: WindowBackdropMode) {
+      if (!isBackdropMode(mode) || mode === this.backdrop) return
+      this.backdrop = mode
+      this.applyBackdropClasses()
+      this.persist()
+      void this.commitBackdropChange(mode)
+    },
+
+    /** 恢复默认外观：跟随系统 + 默认配色 + 默认窗口背景 */
     resetAppearance() {
       this.mode = 'system'
       this.hue = DEFAULT_HUE
-      this.acrylic = defaultAcrylic()
+      this.backdropTransparency = DEFAULT_BACKDROP_TRANSPARENCY
+      this.backdropShellOnly = false
+      this.backgroundImage = ''
+      this.backgroundBlur = DEFAULT_BACKGROUND_BLUR
+      this.backgroundMask = DEFAULT_BACKGROUND_MASK
+      this.zoom = 100
+      void this.applyZoom()
+      const next = defaultBackdrop()
+      if (next !== this.backdrop) {
+        this.backdrop = next
+        this.applyTheme(false)
+        void this.commitBackdropChange(next)
+        return
+      }
       this.applyTheme()
     },
 
-    persist() {
+    persist(): boolean {
       try {
         const data: UiPersist = {
           mode: this.mode,
           hue: this.hue,
           sidebarCollapsed: this.sidebarCollapsed,
-          acrylic: this.acrylic,
+          backdrop: this.backdrop,
+          backdropTransparency: this.backdropTransparency,
+          backdropShellOnly: this.backdropShellOnly,
+          backgroundImage: this.backgroundImage || undefined,
+          backgroundBlur: this.backgroundBlur,
+          backgroundMask: this.backgroundMask,
+          zoom: this.zoom,
+          // 兼容旧版本读取：仅 acrylic 模式写 true
+          acrylic: this.backdrop === 'acrylic',
         }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+        return true
       } catch {
         /* 存储不可用时忽略 */
+        return false
       }
     },
 

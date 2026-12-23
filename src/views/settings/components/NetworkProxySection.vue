@@ -466,6 +466,13 @@ onMounted(() => {
   border-color: var(--accent-hover);
 }
 
+/* 玻璃模式下单选卡片也透出背景，和透明卡片/半透明控件保持一致 */
+html.glass-on .proxy-mode {
+  background: var(--glass-control-bg);
+  backdrop-filter: blur(10px) saturate(1.05);
+  -webkit-backdrop-filter: blur(10px) saturate(1.05);
+}
+
 .proxy-mode.is-active {
   border-color: var(--accent);
   box-shadow:
@@ -677,6 +684,11 @@ onMounted(() => {
 
 .mirror-row.is-active .mirror-radio > span {
   background: var(--accent);
+}
+
+html.glass-on .mirror-radio {
+  background: var(--glass-control-bg);
+  border-color: var(--glass-control-border);
 }
 
 .mirror-row__body {

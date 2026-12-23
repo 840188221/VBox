@@ -2,7 +2,7 @@
      返回或浮窗切换都不重新加载插件页面。浮窗是内容区内的可拖动面板，
      与停靠态共用同一个 iframe（不跨 Tauri 窗口搬移 DOM）。 -->
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SolarIcon from '@/components/SolarIcon.vue'
 import { solarIcons, type SolarIconName } from '@/icons/solar'
@@ -16,25 +16,30 @@ const router = useRouter()
 const host = usePluginHostStore()
 const plugins = usePluginsStore()
 
-const hostEl = ref<HTMLElement | null>(null)
 const rect = reactive({ x: 0, y: 0, width: 720, height: 520 })
 let rectInitialized = false
 let dragCleanup: (() => void) | null = null
 
-const entry = computed(
-  () =>
-    plugins.navItems.find((item) => item.key === host.key && item.page === host.page) ||
-    plugins.navItems.find((item) => item.key === host.key) ||
-    null,
-)
-const title = computed(() => entry.value?.title || entry.value?.pluginName || '插件')
-const icon = computed<SolarIconName>(() => {
-  const raw = entry.value?.icon
+function entryFor(key: string, page: string) {
+  return (
+    plugins.navItems.find((item) => item.key === key && item.page === page) ||
+    plugins.navItems.find((item) => item.key === key) ||
+    null
+  )
+}
+
+function entryTitle(key: string, page: string): string {
+  const entry = entryFor(key, page)
+  return entry?.pluginName || entry?.title || '插件'
+}
+
+function entryIcon(key: string, page: string): SolarIconName {
+  const raw = entryFor(key, page)?.icon
   return raw && raw in solarIcons ? (raw as SolarIconName) : 'box'
-})
+}
 
 function hostMetrics(): { width: number; height: number } {
-  const box = hostEl.value?.getBoundingClientRect()
+  const box = document.querySelector<HTMLElement>('.app-content')?.getBoundingClientRect()
   return {
     width: Math.max(360, box?.width || window.innerWidth - 208),
     height: Math.max(280, box?.height || window.innerHeight - 32),
@@ -220,18 +225,19 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    v-show="host.visible"
-    ref="hostEl"
+    v-for="entry in host.entries"
+    :key="entry.key"
+    v-show="host.isEntryVisible(entry.key)"
     class="plugin-host"
-    :class="{ 'is-floating': host.floating }"
+    :class="{ 'is-floating': host.floating && entry.key === host.activeKey }"
   >
     <div
       class="plugin-host-panel"
-      :class="{ 'is-floating': host.floating }"
-      :style="panelStyle"
+      :class="{ 'is-floating': host.floating && entry.key === host.activeKey }"
+      :style="host.floating && entry.key === host.activeKey ? panelStyle : {}"
     >
       <header
-        v-if="host.floating"
+        v-if="host.floating && entry.key === host.activeKey"
         class="plugin-float-bar"
         @pointerdown="onTitlebarPointerDown"
       >
@@ -247,26 +253,25 @@ onBeforeUnmount(() => {
           <span>缩回</span>
         </button>
         <div class="plugin-float-title">
-          <SolarIcon :name="icon" :size="14" />
-          <span>{{ title }}</span>
+          <SolarIcon :name="entryIcon(entry.key, entry.page)" :size="14" />
+          <span>{{ entryTitle(entry.key, entry.page) }}</span>
         </div>
       </header>
 
       <div class="plugin-host-body">
         <component
           :is="PluginView"
-          v-if="host.mounted"
-          :plugin-key="host.key"
-          :plugin-page="host.page"
-          :active="host.visible"
-          :floating="host.floating"
+          :plugin-key="entry.key"
+          :plugin-page="entry.page"
+          :active="host.isEntryVisible(entry.key)"
+          :floating="host.floating && entry.key === host.activeKey"
           :layout-tick="host.layoutTick"
         />
       </div>
     </div>
 
     <div
-      v-if="host.floating"
+      v-if="host.floating && entry.key === host.activeKey"
       class="plugin-float-resize"
       :style="resizeStyle"
       role="presentation"

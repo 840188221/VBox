@@ -30,19 +30,27 @@
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
           var resolved = mode === 'system' ? (prefersDark ? 'dark' : 'light') : mode
           var theme = resolved === 'dark' ? DARK_THEME[hue] : hue
-          // 亚克力：Windows 桌面端默认开启，其余环境默认关闭（与 src/store/ui.ts 一致）
+          // 窗口背景材质：Windows 桌面端默认亚克力，其余环境默认关闭（与 src/store/ui.ts 一致）
           var isTauri = typeof window.__TAURI_INTERNALS__ !== 'undefined'
           var isWindows = /Windows/i.test(navigator.userAgent || '')
-          var defaultAcrylic = isTauri && isWindows
-          var acrylic = typeof ui.acrylic === 'boolean' ? ui.acrylic : defaultAcrylic
+          var defaults = isTauri && isWindows ? 'acrylic' : 'off'
+          var validModes = ['off', 'acrylic', 'mica', 'mica-art']
+          var backdrop = validModes.indexOf(ui.backdrop) >= 0
+            ? ui.backdrop
+            : (typeof ui.acrylic === 'boolean' ? (ui.acrylic ? 'acrylic' : 'off') : defaults)
           document.documentElement.className =
             (resolved === 'dark' ? 'dark ' : '') +
             'theme-' + theme +
-            (acrylic ? ' acrylic-on' : '')
+            (backdrop !== 'off' ? ' glass-on' : '') +
+            (backdrop === 'acrylic' ? ' acrylic-on' : '') +
+            (backdrop === 'mica' ? ' mica-on' : '') +
+            (backdrop === 'mica-art' ? ' mica-art-on' : '')
+          document.documentElement.dataset.backdrop = backdrop
           // 仅用于首屏底色兜底（随后由主题样式接管并清除）
           document.documentElement.style.backgroundColor = resolved === 'dark' ? '#161A24' : '#F4F6EF'
         } catch (e) {
-          document.documentElement.className = 'theme-ink-green acrylic-on'
+          document.documentElement.className = 'theme-ink-green glass-on acrylic-on'
+          document.documentElement.dataset.backdrop = 'acrylic'
         }
       })()
     </script>

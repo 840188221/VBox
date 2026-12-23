@@ -1,5 +1,5 @@
 /**
- * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.3.0）
+ * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.7.0）
  *
  * 用法：把本文件复制到插件工程的 src/vbox-api.d.ts（保持 .d.ts 后缀即可），
  * TypeScript 会自动获得 window.vbox 的类型；不需要 import。
@@ -19,6 +19,8 @@ interface Window {
 
 interface VBoxSdk {
   readonly app: VBoxAppInfo
+  /** 宿主系统时钟（system.clock 能力） */
+  readonly system: VBoxSystem
   readonly theme: VBoxTheme
   readonly ui: VBoxUi
   readonly log: VBoxLog
@@ -50,6 +52,30 @@ interface VBoxAppInfo {
   readonly hostVersion: string
   /** 是否以开发模式（未打包）加载 */
   readonly isDev: boolean
+  /**
+   * 宿主窗口角色（SDK 1.7.0+）：'main' 主窗口 / 'popup' 独立插件窗口。
+   * 旧宿主可能没有该字段，按 'main' 处理；独立窗口是新的 iframe 会话，
+   * 与主窗口共享 vbox.storage 与插件 Cookie 容器，可用于状态接力。
+   */
+  readonly windowKind?: 'main' | 'popup'
+}
+
+/* ---------------- 系统时钟（system.clock） ---------------- */
+
+interface VBoxSystemClock {
+  /** 宿主当前 UTC 毫秒时间戳 */
+  epochMs: number
+  /** 宿主本地时间（24 小时制 HH:mm:ss） */
+  time: string
+  /** 宿主本地时区相对 UTC 的分钟偏移（东为正，如北京时间 480） */
+  utcOffsetMinutes: number
+  /** 宿主本地 IANA 时区名（未知为空串） */
+  timeZone: string
+}
+
+interface VBoxSystem {
+  /** 读取宿主当前系统时钟；调用前用 vbox.supports('system.clock') 检测 */
+  clock(): Promise<VBoxSystemClock>
 }
 
 type VBoxCapability =
@@ -75,6 +101,7 @@ type VBoxCapability =
   | 'ui.kit'
   | 'log'
   | 'theme'
+  | 'system.clock'
 
 /* ---------------- 错误 ---------------- */
 
@@ -485,8 +512,10 @@ interface VBoxPlaybackProgress {
   time: number
   /** 总时长（秒）；未知/直播为 null */
   duration: number | null
-  /** 0–100；未知为 null */
+  /** 0-100；未知为 null */
   percent: number | null
+  /** 当前网络缓冲/下载速度（字节/秒；0 表示未知或未在下载） */
+  bufferSpeedBps: number
 }
 
 interface VBoxPlaybackHandle {
@@ -586,6 +615,8 @@ interface VBoxPlayerControlsOptions {
   /** 显示哪些按钮；省略 = 宿主支持的全部按钮（无 filters 权限时不含 enhance） */
   buttons?: VBoxPlayerControlButton[]
   episodes?: VBoxPlayerControlEpisode[]
+  /** 「选集」按钮不打开宿主内置选集浮层，点击时改为向插件派发 episodes 动作 */
+  episodesExternal?: boolean
   activeEpisode?: number
   qualities?: VBoxPlayerControlQuality[]
   activeQuality?: string
@@ -606,8 +637,15 @@ interface VBoxPlayerControlsOptions {
   miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null
-  /** 临时隐藏控制条（例如插件打开自己的抽屉/弹层） */
+  /** 临时隐藏控制条（例如插件打开自己的抽屉/弹层）；等价于 setHidden() */
   hidden?: boolean
+  /** 插件侧加载/切集阶段：保持控制条显示，不自动隐藏 */
+  loading?: boolean
+  /**
+   * 鼠标悬停在插件自绘 UI 上时保持控制条显示（暂停自动隐藏倒计时）。
+   * 也可给 UI 容器加 `data-vbox-controls-hover` 属性，由 SDK 自动跟踪并更新（与手动值取或）。
+   */
+  hovering?: boolean
 }
 
 interface VBoxPlayerControlsAction {
@@ -615,6 +653,7 @@ interface VBoxPlayerControlsAction {
     | 'prev'
     | 'next'
     | 'replay'
+    | 'episodes'
     | 'select-episode'
     | 'toggle-loop'
     | 'toggle-danmaku'
@@ -659,14 +698,25 @@ interface VBoxPlayerControlsHandle {
    * 监听宿主交互事件。播放/暂停/进度/音量/静音/倍速/全屏由宿主直接作用于
    * 当前播放器；插件需要处理选集、重播、循环、弹幕、分辨率、片头片尾等事件。
    * volume/mute 事件仅用于同步宿主已执行后的状态。
+   * 打开插件自己的抽屉/弹层时用 setHidden(true)，加载/切集用 update({ loading: true })。
    */
   on(event: 'action', listener: (action: VBoxPlayerControlsAction) => void): () => void
   destroy(): Promise<void>
 }
 
 interface VBoxPlayerControls {
-  /** 在宿主插件页底部渲染 VBox 原版 PlayerControls；需 player.controls 能力 */
+  /**
+   * 在宿主插件页底部渲染 VBox 原版 PlayerControls；需 player.controls 能力。
+   * 控制条仅在真正播放（playing 且有画面、未暂停、未缓冲）后才会在鼠标空闲
+   * 约 2.8 秒自动隐藏；loading / 暂停 / 缓冲 / 悬停时保持可见。
+   */
   mount(options?: VBoxPlayerControlsOptions): Promise<VBoxPlayerControlsHandle>
+  /**
+   * 监听宿主控制条整体显隐（加载、切集、悬停、自动隐藏等都会触发）。
+   * 注册后若宿主已同步过状态会立即回调一次；返回取消监听函数。
+   * SDK 同时维护 `<html data-player-controls="visible|hidden">` 供 CSS 使用。
+   */
+  onVisibility(listener: (visible: boolean) => void): () => void
 }
 
 interface VBoxPlayer {

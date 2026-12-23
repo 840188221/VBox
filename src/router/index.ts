@@ -238,8 +238,8 @@ router.beforeEach((to, from) => {
 })
 
 // 每个一级菜单记住最后停留的页面，供侧栏点击时恢复。
-router.afterEach((to) => {
-  rememberNavRoute(to)
+router.afterEach((to, from, failure) => {
+  if (!failure) rememberNavRoute(to, from)
 })
 
 export default router

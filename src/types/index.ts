@@ -892,11 +892,28 @@ export interface ToastMessage {
   pinned?: boolean
 }
 
+/** 窗口原生背景材质（互斥）：关闭 / 亚克力 / Mica / Mica Art（Mica Alt） */
+export type WindowBackdropMode = 'off' | 'acrylic' | 'mica' | 'mica-art'
+
 export interface UiPersist {
   mode: ThemeMode
   hue: string
   sidebarCollapsed?: boolean
-  /** 亚克力效果（侧边、标题栏与全局背景统一开关，默认开启） */
+  /** 窗口背景材质（Windows 桌面端默认 acrylic） */
+  backdrop?: WindowBackdropMode
+  /** 界面透明度（0=不透明，100=高透明；仅背景材质/背景图开启时生效） */
+  backdropTransparency?: number
+  /** 仅侧边栏与标题栏应用原生背景材质，内容区保持不透明 */
+  backdropShellOnly?: boolean
+  /** 自定义背景图（压缩后的 data URL） */
+  backgroundImage?: string
+  /** 背景图模糊半径（px） */
+  backgroundBlur?: number
+  /** 背景图遮罩浓度（0–100，越大越不透出背景图，保证文字可读） */
+  backgroundMask?: number
+  /** 界面缩放百分比（100–150，步进 5） */
+  zoom?: number
+  /** 旧版持久化字段：仅用于迁移到 backdrop */
   acrylic?: boolean
 }
 
@@ -1296,6 +1313,8 @@ export interface PluginPlayerControlEpisode {
 export interface PluginPlayerControlsConfig {
   buttons?: string[]
   episodes?: PluginPlayerControlEpisode[]
+  /** 「选集」按钮不打开宿主内置选集浮层，点击时改为向插件派发 episodes 动作 */
+  episodesExternal?: boolean
   activeEpisode?: number
   qualities?: PluginPlayerControlQuality[]
   activeQuality?: string
@@ -1314,6 +1333,10 @@ export interface PluginPlayerControlsConfig {
   introSec?: number | null
   outroSec?: number | null
   hidden?: boolean
+  /** 插件侧加载/切集阶段：保持控制条显示，不自动隐藏 */
+  loading?: boolean
+  /** 鼠标悬停在插件自绘 UI 区域（顶栏/信息区/互动栏）时保持控制条显示 */
+  hovering?: boolean
 }
 
 /** 应用型插件宿主控制条：转发给插件或原生执行的动作 */
@@ -1485,6 +1508,8 @@ export interface ExtDevSessionInfo {
   name: string
   version: string
   entry: string
+  /** 清单声明图标的 data URL；未声明确认或文件缺失时为 null */
+  icon: string | null
   /** 生效中的 Vite/dev server 地址；为空表示加载目录中的 dist 静态文件 */
   devServer: string | null
   enabled: boolean

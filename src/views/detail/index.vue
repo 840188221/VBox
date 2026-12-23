@@ -33,6 +33,7 @@ import { clearResolveCache, getResolveCache, resolveCacheKey, setResolveCache } 
 import { detectCatvodErrorCode } from '@/utils/catvodErrors'
 import { lineLabelAt } from '@/utils/episodeLines'
 import { evictDetailView } from '@/layouts/vodDetailCache'
+import { isSameNavRoute, navReturnTarget } from '@/router/navMemory'
 import type { DownloadFileInfo, Episode, PlayerState, VideoDetail } from '@/types'
 
 defineOptions({ name: 'DetailView' })
@@ -1366,10 +1367,12 @@ function goBack() {
 
   // 详情页 URL 固定挂在 /vod/search 下，但进入详情页的入口可能是首页、搜索、
   // 历史或收藏，静态 meta.back 只能表示“搜索进入”这一种来源。这里优先跟随真实
-  // 浏览器历史返回（从首页继续观看点进来就回首页），没有可返回的应用内历史
-  //（直接打开详情链接 / 应用重启）时才用 meta.back 兜底。
+  // 浏览器历史返回（从首页继续观看点进来就回首页），但只在历史上一页仍属于
+  // 同一个一级菜单时才跟随：从插件等菜单通过侧栏切回时，历史上一页是插件页，
+  // 直接 back 会退回别的菜单，应改用同级来源页 / meta.back 返回上一级。
+  const nav = String(route.meta.nav ?? '')
   const previous = (window.history.state as { back?: unknown } | null)?.back
-  if (typeof previous === 'string' && previous.startsWith('/')) {
+  if (isSameNavRoute(router, previous, nav) && previous !== route.fullPath) {
     const off = router.afterEach(() => {
       off()
       evictDetailView()
@@ -1379,7 +1382,8 @@ function goBack() {
   }
 
   const back = route.meta.back
-  const target = typeof back === 'string' && back.startsWith('/') ? back : '/vod'
+  const fallback = typeof back === 'string' && back.startsWith('/') ? back : '/vod'
+  const target = navReturnTarget(router, nav, fallback)
   void router.push(target).then(() => {
     evictDetailView()
   })

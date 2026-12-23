@@ -101,14 +101,12 @@
    /* L0 外壳（TitleBar / SideNav）：比内容区深一档，让最外层不再和卡片同高 */
    /* 掺进页面底色而不是纯白：混白会把米绿底洗成中性灰，和内容区串色 */
    --shell-bg: color-mix(in srgb, var(--el-text-color-primary) 8%, var(--el-bg-color-page));
-   /* 亚克力外壳：仅在原生 Acrylic 生效（html.acrylic-on）时使用，
-     半透明主题色叠在窗口毛玻璃上，既保留主题色又透出桌面。
-     不透明度调低是为了让桌面真的透得出来：66% 底色叠上 window-vibrancy 的
-     深色 tint 后接近不透明，视觉上就像"没开亚克力"。这里降到 42%，
-     配合后端 SWCA AcrylicBlurBehind 能明显看到桌面模糊轮廓。 */
-   --glass-bg: color-mix(in srgb, var(--el-bg-color) 42%, transparent);
-   --glass-bg2: color-mix(in srgb, var(--el-bg-color) 78%, transparent);
-   --glass-overlay-bg: color-mix(in srgb, var(--el-bg-color) 72%, transparent);
+   /* 透明外壳：仅在原生背景材质生效（html.glass-on）时使用，
+     半透明主题色叠在窗口材质（Acrylic / Mica / Mica Art）上，既保留主题色又透出桌面。
+     不透明度保持较低，让桌面背景或模糊轮廓清晰可见。 */
+   --glass-bg: color-mix(in srgb, var(--el-bg-color) var(--glass-bg-pct, 42%), transparent);
+   --glass-bg2: color-mix(in srgb, var(--el-bg-color) var(--glass-bg2-pct, 78%), transparent);
+   --glass-overlay-bg: color-mix(in srgb, var(--el-bg-color) var(--glass-overlay-pct, 72%), transparent);
    --glass-edge: color-mix(in srgb, var(--el-text-color-primary) 10%, transparent);
    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .10), transparent 46%);
    /* L1 内容区：使用页面底色（主题自带），卡片在其上浮起 */
@@ -126,9 +124,53 @@ html.dark {
    --surface-inset: color-mix(in oklab, var(--el-color-primary) 7%, color-mix(in srgb, #000 26%, var(--surface-card)));
 }
 
-/* 亚克力开启（设置 → 外观 → 亚克力效果）：卡片/面板底色降为 28% 主题底色，
-   让原生毛玻璃与页面模糊封面透进卡片；关闭时保持上面的纯白/暗色实底。
+/* 窗口背景材质开启（Acrylic / Mica / Mica Art）：卡片/面板底色降为 28% 主题底色，
+   让原生材质与页面模糊封面透进卡片；关闭时保持上面的纯白/暗色实底。
    放在 html.dark 之后，保证亮暗两套主题都被覆盖（同优先级后置生效）。 */
-html.acrylic-on {
-   --surface-card: color-mix(in srgb, var(--el-bg-color) 28%, transparent);
+html.glass-on {
+   --surface-card: color-mix(in srgb, var(--el-bg-color) var(--glass-card-pct, 28%), transparent);
+}
+
+/* 仅侧边栏与标题栏应用背景效果：内容区保留不透明卡片底 */
+html.glass-on.glass-shell-only {
+   --surface-card: var(--el-bg-color);
+}
+
+html.dark.glass-on.glass-shell-only {
+   --surface-card: color-mix(in srgb, var(--el-color-primary) 9%, var(--el-bg-color));
+}
+
+/* 玻璃模式下的变量层：统一把 Element Plus 的中性填充 / 浮层 / 边框 / 输入底色
+   映射到半透明主题底，组件直接吃变量即可，不再逐个写透明样式。 */
+html.glass-on,
+html.dark.glass-on {
+   --glass-control-bg: color-mix(in srgb, var(--el-color-primary) 7%, color-mix(in srgb, var(--el-bg-color) 42%, transparent));
+   --glass-control-bg-hover: color-mix(in srgb, var(--el-color-primary) 10%, color-mix(in srgb, var(--el-bg-color) 56%, transparent));
+   --glass-control-bg-active: color-mix(in srgb, var(--el-color-primary) 12%, color-mix(in srgb, var(--el-bg-color) 64%, transparent));
+   --glass-control-bg-focus: color-mix(in srgb, var(--el-bg-color) 64%, transparent);
+   --glass-control-border: color-mix(in srgb, var(--el-text-color-primary) 12%, transparent);
+   --glass-divider: color-mix(in srgb, var(--el-text-color-primary) 14%, transparent);
+   --glass-divider-soft: color-mix(in srgb, var(--el-text-color-primary) 9%, transparent);
+   --surface-inset: var(--glass-control-bg);
+   --surface-2: var(--glass-control-bg);
+   --surface-3: var(--glass-control-bg-hover);
+   --surface-4: var(--glass-control-bg-hover);
+   /* Element Plus 中性填充类变量：按钮、输入聚焦、下拉悬停、禁用态、单选多选底等自动半透明 */
+   --el-fill-color: var(--glass-control-bg);
+   --el-fill-color-light: var(--glass-control-bg);
+   --el-fill-color-lighter: color-mix(in srgb, var(--glass-control-bg) 82%, transparent);
+   --el-fill-color-extra-light: color-mix(in srgb, var(--glass-control-bg) 68%, transparent);
+   --el-fill-color-dark: var(--glass-control-bg-hover);
+   --el-fill-color-darker: var(--glass-control-bg-active);
+   --el-fill-color-blank: var(--glass-control-bg);
+   /* 浮层底色：下拉面板 / 弹窗 / 气泡的 --overlay 同步变透明 */
+   --el-bg-color-overlay: var(--glass-overlay-bg);
+   /* 边框 / 分割线 / 表格线 / 滑块轨道（默认读 border-color-light）自动半透明 */
+   --el-border-color: var(--glass-divider);
+   --el-border-color-light: var(--glass-divider);
+   --el-border-color-lighter: var(--glass-divider-soft);
+   --el-border-color-extra-light: var(--glass-divider-soft);
+   --el-border-color-dark: color-mix(in srgb, var(--el-text-color-primary) 20%, transparent);
+   --el-border-color-darker: color-mix(in srgb, var(--el-text-color-primary) 26%, transparent);
+   --el-border-color-hover: color-mix(in srgb, var(--el-text-color-primary) 24%, transparent);
 }
