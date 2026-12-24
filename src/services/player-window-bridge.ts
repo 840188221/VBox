@@ -8,8 +8,6 @@ export interface PlayerWindowBridge {
   onEpisode(index: number): void
   /** 独立窗口内点重试 */
   onRetry(): void
-  /** 独立窗口内切换「本片自动保存」 */
-  onAutoSaveToggle(): void
   /** 独立窗口收起（Alt+F4 / 收回内嵌） */
   onClosed(payload: PlayerWindowClosedPayload): void
   /** 弹窗交接失败（已自动回滚主窗） */
@@ -29,9 +27,6 @@ export function attachPlayerWindowBridge(bridge: PlayerWindowBridge): () => void
     .then(track)
     .catch(() => {})
   void listen('player-window-retry', () => bridge.onRetry())
-    .then(track)
-    .catch(() => {})
-  void listen('player-window-autosave-toggle', () => bridge.onAutoSaveToggle())
     .then(track)
     .catch(() => {})
   void listen<PlayerWindowClosedPayload>('player-window-closed', (event) =>

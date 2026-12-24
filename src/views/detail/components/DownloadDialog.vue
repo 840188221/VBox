@@ -97,7 +97,7 @@ function onConfirm() {
           当前集（第 {{ currentIndex + 1 }} 集）
         </el-radio>
         <el-radio value="all">
-          本线路全部 {{ currentItems.length }} 集
+          本线路全集 {{ currentItems.length }} 集
         </el-radio>
       </el-radio-group>
     </div>

@@ -75,7 +75,7 @@ export const useHistoryStore = defineStore('history', {
     items: [] as HistoryItem[],
     /** 历史记录保留策略（设置页「历史记录」分区读写） */
     settings: { ...DEFAULT_SETTINGS } as HistorySettings,
-    source: 'vod',
+    source: 'all',
     filter: 'all' as HistoryFilter,
     loading: false,
     settingsLoading: false,

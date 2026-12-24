@@ -1,5 +1,5 @@
 <!-- 设置页 · 播放缓存：保留策略（大小上限 / 保留天数，均可无上限）+ 当前占用 + 清除缓存。
-     缓存位于 <下载目录>/cache/hls/，跨重启保留；仅播放边下边播使用，不影响已下载文件。 -->
+     缓存位于 <下载目录>/cache/hls/，跨重启保留；播放 HLS 时自动产生，不影响已下载文件。 -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import SolarIcon from '@/components/SolarIcon.vue'
@@ -174,7 +174,7 @@ onMounted(() => {
               </button>
             </template>
             <div class="help-content">
-              <p>播放 HLS 时边下边播的分片缓存会保留在下载目录的 cache 子目录下，重新打开同一集可直接复用。</p>
+              <p>播放 HLS 时看过的分片会自动缓存在下载目录的 cache 子目录下，重新打开同一集可直接复用；在下载页「缓存」可一键导出为本地文件。</p>
               <p>这里控制它保留多久、最多占多少空间；两项都可设为「无上限」（此时不会自动清理）。</p>
               <p>设为「无上限」时不会自动清理，建议按磁盘空间给一个上限。只影响播放缓存，不影响已下载的影片文件。</p>
             </div>

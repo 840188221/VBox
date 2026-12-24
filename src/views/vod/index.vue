@@ -745,7 +745,7 @@ onActivated(() => {
 
 <template>
   <PageScroll>
-    <div class="vod-page">
+    <div class="vbox-page-content vod-page">
     <!-- ============ 顶部单行栏：首页 + 分类（横向滚动，flex:1） | 源切换 | 搜索 | 刷新 ============ -->
     <PageHead class="vod-topbar">
       <!-- 分类标签：首页 + 当前站点分类，多则横向滚动（el-scrollbar + 滚轮横向滚动），不折叠 -->
@@ -820,6 +820,7 @@ onActivated(() => {
       </template>
     </PageHead>
 
+    <div class="vbox-page-body">
     <!-- 站点选择弹窗（多仓时可在弹窗内先切换仓库） -->
     <el-dialog
       v-model="siteDialogVisible"
@@ -1077,6 +1078,7 @@ onActivated(() => {
       </template>
     </div>
     </div>
+    </div>
   </PageScroll>
 
   <!-- 列表按钮动作（type3 jar）：把蜘蛛的 Android 弹窗渲染成 VBox 弹窗 -->
@@ -1093,21 +1095,7 @@ onActivated(() => {
 <style scoped>
 
 /* 保留：状态标签插槽样式，组件特有 */
-/* 页面根：统一 padding；顶部栏与内容之间用 margin-bottom 间距 */
-.vod-page {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-  padding: var(--space-4);
-}
-
-.vod-page>* {
-  margin-bottom: var(--space-4);
-}
-
-.vod-page>*:last-child {
-  margin-bottom: 0;
-}
+/* 页面根：统一由 vbox-page-content / vbox-page-body 提供 padding 与间距，这里只保留页面专属样式 */
 
 /* —— 顶部单行栏：[首页 + 分类横向滚动（flex:1）] [源切换] [搜索] [刷新] ——
    属于内容区，与内容同底色；不用分割线，靠颜色层级区分 */

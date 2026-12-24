@@ -1129,31 +1129,52 @@ impl HlsProxy {
                     return Err("已取消".to_string());
                 }
             }
-            let dest = unique_output_path(dest_dir, name, "ts");
-            let part = unique_part_path(&dest);
+            let dest_ts = unique_output_path(dest_dir, name, "ts");
+            let part_ts = unique_part_path(&dest_ts);
             let timeout = Duration::from_secs(1800);
             let result = if let Some(audio) = &audio {
                 crate::hls_util::run_ffmpeg_merge_to_ts(
                     &video.playlist_path,
                     &audio.playlist_path,
-                    &part,
+                    &part_ts,
                     timeout,
                 )
             } else {
-                crate::hls_util::run_ffmpeg_hls_to_ts(&video.playlist_path, &part, timeout)
+                crate::hls_util::run_ffmpeg_hls_to_ts(&video.playlist_path, &part_ts, timeout)
             };
             if let Err(err) = result {
-                let _ = std::fs::remove_file(&part);
+                let _ = std::fs::remove_file(&part_ts);
                 return Err(err);
             }
             // ffmpeg 无法中途暂停：返回后若处于暂停态，先挂起再落盘；取消则不落盘
             if let Some(control) = control {
                 if !control.wait_if_paused() {
-                    let _ = std::fs::remove_file(&part);
+                    let _ = std::fs::remove_file(&part_ts);
                     return Err("已取消".to_string());
                 }
             }
-            return commit_output(&part, &dest);
+            // 统一优先导出 MP4（-c copy 重封装，不重编码）；ffmpeg 重封装失败则回退 TS。
+            let dest_mp4 = unique_output_path(dest_dir, name, "mp4");
+            let part_mp4 = unique_part_path(&dest_mp4);
+            let ts_input = part_ts.to_string_lossy().into_owned();
+            match crate::hls_util::run_ffmpeg_remux(&ts_input, &part_mp4, timeout) {
+                Ok(()) => {
+                    if let Some(control) = control {
+                        if !control.wait_if_paused() {
+                            let _ = std::fs::remove_file(&part_ts);
+                            let _ = std::fs::remove_file(&part_mp4);
+                            return Err("已取消".to_string());
+                        }
+                    }
+                    let _ = std::fs::remove_file(&part_ts);
+                    return commit_output(&part_mp4, &dest_mp4);
+                }
+                Err(err) => {
+                    let _ = std::fs::remove_file(&part_mp4);
+                    crate::logs::push("warn", format!("导出 MP4 重封装失败，保留 TS：{err}"));
+                    return commit_output(&part_ts, &dest_ts);
+                }
+            }
         }
 
         // 纯 AES-128 / 明文：本地拼接
@@ -1261,7 +1282,39 @@ impl HlsProxy {
             let _ = std::fs::remove_file(&part);
             return Err(err);
         }
-        commit_output(&part, &dest)
+        // fMP4（含 init 段）拼接结果已经是 mp4，直接落盘。
+        if info.init.is_some() {
+            return commit_output(&part, &dest);
+        }
+        if let Some(control) = control {
+            if !control.wait_if_paused() {
+                let _ = std::fs::remove_file(&part);
+                return Err("已取消".to_string());
+            }
+        }
+        // 普通 TS：有 ffmpeg 时优先重封装为 MP4（-c copy）；未安装/失败则保留 TS。
+        let timeout = Duration::from_secs(1800);
+        let dest_mp4 = unique_output_path(dest_dir, name, "mp4");
+        let part_mp4 = unique_part_path(&dest_mp4);
+        let ts_input = part.to_string_lossy().into_owned();
+        match crate::hls_util::run_ffmpeg_remux(&ts_input, &part_mp4, timeout) {
+            Ok(()) => {
+                if let Some(control) = control {
+                    if !control.wait_if_paused() {
+                        let _ = std::fs::remove_file(&part);
+                        let _ = std::fs::remove_file(&part_mp4);
+                        return Err("已取消".to_string());
+                    }
+                }
+                let _ = std::fs::remove_file(&part);
+                commit_output(&part_mp4, &dest_mp4)
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&part_mp4);
+                crate::logs::push("warn", format!("导出 MP4 重封装失败，保留 TS：{err}"));
+                commit_output(&part, &dest)
+            }
+        }
     }
 
     /// 为「不依赖播放、直接复用缓存下载」预先解析播放列表（填充 video/audio track）。

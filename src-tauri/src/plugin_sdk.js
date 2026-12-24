@@ -9,7 +9,7 @@
     pluginId: '',
     name: '',
     version: '',
-    sdkVersion: '1.7.0',
+    sdkVersion: '1.8.0',
     hostVersion: '',
     isDev: false,
     permissions: [],
@@ -816,6 +816,9 @@
       out.danmakuColor = src.danmakuColor
     }
     if (hasOwnKey(src, 'miniProgress')) out.miniProgress = Boolean(src.miniProgress)
+    if (hasOwnKey(src, 'downloadState') && typeof src.downloadState === 'string') {
+      out.downloadState = src.downloadState
+    }
     if (hasOwnKey(src, 'introSec')) {
       out.introSec =
         typeof src.introSec === 'number' && isFinite(src.introSec) ? src.introSec : null
@@ -1703,7 +1706,7 @@
 
   var ui = {
     /** VBox SDK UI Kit 版本；样式由宿主随 SDK 以 <style id="vbox-ui-kit"> 注入 */
-    kitVersion: '1.0.0',
+    kitVersion: '1.1.0',
     /** 创建与 VBox 首页一致的海报卡片 DOM（Vue/React/原生均可直接插入节点） */
     posterCard: createPosterCard,
     toast: function (message, options) {
@@ -1768,7 +1771,7 @@
     id: boot.pluginId || '',
     name: boot.name || '',
     version: boot.version || '',
-    sdkVersion: boot.sdkVersion || '1.7.0',
+    sdkVersion: boot.sdkVersion || '1.8.0',
     hostVersion: boot.hostVersion || '',
     isDev: Boolean(boot.isDev),
     windowKind: detectWindowKind(),
@@ -1980,9 +1983,17 @@
 
   // 滚动降级：滚动开始先在插件页内同步覆盖冻结帧，宿主隐藏 mpv 并返回截图；
   // 停止滚动后由宿主按最新洞位置恢复，再移除覆盖层。
+  function isScrollFreezeIgnored(event) {
+    var target = event && event.target
+    if (!target || target.nodeType !== 1 || typeof target.closest !== 'function') return false
+    return !!target.closest('[data-vbox-scroll-ignore]')
+  }
+
   var scrollEndTimer = null
-  function onDocumentScroll() {
+  function onDocumentScroll(event) {
     if (!hasActiveEmbeddedPlayer()) return
+    // 局部横向滚动等明确标记的容器不触发视频表面冻结降级，避免背景视频闪烁
+    if (isScrollFreezeIgnored(event)) return
     if (scrollEndTimer === null) {
       beginScrollFreeze()
     } else {

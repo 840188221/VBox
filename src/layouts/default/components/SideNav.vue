@@ -27,6 +27,8 @@ interface NavItem {
   /** 应用插件入口：值为会话 key，用于在 /plugin/:key/:page 下高亮 */
   pluginKey?: string
   page?: string
+  /** 插件仓库检测到已安装版本可更新 */
+  hasUpdate?: boolean
 }
 
 interface NavGroup {
@@ -57,6 +59,8 @@ onMounted(async () => {
 })
 
 /** 插件入口：由插件目录 store 根据清单里的 contributes.nav 生成 */
+const updateIds = computed(() => new Set(plugins.availableUpdates.map((item) => item.id)))
+const pluginUpdateCount = computed(() => plugins.updateCount)
 const pluginItems = computed<NavItem[]>(() =>
   plugins.navItems.map((entry) => ({
     nav: `plugin:${entry.key}:${entry.page}`,
@@ -69,6 +73,7 @@ const pluginItems = computed<NavItem[]>(() =>
     iconImage: entry.pluginIcon,
     pluginKey: entry.key,
     page: entry.page,
+    hasUpdate: updateIds.value.has(entry.pluginId),
   })),
 )
 
@@ -209,6 +214,12 @@ async function openPluginWindow(item: NavItem): Promise<void> {
                 :weight="isActive(item.nav, item) ? 'line-duotone' : 'linear'"
               />
               <span class="nav-label">{{ item.label }}</span>
+              <span
+                v-if="item.hasUpdate"
+                class="nav-update-dot"
+                title="有新版本可更新"
+                aria-label="有新版本可更新"
+              />
             </RouterLink>
             <button
               v-if="item.pluginKey"
@@ -266,16 +277,23 @@ async function openPluginWindow(item: NavItem): Promise<void> {
           />
           <RouterLink
             class="rail-item"
-            :class="{ 'is-active': isActive('settings') }"
+            :class="{ 'is-active': isActive('settings'), 'has-update': pluginUpdateCount > 0 }"
             :to="targetFor('settings', '/settings')"
-            aria-label="设置"
-            title="设置"
+            :aria-label="
+              pluginUpdateCount > 0 ? `设置（${pluginUpdateCount} 个插件可更新）` : '设置'
+            "
+            :title="
+              pluginUpdateCount > 0 ? `设置 · ${pluginUpdateCount} 个插件可更新` : '设置'
+            "
           >
             <SolarIcon
               :size="18"
               name="settings"
               :weight="isActive('settings') ? 'line-duotone' : 'linear'"
             />
+            <span v-if="pluginUpdateCount > 0" class="rail-badge" aria-hidden="true">
+              {{ pluginUpdateCount > 9 ? '9+' : pluginUpdateCount }}
+            </span>
           </RouterLink>
         </div>
 
@@ -494,6 +512,16 @@ async function openPluginWindow(item: NavItem): Promise<void> {
   text-overflow: ellipsis;
 }
 
+.nav-update-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 .spacer {
   flex: 1;
   min-height: var(--space-4);
@@ -535,6 +563,7 @@ async function openPluginWindow(item: NavItem): Promise<void> {
 }
 
 .rail-item {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -550,6 +579,25 @@ async function openPluginWindow(item: NavItem): Promise<void> {
   cursor: pointer;
   text-decoration: none;
   transition: background-color 0.16s var(--ease), color 0.16s var(--ease);
+}
+
+.rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--shell-bg);
 }
 
 .rail-item:disabled {
@@ -618,6 +666,15 @@ async function openPluginWindow(item: NavItem): Promise<void> {
 
 .is-collapsed .nav-popout {
   display: none;
+}
+
+.is-collapsed .nav-update-dot {
+  display: none;
+}
+
+.is-collapsed .rail-badge {
+  top: 4px;
+  right: 3px;
 }
 
 .is-collapsed .bottom {

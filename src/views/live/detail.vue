@@ -200,7 +200,7 @@ watch([groupKey, channelName], () => {
 
 <template>
   <PageScroll>
-    <div class="page live-detail-page">
+    <div class="vbox-page-content live-detail-page">
     <header class="page-header page-header--card">
       <div class="heading">
         <el-button circle aria-label="返回直播" @click="goBack">

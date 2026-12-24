@@ -1143,7 +1143,7 @@ function demoAppPluginOverview(): AppPluginOverview {
   return {
     root: '',
     dataRoot: '',
-    sdkVersion: '1.7.0',
+    sdkVersion: '1.8.0',
     disabled: false,
     lastError: '',
     plugins,
@@ -1576,15 +1576,16 @@ export async function historyRemove(siteKey: string, id: string): Promise<Histor
 }
 
 export async function historyClear(sourceKey?: string): Promise<HistoryItem[]> {
+  const clearAll = !sourceKey || sourceKey === 'all'
   if (demoMode) {
-    if (!sourceKey) return clearHistory()
+    if (clearAll) return clearHistory()
     const remaining = loadHistory().filter(
       (item) => !matchesLibrarySource(item.siteKey, sourceKey),
     )
     saveHistory(remaining)
     return remaining
   }
-  return core.historyClear(sourceKey)
+  return core.historyClear(clearAll ? undefined : sourceKey)
 }
 
 /** 保留策略：retentionDays=0 永久，maxItems=0 不限 */

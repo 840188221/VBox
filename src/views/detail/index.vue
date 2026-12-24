@@ -22,8 +22,6 @@ import ErrorState from '@/components/ErrorState.vue'
 import PageScroll from '@/components/PageScroll.vue'
 import ParseProgressPanel from '@/components/ParseProgressPanel.vue'
 import { useParseProgress } from '@/composables/useParseProgress'
-import { useAutoSave } from '@/composables/useAutoSave'
-import { usePerVideoAutoSave } from '@/composables/usePerVideoAutoSave'
 import { useConfigStore } from '@/store/config'
 import { useDownloadsStore } from '@/store/downloads'
 import { useFavoritesStore } from '@/store/favorites'
@@ -45,8 +43,6 @@ const downloads = useDownloadsStore()
 const favorites = useFavoritesStore()
 const history = useHistoryStore()
 const ui = useUiStore()
-/** 播放时自动保存（设置开启时，把当前集交给下载引擎再拉一份完整文件） */
-const { autoSave } = useAutoSave()
 
 /** 安全解码路由参数（key 可能含中文 / emoji） */
 function safeDecode(value: unknown): string {
@@ -69,19 +65,8 @@ const error = ref('')
 const activeLine = ref(0)
 const activeEp = ref(-1)
 const resolving = ref(false)
-/** 解析器选择（config.parses；空 = 后端默认解析器） */
-const selectedParse = ref('')
-/** 当前配置里的解析器列表（来自 LoadedConfig.config.parses） */
-const parsers = computed(() => config.parsers)
 /** 列表页经 history state 传来的分类名（仅用于元信息展示，不改路由 URL） */
 const categoryName = ref('')
-
-/** 本片「边下边播」覆盖开关：本片覆盖优先，否则跟随设置页全局「播放时自动保存」 */
-const {
-  override: autoSaveOverride,
-  toggle: toggleAutoSave,
-  effective: autoSaveEffective,
-} = usePerVideoAutoSave(() => `${siteKey.value}/${detail.value?.id || videoId.value}`)
 
 /* ---------------- 播放状态（独立播放器窗口） ---------------- */
 
@@ -104,7 +89,7 @@ function startPlayerStateListener() {
 /** 播放器窗口 → 主窗口事件解绑函数（onBeforeUnmount 统一清理） */
 let unlistenPlayerWindow: (() => void)[] = []
 
-/** 订阅独立播放器窗口的反向事件：选集 / 重试 / 自动保存开关 */
+/** 订阅独立播放器窗口的反向事件：选集 / 重试 / 下载全部 */
 function startPlayerWindowListeners() {
   if (unlistenPlayerWindow.length > 0 || !api.isTauri) return
   void listen<{ index?: number }>('player-window-episode', (event) => {
@@ -116,9 +101,9 @@ function startPlayerWindowListeners() {
   void listen('player-window-retry', () => {
     onParseRetry()
   }).then((off) => unlistenPlayerWindow.push(off))
-  void listen('player-window-autosave-toggle', () => {
-    const next = toggleAutoSave()
-    ui.notify(next ? '已开启本片自动保存' : '已关闭本片自动保存', 'success')
+  // 独立窗口「下载全部」：主窗口打开下载线路/范围选择对话框
+  void listen('player-window-download-all', () => {
+    onDownloadAll()
   }).then((off) => unlistenPlayerWindow.push(off))
   // 独立窗口被收起（Alt+F4 / 收回内嵌按钮）：恢复详情页内嵌播放，并从收起时的进度续播。
   // 后端会保留主窗的 mpv 实例（挂起复用），这里只是重新 loadfile，不会重建播放器。
@@ -170,7 +155,7 @@ const playing = ref<{
   name: string
   cover?: string
 } | null>(null)
-/** 当前播放集的保存信息（「保存本集」/自动保存都按站点 + 线路计算落盘目录） */
+/** 当前播放集的保存信息（播放缓存 manifest / 导出 / 下载都按站点 + 线路计算落盘目录） */
 const playerSaveInfo = computed<DownloadFileInfo | null>(() => {
   const p = playing.value
   if (!p) return null
@@ -205,21 +190,96 @@ let reqSeq = 0
 /** 本地成品查询进行中（毫秒级；防止缓存查询窗口内的重复点击各发一次解析） */
 let localLookupBusy = false
 
-/* ---------------- 解析进度（parse-progress 事件 → 选集右侧内联面板） ---------------- */
+/* ---------------- 解析进度（parse-progress 事件 → 右上角胶囊弹出面板） ---------------- */
 
 const {
   state: parseState,
   title: parseTitle,
   steps: parseSteps,
   elapsedMs: parseElapsedMs,
+  stage: parseStage,
   errorMessage: parseError,
-  visible: parseVisible,
   begin: beginParse,
   finish: finishParse,
   cancel: cancelParseRun,
-  close: closeParse,
-  reopen: reopenParse,
 } = useParseProgress()
+
+/** 解析进行中（running / cancelling）：右上角图标切换为旋转的刷新图标 */
+const parseRunning = computed(
+  () => parseState.value === 'running' || parseState.value === 'cancelling',
+)
+/** 解析过程浮层是否展开：点击右上角图标切换（解析不会自动弹出，仅图标转圈提示） */
+const parsePanelOpen = ref(false)
+/** 浮层实际可见：已经发生过解析（有状态/日志可看）且用户点击展开 */
+const parsePanelVisible = computed(
+  () => parsePanelOpen.value && parseState.value !== 'idle',
+)
+/** 右上角解析图标所在定位锚点（点击外部关闭浮层） */
+const parseAnchor = ref<HTMLElement | null>(null)
+/** 弹层宿主（Teleport 到 body，避免被 PageScroll 的 z-index 栈压在播放器 UI 浮层下面） */
+const parsePanelHost = ref<HTMLElement | null>(null)
+/** 弹层的 fixed 坐标：锚定在解析图标正下方、右边对齐图标右侧 */
+const parsePopoverStyle = ref<Record<string, string>>({})
+
+function updateParsePopoverPosition() {
+  const anchor = parseAnchor.value
+  if (!anchor) return
+  const rect = anchor.getBoundingClientRect()
+  parsePopoverStyle.value = {
+    top: `${Math.round(rect.bottom + 12)}px`,
+    right: `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`,
+  }
+}
+
+const parseToggleTitle = computed(() => {
+  if (parseState.value === 'idle') return '解析过程（尚未解析）'
+  const stateText = parseRunning.value
+    ? parseState.value === 'cancelling'
+      ? '正在取消解析…'
+      : '正在解析…'
+    : '解析过程'
+  return parsePanelVisible.value ? `${stateText}（点击收起）` : `${stateText}（点击查看）`
+})
+
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!parsePanelOpen.value) return
+  const anchor = parseAnchor.value
+  const host = parsePanelHost.value
+  const target = event.target
+  if (anchor && target instanceof Node && anchor.contains(target)) return
+  if (host && target instanceof Node && host.contains(target)) return
+  parsePanelOpen.value = false
+}
+
+watch(parsePanelVisible, (visible) => {
+  if (visible) void nextTick(updateParsePopoverPosition)
+})
+
+onMounted(() => {
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  window.addEventListener('resize', updateParsePopoverPosition)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+  window.removeEventListener('resize', updateParsePopoverPosition)
+})
+
+/** 右上角「解析过程」图标：展开 / 收起浮层 */
+function onToggleParseLog() {
+  if (parseState.value === 'idle') return
+  if (parsePanelOpen.value) {
+    parsePanelOpen.value = false
+    return
+  }
+  updateParsePopoverPosition()
+  parsePanelOpen.value = true
+}
+
+/** 浮层内关闭按钮 / 点击外部 */
+function closeParsePanel() {
+  parsePanelOpen.value = false
+}
 
 /** 播放器窗格 opening 文案（解析中显示当前步骤；复用解析缓存时直接提示打开播放器） */
 const paneLoadingText = computed(() => {
@@ -245,12 +305,6 @@ watch([parseState, parseError], ([state, message]) => {
     .then(() => router.push({ path: '/cloud', query: { accounts: '1' } }))
     .catch(() => undefined)
 })
-
-/** 选集右侧「解析过程」：在显示 / 隐藏之间切换（面板内联在和选集并排的右列） */
-function onToggleParseLog() {
-  if (parseVisible.value) closeParse()
-  else reopenParse()
-}
 
 /** 最近一次发起解析的集：面板「重试」用它重新解析同一集 */
 const lastAttempt = ref<{ ep: Episode; index: number } | null>(null)
@@ -472,8 +526,6 @@ onMounted(() => {
   if (!history.initialized) void history.load()
   // 收藏列表用于「已收藏」按钮状态；未初始化时补一次加载
   if (!favorites.initialized) void favorites.load()
-  // 下载设置（「播放时自动保存」开关）在播放前读一次
-  if (!downloads.settingsLoaded) void downloads.loadSettings()
   // 播放中定时落一次进度：避免用户直接关窗口时历史进度丢失
   startProgressTimer()
   startPlayerStateListener()
@@ -534,18 +586,6 @@ function onLineSelect(index: number) {
   if (index === activeLine.value) return
   activeLine.value = index
   activeEp.value = -1
-}
-
-/** 切换解析器：同步给后端默认解析器（之后 resolve 未显式传 parseName 时生效） */
-async function onParseChange() {
-  const name = selectedParse.value
-  if (!name) return
-  try {
-    await api.setDefaultParse(name)
-    ui.notify(`默认解析器：${name}`, 'success')
-  } catch (e) {
-    ui.notify('设置默认解析器失败：' + api.formatError(e), 'error')
-  }
 }
 
 /** 从历史记录取起播位置（仅同一影片同一集，且进度有效时） */
@@ -621,7 +661,7 @@ async function findLocalPlaybackFile(info: DownloadFileInfo): Promise<string | n
 }
 
 /**
- * 独立播放器窗口需要的完整播放上下文：剧名 / 集名 / 全部选集 / 当前集 / 封面 / 自动保存开关。
+ * 独立播放器窗口需要的完整播放上下文：剧名 / 集名 / 全部选集 / 当前集 / 封面 / 播放缓存信息。
  * 窗口内不再回主窗查询；切集通过 player-window-episode 事件回到本页解析。
  */
 function playerWindowContext(epTitle: string, index: number) {
@@ -631,7 +671,6 @@ function playerWindowContext(epTitle: string, index: number) {
     episodes: episodes.value.map((it) => ({ title: it.title, url: it.url })),
     activeEpisode: index,
     cover: detail.value?.cover ?? undefined,
-    autoSave: autoSaveOverride.value ?? downloads.settings.autoSave,
     // 写入播放缓存 manifest：缓存页 / 离线播放 / 历史优先命中都依赖它
     mediaInfo: playerSaveInfo.value ?? undefined,
   }
@@ -703,8 +742,8 @@ function onRecallFromStage() {
 
 /**
  * 点击集：解析直链（resolve + 需要时 sniff）→ 记录历史 → 直接在内嵌播放器窗格播放。
- * 解析/抓包全程通过 parse-progress 事件推进选集右侧（6:4）的内联进度面板；requestId 在 invoke 之前生成，
- * 保证后端第一批事件不丢。解析失败保留进度面板（含重试），不伪造播放成功。
+ * 解析/抓包全程通过 parse-progress 事件推进右上角胶囊里的解析过程浮层；requestId 在 invoke 之前生成，
+ * 保证后端第一批事件不丢。解析失败保留解析日志（含重试），不伪造播放成功。
  */
 async function playEpisode(
   ep: Episode,
@@ -731,11 +770,13 @@ async function playEpisode(
   let localPath: string | null = null
   let cachedOfflineUrl: string | null = null
   try {
-    localPath = await findLocalPlaybackFile(downloadInfo)
-    // 本地成品没有时，优先查播放缓存；完整缓存直接走离线 m3u8。
-    // 不完整时让正常解析路径去建 HLS 会话（缺的分片再补），不在这里强行打开。
-    if (!localPath) {
-      if (!bypassCacheOnce.value) {
+    // bypassCacheOnce：上一轮本地成品 / 离线缓存播放报错后，本次跳过两者直接走在线解析，
+    // 避免坏文件或坏缓存反复重开形成死循环。
+    if (!bypassCacheOnce.value) {
+      localPath = await findLocalPlaybackFile(downloadInfo)
+      // 本地成品没有时，优先查播放缓存；完整缓存直接走离线 m3u8。
+      // 不完整时让正常解析路径去建 HLS 会话（缺的分片再补），不在这里强行打开。
+      if (!localPath) {
         try {
           const cached = await api.playbackCacheLookup(downloadInfo)
           if (cached?.offline) cachedOfflineUrl = cached.url
@@ -743,8 +784,8 @@ async function playEpisode(
           // 缓存查询失败不影响在线播放
         }
       }
-      bypassCacheOnce.value = false
     }
+    bypassCacheOnce.value = false
   } finally {
     localLookupBusy = false
   }
@@ -831,7 +872,7 @@ async function playEpisode(
     vodId: target.id || videoId.value,
     line: currentLine.value?.group ?? '',
     epIndex: gIndex,
-    parseName: selectedParse.value || '',
+    parseName: 'auto',
     epUrl: ep.url,
   })
   lastAttempt.value = { ep, index }
@@ -862,7 +903,6 @@ async function playEpisode(
         flag: currentLine.value?.group,
         url: ep.url,
         id: target.id || videoId.value,
-        parseName: selectedParse.value || undefined,
         requestId,
       })
 
@@ -968,24 +1008,6 @@ async function playEpisode(
       }, 0)
       return
     }
-
-    // 播放时自动保存：等播放器打开后再登记（HLS 会走本地代理导出，避免重复拉流）
-    // 本片覆盖优先：undefined = 未覆盖（沿用全局开关 + 等设置加载），true/false = 本片强制开/关
-    void autoSave(
-      {
-        siteKey: siteKey.value,
-        siteName: siteName.value,
-        line,
-        vodId: target.id || videoId.value,
-        epIndex: gIndex,
-        name: target.name,
-        epTitle,
-        cover: target.cover ?? undefined,
-        url: playUrl,
-        headers,
-      },
-      autoSaveOverride.value,
-    )
   } catch (e) {
     // 失败既 notify 又保留面板（面板里是完整解析日志，方便排障）
     const message = api.formatError(e)
@@ -1112,7 +1134,6 @@ async function resolveForDownload(
     flag: lines.value[lineIndex]?.group,
     url: ep.url,
     id: target.id || videoId.value,
-    parseName: selectedParse.value || undefined,
     requestId,
   })
   let url = first.url
@@ -1263,36 +1284,6 @@ function playFirst() {
   void playEpisode(first, 0)
 }
 
-/* ---------------- 单片「边下边播」开关 ---------------- */
-
-/** 立即对当前正在播放的集触发一次自动保存（复用起播时保存的影片快照） */
-async function autoSaveCurrentEpisode() {
-  const played = playing.value
-  if (!played || !playingUrl.value) return
-  await autoSave(
-    {
-      siteKey: played.siteKey,
-      siteName: played.siteName,
-      line: played.line,
-      vodId: played.vodId,
-      epIndex: played.gIndex,
-      name: played.name,
-      epTitle: played.epTitle,
-      cover: played.cover,
-      url: playingUrl.value,
-      headers: playingHeaders.value,
-    },
-    true,
-  )
-}
-
-/** 控制条「边下边播」：翻转本片覆盖值并持久化；播放中从关→开时立即补一次自动保存 */
-function onToggleAutoSave() {
-  const enabled = toggleAutoSave()
-  ui.notify(`本片边下边播：${enabled ? '已开启' : '已关闭'}`, enabled ? 'success' : 'info')
-  if (enabled) void autoSaveCurrentEpisode()
-}
-
 /**
  * 播放器窗格「重试 / 重播」：
  * - 本次起播用的是缓存地址：清掉缓存并重新解析（旧地址可能已失效）；
@@ -1397,56 +1388,122 @@ function goList() {
 <template>
   <!-- 整页模糊封面背景：铺满内容区，滚动内容浮在其上（无封面时露出页面底色） -->
   <PageScroll>
-    <div class="page detail-page">
-    <!-- 顶部操作条：36px 面包屑式标题（不再用白卡，避免与右侧信息栏的剧名重复） -->
-    <header class="detail-head">
-      <el-button
-        class="back-btn"
-        circle
-        size="small"
+  <div class="vbox-page-fixed detail-page">
+    <!-- 顶部操作条：与收藏等列表页统一的浮动胶囊组（有标题时合并进返回胶囊 + 右侧工具胶囊） -->
+    <header class="vbox-page-header detail-head">
+      <button
+        v-if="detail?.name || siteName"
+        type="button"
+        class="vbox-icon-btn vbox-page-header__back back-btn vbox-page-header__back--titled"
         aria-label="返回上一页"
+        :title="detail?.name && siteName ? `${detail.name} · ${siteName}` : (detail?.name || siteName)"
         @click="goBack"
       >
-        <template #icon><SolarIcon name="arrow-left" :size="15" /></template>
-      </el-button>
-      <span v-if="detail?.name" class="head-title ellipsis-1">{{ detail.name }}</span>
-      <span v-if="detail?.name && siteName" class="head-sep" aria-hidden="true">·</span>
-      <span v-if="siteName" class="head-site ellipsis-1">{{ siteName }}</span>
-      <span class="head-spacer" />
-
-      <!-- 换源：当前线路是加密令牌/不可播时，用片名回搜索页找其它站点 -->
-      <el-button
-        v-if="detail?.name"
-        size="small"
-        :disabled="loading"
-        title="用片名在其他站点找可用源"
-        @click="findOtherSources"
+        <SolarIcon name="arrow-left" :size="16" />
+        <span class="vbox-page-header__back-sep" aria-hidden="true" />
+        <span v-if="detail?.name" class="vbox-page-header__name">{{ detail.name }}</span>
+        <span v-if="detail?.name && siteName" class="vbox-page-header__sep" aria-hidden="true">·</span>
+        <span v-if="siteName" class="vbox-page-header__meta">{{ siteName }}</span>
+      </button>
+      <button
+        v-else
+        type="button"
+        class="vbox-icon-btn vbox-page-header__back back-btn"
+        aria-label="返回上一页"
+        title="返回上一页"
+        @click="goBack"
       >
-        换源
-      </el-button>
+        <SolarIcon name="arrow-left" :size="16" />
+      </button>
 
-      <!-- 演示数据提示：收成 chip（原来独占一整条横幅），完整说明放 title -->
-      <span
-        v-if="config.demoMode"
-        class="demo-chip"
-        :title="config.demoInApp
-          ? '演示数据：当前为 Tauri mock 模式，详情与选集来自 mock 适配层；播放使用公开测试样片'
-          : '演示数据：当前为浏览器预览模式，详情与选集来自 mock 适配层；本地播放器需桌面端'"
-      >
-        <SolarIcon :size="12" name="info-circle" />
-        演示数据
-      </span>
+      <span class="vbox-page-header__spacer" />
 
-      <el-button
-        circle
-        size="small"
-        :disabled="loading"
-        aria-label="重新加载详情"
-        @click="loadDetail"
-      >
-        <template #icon><SolarIcon name="refresh" :size="15" /></template>
-      </el-button>
+      <div class="vbox-toolbar detail-tools" role="group" aria-label="详情操作">
+        <!-- 演示数据提示：收成 chip，完整说明放 title -->
+        <span
+          v-if="config.demoMode"
+          class="demo-chip"
+          :title="config.demoInApp
+            ? '演示数据：当前为 Tauri mock 模式，详情与选集来自 mock 适配层；播放使用公开测试样片'
+            : '演示数据：当前为浏览器预览模式，详情与选集来自 mock 适配层；本地播放器需桌面端'"
+        >
+          <SolarIcon :size="12" name="info-circle" />
+          演示数据
+        </span>
+        <span v-if="config.demoMode" class="vbox-toolbar__sep" aria-hidden="true" />
+
+        <!-- 解析过程：圆形图标，点击弹出解析进度；解析进行中图标切换为旋转的刷新图标 -->
+        <div ref="parseAnchor" class="parse-anchor">
+          <button
+            type="button"
+            class="vbox-icon-btn parse-toggle"
+            :class="{ 'is-open': parsePanelVisible }"
+            :disabled="parseState === 'idle'"
+            :aria-expanded="parsePanelVisible"
+            :title="parseToggleTitle"
+            aria-label="解析过程"
+            @click="onToggleParseLog"
+          >
+            <SolarIcon
+              :name="parseRunning ? 'refresh' : 'info-circle'"
+              :size="15"
+              :spin="parseRunning"
+            />
+          </button>
+        </div>
+
+        <!-- 换源：当前线路是加密令牌/不可播时，用片名回搜索页找其它站点 -->
+        <button
+          v-if="detail?.name"
+          type="button"
+          class="vbox-icon-btn"
+          :disabled="loading"
+          aria-label="换源"
+          title="换源：用片名在其他站点找可用源"
+          @click="findOtherSources"
+        >
+          <SolarIcon name="repeat" :size="15" />
+        </button>
+
+        <button
+          type="button"
+          class="vbox-icon-btn"
+          :disabled="loading"
+          aria-label="重新加载详情"
+          title="重新加载详情"
+          @click="loadDetail"
+        >
+          <SolarIcon name="refresh" :size="15" />
+        </button>
+      </div>
     </header>
+
+    <!-- 解析过程弹层：Teleport 到 body（z-index 高于播放器 UI 浮层 32，低于全局消息 / 弹窗层） -->
+    <Teleport to="body">
+      <Transition name="parse-popover">
+        <div
+          v-if="parsePanelVisible"
+          ref="parsePanelHost"
+          class="parse-popover-host"
+          :style="parsePopoverStyle"
+        >
+          <ParseProgressPanel
+            class="parse-popover"
+            popover
+            :visible="true"
+            :state="parseState"
+            :title="parseTitle"
+            :steps="parseSteps"
+            :elapsed-ms="parseElapsedMs"
+            :stage="parseStage"
+            :error-message="parseError"
+            @cancel="onParseCancel"
+            @retry="onParseRetry"
+            @close="closeParsePanel"
+          />
+        </div>
+      </Transition>
+    </Teleport>
 
     <!-- ① 加载骨架：左侧 16:9 播放器 + 右侧信息面板 -->
     <div v-if="loading" class="watch-skeleton" aria-label="详情加载中">
@@ -1508,10 +1565,10 @@ function goList() {
               :loading="resolving"
               :loading-text="paneLoadingText"
               :error-text="parseErrorText"
-              :auto-save="autoSaveEffective"
               :detached="poppedOut"
               :save-info="playerSaveInfo"
-              @toggle-auto-save="onToggleAutoSave"
+              @download-current="onDownload"
+              @download-all="onDownloadAll"
               @retry="onPlayerRetry"
               @error="onPlayerError"
               @prev="playPrevEpisode"
@@ -1522,8 +1579,8 @@ function goList() {
             />
           </div>
 
-          <!-- 选集：紧贴播放器下方，吃掉左列剩余高度（解析面板出现时同列并排） -->
-          <section class="episodes" :class="{ 'has-parse': parseVisible }">
+          <!-- 选集：紧贴播放器下方，吃掉左列剩余高度 -->
+          <section class="episodes">
             <div class="episodes-main vbox-panel">
               <div v-if="!hasEpisodes" class="no-episodes muted">该资源暂无可播放线路</div>
               <template v-else>
@@ -1531,39 +1588,11 @@ function goList() {
                   <span class="episodes-title">选集</span>
                   <span class="episodes-count muted">共 {{ episodes.length }} 集</span>
                   <span class="episodes-spacer" />
-                  <!-- 解析器选择（数据来自 config.parses；选择后 set_default_parse，并用于本页 resolve） -->
-                  <div v-if="parsers.length" class="parse-row">
-                    <el-select
-                      v-model="selectedParse"
-                      class="parse-select vbox-select-compact"
-                      size="small"
-                      clearable
-                      placeholder="解析器（自动）"
-                      @change="onParseChange"
-                    >
-                      <el-option
-                        v-for="parser in parsers"
-                        :key="parser.name"
-                        :label="parser.type === 4 ? `${parser.name}（超解析）` : `${parser.name}（type ${parser.type}）`"
-                        :value="parser.name"
-                      />
-                    </el-select>
-                  </div>
-                  <el-button
-                    size="small"
-                    :disabled="parseState === 'idle'"
-                    :title="parseVisible ? '隐藏解析过程面板' : '显示解析过程面板'"
-                    @click="onToggleParseLog"
-                  >
-                    <template #icon>
-                      <SolarIcon :name="parseVisible ? 'close-circle' : 'info-circle'" :size="14" />
-                    </template>
-                    {{ parseVisible ? '隐藏解析' : '解析过程' }}
-                  </el-button>
+                  <!-- 线路切换：紧靠选集标题行右侧，线路多时横向滚动 -->
+                  <EpisodeLines :groups="lines" :active-line="activeLine" @select="onLineSelect" />
                 </div>
 
-                <EpisodeLines :groups="lines" :active-line="activeLine" @select="onLineSelect" />
-                <!-- 只有集数网格滚动：线路 / 解析器 / 标题固定在面板头部 -->
+                <!-- 只有集数网格滚动：线路 / 标题固定在面板头部 -->
                 <el-scrollbar class="episode-scroll">
                   <EpisodeGrid
                     class="episodes-grid"
@@ -1575,21 +1604,6 @@ function goList() {
                 </el-scrollbar>
               </template>
             </div>
-
-            <!-- 解析进度面板（与选集并排；事件订阅与计时在 useParseProgress 内管理） -->
-            <ParseProgressPanel
-              class="episodes-parse"
-              inline
-              :visible="parseVisible"
-              :state="parseState"
-              :title="parseTitle"
-              :steps="parseSteps"
-              :elapsed-ms="parseElapsedMs"
-              :error-message="parseError"
-              @cancel="onParseCancel"
-              @retry="onParseRetry"
-              @close="closeParse"
-            />
           </section>
         </div>
 
@@ -1628,7 +1642,7 @@ function goList() {
 </template>
 
 <style scoped>
-/* 详情页：36px 页头 + 双列工作台（左列播放器/选集一体、右列信息常驻），1280×720 一屏闭环 */
+/* 详情页：40px 胶囊页头 + 双列工作台（左列播放器/选集一体、右列信息常驻），1280×720 一屏闭环 */
 .detail-page {
   display: flex;
   flex-direction: column;
@@ -1644,48 +1658,13 @@ function goList() {
   z-index: 1;
 }
 
-/* ---------------- 顶部：36px 面包屑式页头（无卡片底） ---------------- */
+/* ---------------- 顶部：与列表页统一的浮动胶囊组（样式来自 vbox-ui-kit） ---------------- */
 
 .detail-head {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-2);
-  height: 32px;
-  min-width: 0;
-}
-
-.back-btn {
   flex-shrink: 0;
 }
 
-/* 顶部标题：纯文字（影视名称在前，站点名在后），不再使用 tag */
-.head-title {
-  min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-  letter-spacing: 0.2px;
-}
-
-.head-sep {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: var(--text-faint);
-}
-
-.head-site {
-  min-width: 0;
-  font-size: 12.5px;
-  color: var(--text-muted);
-}
-
-.head-spacer {
-  flex: 1;
-  min-width: var(--space-2);
-}
-
-/* 演示数据 chip：22px 胶囊，不再抢主内容视觉重量 */
+/* 演示数据 chip：22px 胶囊，放进右侧工具胶囊里不抢主内容视觉重量 */
 .demo-chip {
   display: inline-flex;
   flex-shrink: 0;
@@ -1768,11 +1747,6 @@ function goList() {
   min-height: 0;
 }
 
-/* 解析面板出现时同列并排，始终不换行 */
-.episodes.has-parse {
-  grid-template-columns: minmax(0, 1fr) 260px;
-}
-
 .episodes-main {
   display: flex;
   flex-direction: column;
@@ -1783,16 +1757,11 @@ function goList() {
   overflow: hidden;
 }
 
-.episodes-parse {
-  min-width: 0;
-}
-
-/* 左列宽度有限：集数用 compact 数字格（32px 高，对齐详情栏默认按钮） */
 .episodes-grid {
   min-height: 0;
 }
 
-/* 只有集数网格滚动：顶部标题 / 线路 / 解析器固定不动 */
+/* 只有集数网格滚动：顶部标题 / 线路固定不动 */
 .episode-scroll {
   flex: 1 1 0;
   min-height: 0;
@@ -1804,11 +1773,11 @@ function goList() {
 
 .episodes-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   flex-shrink: 0;
   align-items: center;
   gap: var(--space-2);
-  row-gap: var(--space-2);
+  min-width: 0;
 }
 
 .episodes-spacer {
@@ -1817,12 +1786,14 @@ function goList() {
 }
 
 .episodes-title {
+  flex: none;
   font-size: 14px;
   font-weight: 600;
   color: var(--text);
 }
 
 .episodes-count {
+  flex: none;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -1836,16 +1807,50 @@ function goList() {
   font-size: 13px;
 }
 
-.parse-row {
-  display: flex;
-  flex-wrap: wrap;
+/* ---------------- 右上角解析过程弹层 ---------------- */
+
+.parse-anchor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: var(--space-2);
 }
 
-/* 保留：本页特有的下拉宽度。压高部分改由全局 .vbox-select-compact 提供（见 element-user.scss） */
-.parse-select {
-  width: 150px;
+/* 解析过程弹层：挂在 body 下，压住播放器 UI 浮层（其 z-index 为 32） */
+.parse-popover-host {
+  position: fixed;
+  z-index: 900;
+  transform-origin: top right;
+  will-change: transform, opacity;
+}
+
+.parse-popover-enter-active,
+.parse-popover-leave-active {
+  transition:
+    opacity 0.18s var(--ease),
+    transform 0.18s var(--ease);
+}
+
+.parse-popover-leave-active {
+  pointer-events: none;
+}
+
+.parse-popover-enter-from,
+.parse-popover-leave-to {
+  opacity: 0;
+  transform: translate3d(0, -8px, 0) scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .parse-popover-enter-active,
+  .parse-popover-leave-active {
+    transition: none;
+  }
+}
+
+.parse-toggle.is-open {
+  background: var(--surface-3);
+  color: var(--text-strong);
 }
 
 /* ---------------- 骨架 ---------------- */

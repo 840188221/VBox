@@ -37,7 +37,12 @@ const plugins = usePluginsStore()
 const { openPluginRecord } = usePluginRecordNavigation()
 
 const sourceLabel = computed(() => {
-  if (store.source === 'vod' || store.source === 'live' || store.source === 'cloud') {
+  if (
+    store.source === 'all' ||
+    store.source === 'vod' ||
+    store.source === 'live' ||
+    store.source === 'cloud'
+  ) {
     return builtinSourceLabel(store.source)
   }
   const pluginId = pluginIdFromSourceKey(store.source)
@@ -112,7 +117,12 @@ async function onClearConfirm() {
   try {
     await store.clear(store.source)
     clearOpen.value = false
-    ui.notify(`已清空「${sourceLabel.value}」观看历史`, 'success')
+    ui.notify(
+      store.source === 'all'
+        ? '已清空全部观看历史'
+        : `已清空「${sourceLabel.value}」观看历史`,
+      'success',
+    )
   } catch (e) {
     ui.notify('清空失败：' + api.formatError(e), 'error')
   }
@@ -134,7 +144,7 @@ onMounted(() => {
 
 <template>
   <PageScroll fill>
-    <div class="page page--fill history-page">
+    <div class="vbox-page-content history-page">
     <PageHead class="list-toolbar" wrap>
       <LibrarySourceSelect v-model="store.source" aria-label="历史来源" />
       <StatusTabs
@@ -166,6 +176,7 @@ onMounted(() => {
       </template>
     </PageHead>
 
+    <div class="vbox-page-body">
     <HintBar v-if="isDemo">
       浏览器预览模式：历史记录保存在本地 localStorage，仅为演示数据；桌面端会写入本机 SQLite。
     </HintBar>
@@ -225,7 +236,11 @@ onMounted(() => {
     <ConfirmDialog
       :open="clearOpen"
       :title="`清空${sourceLabel}历史`"
-      :message="`确认清空「${sourceLabel}」的全部历史记录？此操作不可撤销`"
+      :message="
+        store.source === 'all'
+          ? '确认清空全部历史记录？此操作不可撤销'
+          : `确认清空「${sourceLabel}」的全部历史记录？此操作不可撤销`
+      "
       confirm-text="清空"
       cancel-text="取消"
       danger
@@ -233,6 +248,7 @@ onMounted(() => {
       @cancel="clearOpen = false"
       @update:open="clearOpen = $event"
     />
+    </div>
     </div>
   </PageScroll>
 </template>

@@ -10,8 +10,8 @@ import { matchesLibrarySource } from '@/utils/librarySource'
 export const useFavoritesStore = defineStore('favorites', {
   state: () => ({
     items: [] as FavoriteItem[],
-    /** 收藏来源：vod / live / cloud / plugin:<id> */
-    source: 'vod',
+    /** 收藏来源：all / vod / live / cloud / plugin:<id> */
+    source: 'all',
     /** 收藏筛选：全部 / 本周 / 更早（按 createdAt） */
     filter: 'all' as FavoriteFilter,
     loading: false,

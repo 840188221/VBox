@@ -1,5 +1,5 @@
 /**
- * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.7.0）
+ * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.8.0）
  *
  * 用法：把本文件复制到插件工程的 src/vbox-api.d.ts（保持 .d.ts 后缀即可），
  * TypeScript 会自动获得 window.vbox 的类型；不需要 import。
@@ -290,22 +290,47 @@ interface VBoxPosterCardOptions {
 }
 
 interface VBoxUi {
-  /** VBox SDK UI Kit 版本（当前 1.0.0） */
+  /** VBox SDK UI Kit 版本（当前 1.1.0） */
   readonly kitVersion: string
   /**
    * 创建与 VBox 首页一致的海报卡片 DOM（结构使用 SDK 注入的 vbox-ui-kit 样式）。
    * 插件侧组件也可以直接使用公开类名：
-   * .vbox-card / .vbox-panel（--inset）/ .vbox-tag / .vbox-toolbar / .vbox-icon-btn /
-   * .vbox-segmented（--inset / --wrap / is-scrollable）/ .vbox-segmented__viewport /
+   * .vbox-card / .vbox-panel（--inset）/ .vbox-tag / .vbox-toolbar / .vbox-toolbar__sep /
+   * .vbox-icon-btn / .vbox-segmented（--inset / --wrap / is-scrollable）/ .vbox-segmented__viewport /
    * .vbox-segmented__item（is-active / is-muted）/ .vbox-segmented__count（--alert）/
    * .vbox-btn（--primary / --danger / --quiet / --sm / --lg / --circle）/
    * .vbox-icon-btn--soft / .vbox-sr-only / .vbox-input-wrap /
-   * .vbox-notice / .vbox-empty / .vbox-stat-grid / .vbox-page-header /
+   * .vbox-notice / .vbox-empty / .vbox-stat-grid /
+   * .vbox-page-scroll / .vbox-page-scroll--fill / .vbox-page-fixed / .vbox-page-content / .vbox-page-body /
+   * .vbox-page-head（is-sticky / is-wrap，__lead / __tools） /
+   * .vbox-page-header、__back、__back--titled、__back-sep、__title、__name、__sep、__meta、__spacer、__tools /
    * .vbox-search-page / .vbox-search-top / .vbox-search-bar / .vbox-search-history /
-   * .vbox-search-hot / .vbox-search-hot-tag / .vbox-search-results /
+   * .vbox-search-hot / .vbox-search-hot-tags / .vbox-search-hot-tag / .vbox-search-hot-icon /
+   * .vbox-search-hot-rank / .vbox-search-chip / .vbox-search-chip__pick / .vbox-search-chip__remove /
+   * .vbox-search-results / .vbox-search-panel-head / .vbox-search-panel-title / .vbox-search-clear /
+   * .vbox-search-result-head / .vbox-search-result-scroll /
    * .vbox-poster-grid / .vbox-poster-skeleton /
    * .vbox-poster-card、__cover、__img、__fallback、__badge、__actions、__action、
    * __progress、__progress-fill、__meta、__title、__line、__line--desc。
+   *
+   * 搜索页约定：顶部使用 .vbox-page-header（返回胶囊可带标题 + 右侧胶囊搜索框）；
+   * 其下 .vbox-search-top 固定高度，左热搜（主区域）/ 右搜索历史（约 34%）；
+   * 热搜用 .vbox-search-hot-tag + .vbox-search-hot-icon（热度只染小图标，不铺整块底色，
+   * 自然换行，滚动区只露 3 行）；历史 .vbox-search-chip__pick 完整显示关键词不截断。
+   * 局部滚动区统一用 ElScrollbar（避免原生滚动条样式不统一）。
+   *
+   * 视频叠层约定：宿主内嵌播放时插件 iframe 是透明视频洞，覆盖层避免使用
+   * backdrop-filter（滚动/重绘时合成层反复计算会让背景视频闪烁）；如果叠层内有
+   * 横向滚动等局部滚动容器，优先用 transform 平移；如必须原生滚动，给容器加
+   * data-vbox-scroll-ignore，宿主 SDK 会跳过视频「冻结帧降级」。
+   *
+   * 插件运行在无 allow-forms 的沙箱 iframe 中：不要依赖原生 <form> submit，
+   * 搜索/提交按钮直接 @click 调用，Enter 用 @keydown.enter 自行处理。
+   * 所有间距 / 圆角 / 字号优先使用 --space-* / --radius-* / --fs-* token。
+   *
+   * .vbox-page-header 是与收藏等列表页一致的浮动胶囊组：无标题时是 40px 圆形返回胶囊
+   * （直接子元素 .vbox-icon-btn 或 __back）；有标题时用 __back--titled 在返回胶囊内用
+   * __back-sep 竖线分隔并合并标题（__name / __sep / __meta）；右侧工具胶囊为 .vbox-toolbar。
    * 放进 .vbox-toolbar 内的 .vbox-icon-btn 自动变为 32px、--surface-2 底且无投影。
    */
   posterCard(options: VBoxPosterCardOptions): HTMLElement
@@ -593,6 +618,7 @@ type VBoxPlayerControlButton =
   | 'danmaku'
   | 'mini-progress'
   | 'enhance'
+  | 'download'
   | 'quality'
   | 'rate'
   | 'volume'
@@ -622,7 +648,7 @@ interface VBoxPlayerControlsOptions {
   activeQuality?: string
   loop?: boolean
   danmaku?: boolean
-  /** 打开宿主原版弹幕设置弹层（复用 PlayerControls 弹层样式） */
+  /** 兼容保留：控制栏弹幕按钮始终悬停展开宿主原版弹幕设置弹层，点击切换开关 */
   danmakuSettings?: boolean
   danmakuOpacity?: number
   danmakuSpeed?: number
@@ -635,6 +661,8 @@ interface VBoxPlayerControlsOptions {
   /** 弹幕颜色（#RRGGBB / rgb() 等 CSS 颜色） */
   danmakuColor?: string
   miniProgress?: boolean
+  /** 当前集下载状态：downloading 下载/排队中（下载图标播放动画）；paused 已暂停 */
+  downloadState?: 'idle' | 'downloading' | 'paused'
   introSec?: number | null
   outroSec?: number | null
   /** 临时隐藏控制条（例如插件打开自己的抽屉/弹层）；等价于 setHidden() */
@@ -654,6 +682,10 @@ interface VBoxPlayerControlsAction {
     | 'next'
     | 'replay'
     | 'episodes'
+    | 'download-current'
+    | 'download-all'
+    | 'download-pause'
+    | 'download-resume'
     | 'select-episode'
     | 'toggle-loop'
     | 'toggle-danmaku'
@@ -753,6 +785,10 @@ interface VBoxDownloadRequest {
   url: string
   /** 任务展示名（必填） */
   title: string
+  /** 剧名 / 合集目录名；未传时使用 title（插件下载落盘会跳过线路目录层） */
+  seriesTitle?: string
+  /** 集名（文件主干名）；未传时使用 title */
+  episodeTitle?: string
   /** 封面 URL（需在 net 白名单内） */
   cover?: string
   headers?: Record<string, string>
@@ -760,6 +796,8 @@ interface VBoxDownloadRequest {
   userAgent?: string
   /** 按源解密密钥（base64/hex/spade_a）；提供时宿主在下载完成后解密为明文 MP4 */
   decryptKey?: string
+  /** 随视频一起下载的弹幕（可选）；完成后写到视频旁的 `<集名>.danmaku.json`，本地播放自动加载 */
+  danmaku?: VBoxDanmakuItem[]
 }
 
 interface VBoxDownloadProgress {

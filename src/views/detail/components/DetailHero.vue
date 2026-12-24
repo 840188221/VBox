@@ -104,6 +104,19 @@ const actorTop = computed(() => {
 
 const genresText = computed(() => (meta.value?.genres ?? []).join(' / '))
 
+/**
+ * 横滑条（主演 / 剧照）：鼠标滚轮纵向滚动时转成横向滚动；
+ * 已横向滚动（触控板左右滑）或内容未溢出时不拦截，保持页面正常纵向滚动。
+ */
+function onStripWheel(event: WheelEvent) {
+  if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+  const root = event.currentTarget as HTMLElement | null
+  const wrap = root?.querySelector<HTMLElement>('.el-scrollbar__wrap')
+  if (!wrap || wrap.scrollWidth <= wrap.clientWidth + 1) return
+  event.preventDefault()
+  wrap.scrollLeft += event.deltaY
+}
+
 /** 影视信息行（底部收尾）：评分 / 地区 / 类型已在头部展示，这里只补剩余字段 */
 const facts = computed(() => {
   const m = meta.value
@@ -220,7 +233,7 @@ const facts = computed(() => {
         <el-button
           :loading="downloadAllLoading"
           :disabled="downloadDisabled || downloadLoading"
-          aria-label="下载全部选集"
+          aria-label="下载全集"
           @click="emit('download-all')"
         >
           <template #icon>
@@ -228,7 +241,7 @@ const facts = computed(() => {
               name="download-minimalistic"
               :size="14"
             />
-          </template>下载全部
+          </template>下载全集
         </el-button>
       </span>
     </div>
@@ -257,7 +270,7 @@ const facts = computed(() => {
       aria-label="主演"
     >
       <h2 class="col-title">主演</h2>
-      <el-scrollbar class="strip-scroll">
+      <el-scrollbar class="strip-scroll" @wheel="onStripWheel">
         <div class="people-strip">
           <div
             v-for="person in people"
@@ -285,7 +298,7 @@ const facts = computed(() => {
       aria-label="剧照"
     >
       <h2 class="col-title">剧照</h2>
-      <el-scrollbar class="strip-scroll">
+      <el-scrollbar class="strip-scroll" @wheel="onStripWheel">
         <div class="stills-strip">
           <el-image
             v-for="(src, index) in stills"

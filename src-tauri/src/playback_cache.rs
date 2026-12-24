@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 
 /// 设置文件名（位于 app_data_dir 下）
 const FILE_NAME: &str = "playback-cache.json";
@@ -475,6 +475,7 @@ pub fn playback_cache_download(
             headers: Some(manifest.headers.iter().cloned().collect()),
             priority: Some(0),
             decrypt_key: None,
+            danmaku: None,
         })?;
         store.start_worker(app);
         return Ok(task);
@@ -495,6 +496,7 @@ pub fn playback_cache_download(
     let dest_dir = crate::download::episode_dir_for_info(&media_dir, &info);
     let stem = crate::download::episode_stem_for_info(&media_dir, &info);
     let cache_id = id.clone();
+    let app_for_cleanup = app.clone();
     std::thread::Builder::new()
         .name("vbox-cache-offline-export".into())
         .spawn(move || {
@@ -507,7 +509,37 @@ pub fn playback_cache_download(
             match hls.export_cached(&cache_id, &dest_dir, &stem, Some(&control)) {
                 Ok(path) => match store.complete_local_export(&task_id, &path) {
                     Ok(_) => {
-                        crate::logs::push("info", format!("缓存离线导出完成: {}", path.display()))
+                        crate::logs::push("info", format!("缓存离线导出完成: {}", path.display()));
+                        // 导出成功后清理该集播放缓存，避免成品 + 缓存占两份磁盘；
+                        // 若当前正用这份离线缓存播放（本地播放器 / 独立窗口），暂保留。
+                        let in_use = app_for_cleanup
+                            .try_state::<crate::player::PlayerHub>()
+                            .map(|hub| {
+                                let snap = hub.snapshot();
+                                let active = matches!(
+                                    snap.status.as_str(),
+                                    "opening" | "playing" | "paused" | "buffering" | "ended"
+                                );
+                                active && snap.url.contains(&cache_id)
+                            })
+                            .unwrap_or(false);
+                        if in_use {
+                            crate::logs::push(
+                                "info",
+                                format!("缓存导出完成，缓存正在播放中，暂保留：{cache_id}"),
+                            );
+                        } else {
+                            match hls.remove_cached(&cache_id) {
+                                Ok(()) => crate::logs::push(
+                                    "info",
+                                    format!("缓存导出完成，已清理播放缓存：{cache_id}"),
+                                ),
+                                Err(err) => crate::logs::push(
+                                    "info",
+                                    format!("缓存导出完成，保留播放缓存：{err}"),
+                                ),
+                            }
+                        }
                     }
                     Err(err) => {
                         crate::logs::push("warn", format!("缓存离线导出完成但登记失败: {err}"))

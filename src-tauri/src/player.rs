@@ -196,7 +196,8 @@ impl Default for PlayerHub {
 }
 
 impl PlayerHub {
-    fn snapshot(&self) -> PlayerSnapshot {
+    /// 最近一次状态快照（只读；供同进程的缓存清理等逻辑判断是否仍在播放）
+    pub(crate) fn snapshot(&self) -> PlayerSnapshot {
         self.state.lock().map(|s| s.clone()).unwrap_or_default()
     }
 

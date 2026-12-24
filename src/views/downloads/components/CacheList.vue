@@ -1,4 +1,4 @@
-<!-- 下载页「缓存」列表：一集一行，展示播放缓存占用与完整度，支持播放/下载/删除。 -->
+<!-- 下载页「缓存」列表：一集一行，展示播放缓存占用与完整度，支持播放 / 导出为文件 / 删除。 -->
 <script setup lang="ts">
 import { computed } from 'vue'
 import SolarIcon from '@/components/SolarIcon.vue'
@@ -10,17 +10,23 @@ const props = defineProps<{
   loading?: boolean
   /** 当前筛选（非 all 时，空列表提示换成「当前筛选下没有缓存」） */
   filter?: 'all' | 'complete' | 'partial'
+  /** 批量导出完整缓存进行中 */
+  exportingAll?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'play', entry: CachedEpisode): void
-  (e: 'download', entry: CachedEpisode): void
+  (e: 'export', entry: CachedEpisode): void
+  (e: 'export-all'): void
   (e: 'remove', entry: CachedEpisode): void
 }>()
 
-/** 每条的可播放/可下载能力：完整缓存完全离线；不完整则需要原始 source。 */
+/** 每条的可播放/可导出能力：完整缓存完全离线；不完整则需要原始 source。 */
 const canPlay = (entry: CachedEpisode) => entry.complete || entry.hasSource
-const canDownload = (entry: CachedEpisode) => entry.complete || entry.hasSource
+const canExport = (entry: CachedEpisode) => entry.complete || entry.hasSource
+
+/** 可一键导出的完整缓存数量（部分缓存依赖原始地址补流，不纳入批量） */
+const completeCount = computed(() => props.entries.filter((entry) => entry.complete).length)
 
 const titleOf = (entry: CachedEpisode) => {
   if (!entry.name) return '未知缓存'
@@ -42,7 +48,16 @@ const summary = computed(() => {
   <section class="cache-list" aria-label="播放缓存列表">
     <div class="cache-summary">
       <span>{{ summary }}</span>
-      <span class="cache-hint">缓存位于下载目录的 cache/hls，按保留策略自动清理</span>
+      <button
+        type="button"
+        class="cache-export-all"
+        :disabled="exportingAll || completeCount === 0"
+        @click="emit('export-all')"
+      >
+        <SolarIcon name="download-minimalistic" :size="14" />
+        {{ exportingAll ? '正在导出…' : `导出全部完整缓存（${completeCount}）` }}
+      </button>
+      <span class="cache-hint">缓存位于下载目录的 cache/hls，导出成功后自动清理</span>
     </div>
 
     <div v-if="loading && !entries.length" class="cache-empty">正在读取缓存…</div>
@@ -98,13 +113,14 @@ const summary = computed(() => {
         </el-button>
         <el-button
           circle
-          aria-label="从缓存下载"
-          :disabled="!canDownload(entry)"
-          @click="emit('download', entry)"
+          aria-label="导出为文件"
+          title="导出为文件"
+          :disabled="!canExport(entry)"
+          @click="emit('export', entry)"
         >
           <template #icon><SolarIcon name="download" :size="16" /></template>
         </el-button>
-        <el-button circle type="danger" plain aria-label="删除缓存" @click="emit('remove', entry)">
+        <el-button circle type="danger" aria-label="删除缓存" @click="emit('remove', entry)">
           <template #icon><SolarIcon name="trash-bin-minimalistic" :size="16" /></template>
         </el-button>
       </div>
@@ -130,6 +146,33 @@ const summary = computed(() => {
 
 .cache-hint {
   color: var(--text-faint);
+}
+
+.cache-export-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent-weak);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease), opacity 0.16s var(--ease);
+}
+
+.cache-export-all:hover:not(:disabled) {
+  background: var(--accent-weak-hover);
+}
+
+.cache-export-all:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .cache-empty {

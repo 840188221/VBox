@@ -4,7 +4,7 @@
 //! 交给宿主弹幕叠加层（原生播放器与插件 SDK 共用）。缓存目录与在线字幕同根
 //! （`<cache>/danmaku`），便于统一清理。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,12 @@ pub async fn danmaku_fetch(
     let page_url = url.unwrap_or_default();
     let title = title.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || -> Result<Option<Vec<DanmakuPayloadItem>>, String> {
+        // 本地播放：视频旁有随下载保存的 `<集名>.danmaku.json` 时优先直接读取，
+        // 不再拿本地 URL 去匹配 B 站 / 写负缓存。
+        if let Some(media_path) = local_media_path_from_url(&page_url) {
+            return Ok(load_sidecar_danmaku(&media_path));
+        }
+
         let key = cache_key(&page_url, &title);
         let data_path = dir.join(format!("danmaku-{key}.json"));
         let miss_path = dir.join(format!("danmaku-{key}.miss"));
@@ -93,6 +99,37 @@ pub async fn danmaku_fetch(
     .map_err(|err| format!("弹幕任务失败: {err}"))?
 }
 
+/// 下载时随视频一起落盘的弹幕文件路径：`<视频同目录>/<文件主干>.danmaku.json`。
+pub fn sidecar_path_for_media(media_path: &Path) -> Option<PathBuf> {
+    let parent = media_path.parent()?;
+    let stem = media_path.file_stem()?;
+    let mut name = stem.to_os_string();
+    name.push(".danmaku.json");
+    Some(parent.join(name))
+}
+
+/// 读取本地视频旁的弹幕边车文件；不存在 / 为空 / 损坏都按「没有弹幕」处理。
+fn load_sidecar_danmaku(media_path: &Path) -> Option<Vec<DanmakuPayloadItem>> {
+    let sidecar = sidecar_path_for_media(media_path)?;
+    let text = std::fs::read_to_string(&sidecar).ok()?;
+    let items = serde_json::from_str::<Vec<DanmakuPayloadItem>>(&text).ok()?;
+    (!items.is_empty()).then_some(items)
+}
+
+/// 从本地媒体 URL（`http://127.0.0.1:<port>/file/<percent-encoded path>`）还原磁盘路径。
+fn local_media_path_from_url(url: &str) -> Option<PathBuf> {
+    let rest = url
+        .strip_prefix("http://127.0.0.1:")
+        .or_else(|| url.strip_prefix("http://localhost:"))?;
+    let (_, encoded) = rest.split_once("/file/")?;
+    let encoded = encoded.split(['?', '#']).next().unwrap_or(encoded);
+    let decoded = percent_encoding::percent_decode_str(encoded).decode_utf8().ok()?;
+    if decoded.trim().is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(decoded.as_ref()))
+}
+
 /// 缓存文件是否在有效期内（不存在 / 读取失败都视为未命中）。
 fn is_fresh(path: &std::path::Path, ttl: Duration) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
@@ -141,4 +178,20 @@ fn cache_key(url: &str, title: &str) -> String {
         trimmed.hash(&mut hasher);
     }
     format!("{:016x}", hasher.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_media_path_and_sidecar_name() {
+        let url = "http://127.0.0.1:12345/file/E%3A%5CWork%5CVBox%5C%E7%AC%AC1%E9%9B%86.mp4";
+        let path = local_media_path_from_url(url).expect("本地媒体 URL 应还原为路径");
+        assert_eq!(path, PathBuf::from("E:\\Work\\VBox\\第1集.mp4"));
+        let sidecar = sidecar_path_for_media(&path).unwrap();
+        assert_eq!(sidecar, PathBuf::from("E:\\Work\\VBox\\第1集.danmaku.json"));
+        assert!(local_media_path_from_url("http://127.0.0.1:12345/hls/abc/index.m3u8").is_none());
+        assert!(local_media_path_from_url("https://example.com/a.mp4").is_none());
+    }
 }

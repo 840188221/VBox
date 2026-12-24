@@ -4,6 +4,20 @@
    - 所有业务颜色/字体只允许引用这里的 --el-* / --font-* 变量
    ============================================================ */
 * { box-sizing: border-box; transition: all 0.1s; }
+/* 交互元素统一过渡：按钮 / 标签页 / 链接在 hover、切 active 时都有可感知的缓动 */
+button,
+a,
+[role='button'],
+[role='tab'],
+.el-button {
+  transition:
+    background-color .2s var(--ease, ease),
+    color .2s var(--ease, ease),
+    border-color .2s var(--ease, ease),
+    box-shadow .2s var(--ease, ease),
+    opacity .2s var(--ease, ease),
+    transform .2s var(--ease, ease);
+}
 /* 鼠标点击不画焦点框，键盘 Tab 一定画（不要写成全局 outline:none，否则控件全部丢焦点） */
 *:focus:not(:focus-visible) { outline: none; }
 html, body, #app {

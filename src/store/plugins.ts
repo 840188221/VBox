@@ -2,7 +2,16 @@
 // 插件运行时本身不常驻内存；这里只读取清单，真正打开页面时由 plugin 页面创建会话。
 import { defineStore } from 'pinia'
 import * as api from '@/api'
-import type { AppPluginInfo, ExtDevSessionInfo } from '@/types'
+import type { AppPluginInfo, AppPluginRepoOverview, ExtDevSessionInfo } from '@/types'
+
+export interface PluginUpdateEntry {
+  id: string
+  name: string
+  currentVersion: string
+  latestVersion: string
+  source: string
+  icon: string | null
+}
 
 export interface PluginNavEntry {
   /** 打开会话使用的 key：安装插件为插件 ID，开发插件为 dev- 开头 key */
@@ -23,9 +32,34 @@ export const usePluginsStore = defineStore('plugins', {
     installed: [] as AppPluginInfo[],
     dev: [] as ExtDevSessionInfo[],
     loaded: false,
+    repoOverview: null as AppPluginRepoOverview | null,
+    updatesChecking: false,
+    updatesError: '',
   }),
 
   getters: {
+    /** 已安装插件在任意仓库索引中的可用更新（按插件 id 去重） */
+    availableUpdates(state): PluginUpdateEntry[] {
+      const map = new Map<string, PluginUpdateEntry>()
+      for (const repo of state.repoOverview?.repos ?? []) {
+        for (const plugin of repo.plugins) {
+          if (!plugin.updateAvailable || !plugin.latest || !plugin.installedVersion) continue
+          if (map.has(plugin.id)) continue
+          map.set(plugin.id, {
+            id: plugin.id,
+            name: plugin.name,
+            currentVersion: plugin.installedVersion,
+            latestVersion: plugin.latest.version,
+            source: plugin.source,
+            icon: plugin.icon,
+          })
+        }
+      }
+      return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name))
+    },
+    updateCount(): number {
+      return this.availableUpdates.length
+    },
     /** 侧栏入口：仅已启用插件、以及当前登记的开发插件 */
     navItems(state): PluginNavEntry[] {
       const entries: PluginNavEntry[] = []
@@ -83,6 +117,24 @@ export const usePluginsStore = defineStore('plugins', {
         this.dev = devResult.value
       }
       this.loaded = true
+    },
+    setRepoOverview(overview: AppPluginRepoOverview | null) {
+      this.repoOverview = overview
+    },
+    /** 检查插件仓库更新；默认复用本会话已加载的索引，force=true 强制联网刷新 */
+    async checkPluginUpdates(force = false): Promise<PluginUpdateEntry[]> {
+      if (this.updatesChecking) return this.availableUpdates
+      if (!force && this.repoOverview) return this.availableUpdates
+      this.updatesChecking = true
+      this.updatesError = ''
+      try {
+        this.repoOverview = await api.appPluginRepoRefresh()
+      } catch (error) {
+        this.updatesError = api.formatError(error)
+      } finally {
+        this.updatesChecking = false
+      }
+      return this.availableUpdates
     },
   },
 })

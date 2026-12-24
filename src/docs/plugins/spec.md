@@ -1,4 +1,4 @@
-# VBox 应用型插件规范 v1.1（SDK 1.7.0）
+# VBox 应用型插件规范 v1.1（SDK 1.8.0）
 
 > 状态：规范 v1.1；插件管理、运行时、开发者模式与本文列出的能力均已实现（标注「规划」的条目除外）。插件调用能力前仍必须用 `vbox.supports()` 检测并准备降级。VBox 现有的滤镜资源包（`<app_data_dir>/plugins/` 下的 GLSL / lavfi 包）是另一套机制，不受本文影响。
 
@@ -257,7 +257,7 @@ form-action 'none';
 
 - `vbox.app.sdkVersion` 是宿主 SDK 版本；插件清单的 `sdk` 范围必须包含它。
 - `vbox.supports(capability)` 返回宿主是否实现了某能力。它**不**检查权限；调用是否被允许仍以安装时授予的权限为准。
-- 当前 SDK 1.7.0 状态：
+- 当前 SDK 1.8.0 状态：
 
 | 能力 | `supports` 键 | 状态 | 权限 |
 | --- | --- | --- | --- |
@@ -342,7 +342,7 @@ form-action 'none';
 
 ```ts
 vbox.app // { id, name, version, sdkVersion, hostVersion, isDev, windowKind? }
-vbox.supports('player.surface') // boolean；当前宿主 SDK 1.7.0
+vbox.supports('player.surface') // boolean；当前宿主 SDK 1.8.0
 vbox.log.info('loaded', { count })
 ```
 
@@ -559,7 +559,7 @@ if (vbox.supports('player.controls')) {
 - `update(patch)` 只合并传入字段（浅合并，数组/对象整体替换）；`setHidden(true)` 用于插件打开自己的评论抽屉/全集弹层/表单时让出底部交互区域，关闭后恢复。`loading: true`（插件解析片源/加载详情/切集阶段）会保持控制条显示且不自动隐藏；`hovering: true` 手动声明鼠标悬停在插件自绘 UI 上时暂停自动隐藏倒计时。也可以在插件自绘 UI 容器上添加 `data-vbox-controls-hover` 属性，SDK 会自动跟踪指针悬停并通过 `hovering` 通知宿主（与手动值取或）。控制条只有真正进入播放（playing 且有画面、未暂停、未缓冲）后才会在鼠标空闲约 2.8 秒时自动隐藏；加载、切集、暂停、缓冲、播完或悬停时保持可见。切集/切换推荐剧时，插件应先让宿主显示控制条并声明 `loading`，即使此前已自动隐藏也要先显示；开始播放后才重新开始倒计时。
 - 显隐订阅：`vbox.player.controls.onVisibility(listener)` 在控制条整体显隐变化时回调，注册后若宿主已同步过状态会立即回调一次，返回取消监听函数。SDK 同时维护 `<html data-player-controls="visible|hidden">` 与 `<html data-player-fullscreen>`（全屏态）属性，以及旧宿主仍会派发的 `vbox:controls-visible` 窗口事件，供插件的自绘顶栏/信息区/HUD 跟随控制条显隐。
 - 同一时刻每个插件会话只允许挂载一个控制条，重复 `mount()` 返回 `E_BUSY`；`controls.destroy()` 或 iframe 重载/页面卸载会移除控制条并清理会话滤镜。宿主在内嵌原生播放进行中或插件声明 `loading: true` 时挂载/显示控制条，覆盖层播放由宿主自己的播放器页面控件接管。
-- 弹幕设置：`danmakuSettings: true` 时弹幕按钮显示宿主弹幕设置浮层（显示区域、字体 `danmakuFontFamily`：`default` / `sans` / `serif` / `kai` / `round`、粗细 `danmakuFontWeight`：400 细体 / 600 中等 / 800 粗体、颜色 `danmakuColor`、不透明度、速度、字号）；对应变化通过 `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color` 等 action 回传插件。按钮收进「更多操作」后仍保留同一弹幕设置二级浮层。弹幕叠加层按这些配置渲染，并将文本中的 `[笑哭]` 等平台表情码转换为 Emoji（附带 Emoji 字体回退）。
+- 弹幕设置：弹幕按钮默认悬停展开宿主弹幕设置浮层（显示区域、字体 `danmakuFontFamily`：`default` / `sans` / `serif` / `kai` / `round`、粗细 `danmakuFontWeight`：400 细体 / 600 中等 / 800 粗体、颜色 `danmakuColor`、不透明度、速度、字号）；`danmakuSettings` 仅为兼容保留，不再控制浮层显隐；对应变化通过 `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color` 等 action 回传插件。点击弹幕按钮切换总开关；按钮收进「更多操作」后仍保留同一弹幕设置二级浮层。弹幕叠加层按这些配置渲染，并将文本中的 `[笑哭]` 等平台表情码转换为 Emoji（附带 Emoji 字体回退）。
 - 控制条只负责 UI：播放画面仍是 `vbox.player.play(..., { element })` 的内嵌 mpv；`vbox.player.controls` 本身不启动播放。
 
 #### 7.4.6 字幕 / 音轨轨道：`vbox.player.tracks`（`player.tracks`，已实现）
@@ -716,9 +716,11 @@ const off = vbox.theme.onChange((mode) => {
 - 主题：宿主在 iframe 文档上注入设计 token 与基础样式，并在 `<html>` 设置 `data-vbox-theme="light"` 或 `"dark"`；`vbox.theme.tokens` 是当前 token 的快照，`onChange` 在主题切换后触发。插件应只使用 token，不写死颜色（详见第 8 节）。
 - **SDK UI Kit（SDK 1.3.0）**：宿主随 SDK 注入公共样式 `<style id="vbox-ui-kit">`，提供与 VBox 宿主一致的卡片与海报卡片样式（只依赖设计 token，跟随主题与亚克力变化）。样式源与 VBox 前端共用同一份 `src/styles/vbox-ui-kit.css`，原生组件（面板、分段标签、海报卡片等）也直接使用这些类：
   - 布局 / 通用：`.vbox-card`、`.vbox-panel`（`--inset`）、`.vbox-tag`、`.vbox-toolbar`、`.vbox-icon-btn`、`.vbox-segmented`（`--inset` / `--wrap` / `is-scrollable`）+ `.vbox-segmented__viewport` / `.vbox-segmented__item`（`is-active` / `is-muted`）/ `.vbox-segmented__count`（`--alert`）、`.vbox-poster-grid`、`.vbox-poster-skeleton`（配合 BEM 元素 `__cover` / `__line` / `__line--short`）。
-  - 工具条 / 分段筛选 / 圆形按钮：与 VBox 下载页等页面头部同款「卡片底 + `--shadow-1`」胶囊；`.vbox-segmented__item.is-active` 为实心主色胶囊，`.vbox-icon-btn` 为 36px 圆形按钮（hover 升级 `--shadow-2`）；放进 `.vbox-toolbar` 内的 `.vbox-icon-btn` 自动变为 32px、`--surface-2` 底且无投影的紧凑按钮。
+  - 工具条 / 分段筛选 / 圆形按钮：与 VBox 收藏页等列表页头部同款「卡片底 + `--shadow-1`」胶囊；`.vbox-toolbar__sep` 为胶囊内 1px 竖线分隔；`.vbox-segmented__item.is-active` 为实心主色胶囊，`.vbox-icon-btn` 为 36px 圆形按钮（hover 升级 `--shadow-2`）；放进 `.vbox-toolbar` 内的 `.vbox-icon-btn` 自动变为 32px、`--surface-2` 底且无投影的紧凑按钮。
+  - 滚动与吸顶页头：`.vbox-page-scroll`（配 ElScrollbar，`--fill` 撑满一屏；宿主历史/收藏/下载与插件二级页共用同一整页滚动结构）、`.vbox-page-fixed`（固定分割整屏布局：统一 `padding: var(--space-4)` / `gap: var(--space-4)`，顶部导航与下方内容区固定在一屏内，内容区各自内部滚动）、`.vbox-page-content`（滚动页内容壳，统一 `padding: var(--space-4)` / `gap: var(--space-4)`）、`.vbox-page-body`（顶部导航下方主体区，撑满剩余高度）、`.vbox-page-head`（`is-sticky` 吸顶 `top: var(--space-4)` / `z-index: 99`、`is-wrap` 允许换行，配合 `__lead` / `__tools` 左右槽位）。
+  - 顶部操作条：`.vbox-page-header`（浮动胶囊组，无整条卡片底，`min-height: 40px`）：无标题页面使用左上角独立的 40px 圆形返回胶囊（直接子元素 `.vbox-icon-btn` 或 `.vbox-page-header__back`）；有标题页面使用 `.vbox-page-header__back--titled` 把返回箭头、`.vbox-page-header__back-sep` 竖线与标题（`__name` / `__sep` / `__meta`）合并进同一个 40px 胶囊；右侧工具胶囊 `.vbox-toolbar`（或 `.vbox-page-header__tools`，默认靠右；文字动作可用 `.vbox-btn--quiet`，分隔用 `.vbox-toolbar__sep`）。需要把工具胶囊与左侧内容拉开时可在中间放 `.vbox-page-header__spacer`。旧版独立标题胶囊 `.vbox-page-header__title` 保留兼容。与 VBox 点播详情页和插件子页共用同一份样式。
   - 海报卡片：`.vbox-poster-card`（状态 `.is-disabled`），元素 `.vbox-poster-card__cover`、`__img`、`__fallback`、`__badge`（修饰 `--rating`）、`__actions`、`__action`、`__progress`、`__progress-fill`、`__meta`、`__title`、`__line`、`__line--desc`。封面固定 `2:3`，标题 2 行截断，其余信息单行省略；hover/focus 上浮并显示操作按钮。
-  - JS 便捷方法：`vbox.ui.posterCard(options)` 返回一个填充了类名、结构、键盘/点击语义和操作按钮的 `HTMLElement`；`vbox.ui.kitVersion` 为 UI Kit 版本（当前 `1.0.0`）；支持检测使用 `vbox.supports('ui.kit')`。Vue / React 组件可直接按上述类名渲染，也可以用 `posterCard()` 生成节点。
+  - JS 便捷方法：`vbox.ui.posterCard(options)` 返回一个填充了类名、结构、键盘/点击语义和操作按钮的 `HTMLElement`；`vbox.ui.kitVersion` 为 UI Kit 版本（当前 `1.1.0`）；支持检测使用 `vbox.supports('ui.kit')`。Vue / React 组件可直接按上述类名渲染，也可以用 `posterCard()` 生成节点。
 
 ### 7.10 vbox.auth（auth.login 能力）
 
@@ -911,6 +913,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 ### 9.3 更新
 
+- 宿主主窗口启动后会静默检查官方与自定义插件仓库索引（延迟执行、失败静默，不阻塞启动）；发现已安装插件存在兼容的新版本时，侧栏设置入口与对应插件入口显示更新标记，并弹出一次更新提示，用户可跳转「设置 → 插件」确认更新。
 - 同一个 `id`、更高 `version` 的新包视为更新。仓库安装可检查更新；本地导入高版本同样可更新。
 - 更新流程与安装相同：重新校验 → 对比权限和 `net` → 若有新增权限/主机，必须让用户再次确认；没有新增则可以直接替换。
 - 更新后保留该插件的 `vbox.storage` 与 Cookie 容器；插件在更新后的首次启动负责迁移自己的存储结构。
@@ -938,4 +941,4 @@ button, input, select, textarea { font: inherit; color: inherit; }
 - 播放器是单实例单 mpv：现有命令 `player_open` 接收 URL 与请求头，`player_set_rect` 控制覆盖矩形的定位，`player_set_fit` 控制 contain/cover 填充，Windows 用主窗口 HWND 起窗 + 透明 WebView 挖洞露画面，macOS 用子窗口贴合内容视图。`player.embed` 与 `player.surface` 通过插件页里的占位元素矩形驱动同一套定位：SDK 逐帧测量元素并上报 `player.rect`，宿主把 mpv 的裁剪/挖洞放到背景层，保证 iframe 内的 DOM 覆盖层不会被裁掉；`player.surface` 额外提供 fit/setSource/autoPause 状态机，停止表面后恢复 contain。需要小心与页面切换、设置弹层、亚克力窗口、全屏的合成顺序。
 - 网络请求应复用 VBox 既有 Rust HTTP 栈与代理/证书设置；本地媒体代理可扩展现有 `local_server.rs` 的 Range 文件服务，新增按令牌鉴权、按插件隔离的路由，并设置正确的 CSP 源与 CORS 头；严禁让现有仅按路径访问本地文件的代理路由暴露给插件。
 - 现有 `src-tauri/tauri.conf.json` 的 CSP 与 capabilities 需要为插件 iframe、SDK 桥和受控媒体源单独放行；不要为了插件把主窗口的来源限制整体放开。SDK 注入脚本由宿主从可信协议下发，插件不能伪造宿主侧 CSP。
-- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）、带登录态的预览流代理（`media.stream`）、插件会话滤镜（`filters`）、宿主控制条（`player.controls`，含 `onVisibility` / `loading` / `hovering` / `data-vbox-controls-hover`）、弹幕叠加层（`danmaku`）、独立表面（`player.surface`）、轨道（`player.tracks`）、图片批量预取/缓存（`media.prefetch`）、统一文件选择（`files.pick`）、系统时钟（`system.clock`）、统一收藏/历史（`history` / `favorites`，`library` 权限）与独立窗口角色（`app.windowKind`）均已完成；宿主 SDK 版本随能力更新递增（当前 1.7.0）。仓库签名排在后面。
+- 实现顺序：安装/校验与权限 → net/storage/ui/log/theme → 覆盖层播放 → download → 侧栏导航与插件管理页 → 内嵌元素播放（`player.embed`）、登录桥（`auth.login` + 按插件隔离的持久化 Cookie 容器）、同步加密原语（`crypto`）、带登录态的预览流代理（`media.stream`）、插件会话滤镜（`filters`）、宿主控制条（`player.controls`，含 `onVisibility` / `loading` / `hovering` / `data-vbox-controls-hover`）、弹幕叠加层（`danmaku`）、独立表面（`player.surface`）、轨道（`player.tracks`）、图片批量预取/缓存（`media.prefetch`）、统一文件选择（`files.pick`）、系统时钟（`system.clock`）、统一收藏/历史（`history` / `favorites`，`library` 权限）与独立窗口角色（`app.windowKind`）均已完成；宿主 SDK 版本随能力更新递增（当前 1.8.0）。仓库签名排在后面。

@@ -305,7 +305,7 @@ watch(
 
 <template>
   <PageScroll>
-    <div class="page live-page">
+    <div class="vbox-page-content live-page">
     <!-- 演示模式提示 -->
     <div v-if="demoMode" class="live-notice" role="note">
       <span>演示模式：直播分组/频道来自 mock 数据；Tauri 桌面端使用当前订阅的真实 lives 源。</span>

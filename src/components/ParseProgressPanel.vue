@@ -1,6 +1,7 @@
-<!-- 解析进度面板（详情页内联 / 其它场景悬浮）
+<!-- 解析进度面板（详情页右上角图标弹出 / 其它场景悬浮）
      - 数据全部来自 useParseProgress()：state / steps / elapsedMs / errorMessage
-     - 默认 fixed 悬浮在内容区右下角；传 inline 后作为普通卡片嵌进父级 grid（详情页选集右侧 4 列）
+     - 默认 fixed 悬浮在内容区右下角；popover 模式绝对定位在触发图标下方（相对父级定位）；
+       传 inline 后作为普通卡片嵌进父级 grid
      - 只用 styles/tokens.css 的变量，亮/暗主题自动适配
      - 事件只做展示：解析日志追加、自动滚底、最多保留 80 条（组合式函数内裁剪） -->
 <script setup lang="ts">
@@ -15,8 +16,10 @@ import type { ParseRunState, ParseStep } from '@/composables/useParseProgress'
 const props = defineProps<{
   /** 是否显示面板（idle / 已关闭 / 成功后自动收起时为 false） */
   visible: boolean
-  /** 内联模式：不再 fixed 悬浮，而是作为普通块级卡片嵌在页面布局里（详情页选集右侧） */
+  /** 内联模式：不再 fixed 悬浮，而是作为普通块级卡片嵌在页面布局里 */
   inline?: boolean
+  /** 浮层模式：绝对定位在触发元素（父级 position: relative 锚点）下方，右上角图标点击弹出 */
+  popover?: boolean
   /** 运行状态 */
   state: ParseRunState
   /** 剧集名（可空，头部省略号截断） */
@@ -25,6 +28,8 @@ const props = defineProps<{
   steps: ParseStep[]
   /** 计时（毫秒） */
   elapsedMs: number
+  /** 当前宏观步骤：0=解析直链 1=抓包嗅探 2=完成/失败 */
+  stage: 0 | 1 | 2
   /** 失败原因 */
   errorMessage: string
 }>()
@@ -54,6 +59,86 @@ function goPanLogin() {
 
 const isRunning = computed(() => props.state === 'running' || props.state === 'cancelling')
 const isCancelling = computed(() => props.state === 'cancelling')
+
+/* ---------------- 宏观步骤 ---------------- */
+
+type StepVisual = 'waiting' | 'active' | 'done' | 'failed' | 'skipped'
+
+interface MacroStep {
+  key: 0 | 1 | 2
+  label: string
+  hint: string
+}
+
+const MACRO_STEPS: MacroStep[] = [
+  { key: 0, label: '解析直链', hint: '解析器 / 解析接口 / 超级解析' },
+  { key: 1, label: '抓包嗅探', hint: '隐藏 WebView 捕获媒体地址；不需要时显示「跳过」' },
+  { key: 2, label: '完成 / 失败', hint: '拿到播放地址或失败原因' },
+]
+
+const RESOLVE_PHASES = ['prepare', 'parser', 'request', 'super']
+const isTerminal = computed(() => props.state === 'success' || props.state === 'error')
+
+const sniffSteps = computed(() => props.steps.filter((s) => s.phase === 'sniff'))
+const sniffStarted = computed(() => sniffSteps.value.length > 0)
+const sniffOk = computed(() => sniffSteps.value.some((s) => s.status === 'ok'))
+const sniffFailed = computed(() => sniffSteps.value.some((s) => s.status === 'fail'))
+
+/** ① 解析直链：有 ok 即完成；error 且从未进入抓包 → 失败；有事件但未终态 → 进行中 */
+const resolveVisual = computed<StepVisual>(() => {
+  const related = props.steps.filter((s) => RESOLVE_PHASES.includes(s.phase))
+  if (related.some((s) => s.status === 'ok')) return 'done'
+  if (sniffStarted.value || props.state === 'success') return 'done'
+  if (props.state === 'error') return 'failed'
+  if (related.length > 0) return 'active'
+  return isRunning.value ? 'active' : 'waiting'
+})
+
+/** ② 抓包嗅探：未进入抓包就结束 → 跳过 */
+const sniffVisual = computed<StepVisual>(() => {
+  if (sniffFailed.value) return 'failed'
+  if (sniffOk.value) return 'done'
+  if (sniffStarted.value) return props.state === 'error' ? 'failed' : 'active'
+  if (isTerminal.value) return 'skipped'
+  return 'waiting'
+})
+
+/** ③ 完成 / 失败 */
+const doneVisual = computed<StepVisual>(() => {
+  if (props.state === 'success') return 'done'
+  if (props.state === 'error') return 'failed'
+  if (props.stage === 2) return 'active'
+  return 'waiting'
+})
+
+const visuals = computed<StepVisual[]>(() => [
+  resolveVisual.value,
+  sniffVisual.value,
+  doneVisual.value,
+])
+
+function visualText(visual: StepVisual): string {
+  switch (visual) {
+    case 'active':
+      return '进行中'
+    case 'done':
+      return '已完成'
+    case 'failed':
+      return '失败'
+    case 'skipped':
+      return '跳过'
+    default:
+      return '等待'
+  }
+}
+
+const VISUAL_ICONS: Record<StepVisual, SolarIconName> = {
+  waiting: 'minus',
+  skipped: 'minus',
+  active: 'clock-circle',
+  done: 'check-circle',
+  failed: 'close-circle',
+}
 
 /* ---------------- 日志 ---------------- */
 
@@ -147,26 +232,25 @@ function handleCancel() {
   <aside
     v-if="visible"
     class="parse-panel"
-    :class="{ 'is-inline': inline }"
+    :class="{ 'is-inline': inline, 'is-popover': popover }"
     role="status"
     aria-live="polite"
     aria-atomic="false"
     aria-label="解析进度"
   >
-      <!-- 头部：标题 + 剧集名 + 总用时 + 操作（解析中显示取消） -->
+      <!-- 头部：标题 + 剧集名 + 操作 + 总用时（固定右对齐）+ 关闭；按钮出现在时间左侧，避免时间位置跳动 -->
       <header class="panel-head">
         <span class="head-title">解析进度</span>
         <span v-if="title" class="head-ep ellipsis-1" :title="title">{{ title }}</span>
-        <span class="head-time" aria-live="off" :title="`已用时 ${elapsedMs} 毫秒`">{{ timeText }}</span>
 
-        <!-- 操作按钮紧跟解析总用时后面 -->
+        <!-- 解析中：取消 -->
         <div v-if="isRunning" class="panel-actions">
           <el-button size="small" :loading="isCancelling" :disabled="isCancelling" @click="handleCancel">
             {{ isCancelling ? '取消中…' : '取消解析' }}
           </el-button>
         </div>
 
-        <!-- 圆形重试图标：只在解析失败时出现（成功 / 进行中都不显示） -->
+        <!-- 解析失败：圆形重试图标 -->
         <button
           v-if="state === 'error'"
           type="button"
@@ -177,14 +261,40 @@ function handleCancel() {
         >
           <SolarIcon name="refresh" :size="12" />
         </button>
+
+        <span class="head-time" aria-live="off" :title="`已用时 ${elapsedMs} 毫秒`">{{ timeText }}</span>
+
+        <!-- 浮层模式：右上角关闭（点击图标 / 点击外部同样收起） -->
+        <button
+          v-if="popover"
+          type="button"
+          class="head-close"
+          title="收起解析过程"
+          aria-label="收起解析过程"
+          @click="emit('close')"
+        >
+          <SolarIcon name="close" :size="12" />
+        </button>
       </header>
 
+      <!-- 三个宏观步骤 -->
+      <ol class="steps" :aria-label="`当前步骤：${MACRO_STEPS[stage]?.label ?? ''}`">
+        <li
+          v-for="(step, index) in MACRO_STEPS"
+          :key="step.key"
+          class="step"
+          :class="`is-${visuals[index]}`"
+          :title="step.hint"
+        >
+          <span class="step-dot">
+            <SolarIcon :name="VISUAL_ICONS[visuals[index]]" :size="13" />
+          </span>
+          <span class="step-label">{{ step.label }}</span>
+          <span class="step-status">{{ visualText(visuals[index]) }}</span>
+        </li>
+      </ol>
 
       <!-- 解析日志：最多 6 行可见，自动滚到底部；复制按钮 sticky 在可视区右侧（表格 fixed 列手感） -->
-      <div class="log-head">
-        <span>解析日志</span>
-        <span v-if="steps.length" class="log-count">{{ steps.length }} 条</span>
-      </div>
       <el-scrollbar ref="scrollRef" class="log-scroll" max-height="200px">
         <div class="log" role="log">
           <p v-if="!steps.length" class="log-empty">
@@ -262,10 +372,19 @@ function handleCancel() {
   box-shadow: var(--shadow-3);
 }
 
-/* ---------------- 内联模式：和选集并排的普通卡片（详情页） ---------------- */
+/* 浮层外观：宽度加宽到 520；定位由宿主固定容器（挂在 body，避开播放器 UI 浮层）负责 */
+.parse-panel.is-popover {
+  position: relative;
+  inset: auto;
+  width: 680px;
+  max-width: min(680px, calc(100vw - 48px));
+  max-height: min(560px, calc(100vh - 140px));
+}
 
-/* 不再脱离文档流：作为 grid 的第 2 列，宽度由父级 4fr 决定；
-   高度撑满父级这一行（与选集卡片等高），日志区吃掉剩余空间 */
+/* ---------------- 内联模式：作为普通卡片参与父级布局（保留兼容） ---------------- */
+
+/* 不再脱离文档流：宽度由父级 grid 列决定；
+   高度撑满父级这一行，日志区吃掉剩余空间 */
 .parse-panel.is-inline {
   position: static;
   inset: auto;
@@ -316,11 +435,15 @@ function handleCancel() {
 }
 
 .head-time {
-  flex-shrink: 0;
+  flex: none;
+  min-width: 52px;
+  margin-left: auto;
+  margin-right: 2px;
   font-family: var(--font-mono);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--accent);
+  text-align: right;
 }
 
 /* 圆形重试图标（仅失败态）：尺寸与原来的关闭图标一致 20×20，圆形 */
@@ -345,21 +468,136 @@ function handleCancel() {
   background: var(--accent-weak);
 }
 
-/* ---------------- 日志 ---------------- */
-
-.log-head {
+/* 浮层关闭按钮：与重试图标同尺寸同样式 */
+.head-close {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
   color: var(--text-muted);
+  cursor: pointer;
+  transition: var(--transition-color);
 }
 
-.log-count {
-  font-family: var(--font-mono);
+.head-close:hover {
+  color: var(--text-strong);
+  background: var(--surface-2);
+}
+
+/* ---------------- 宏观步骤 ---------------- */
+
+.steps {
+  display: flex;
+  align-items: flex-start;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
+}
+
+/* 相邻步骤之间的连接线：从上一步圆心连到当前圆心 */
+.step + .step::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  right: 50%;
+  left: -50%;
+  height: 1px;
+  background: var(--border);
+}
+
+.step-dot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--text-faint);
+}
+
+.step-label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.step-status {
   font-size: 10.5px;
   color: var(--text-faint);
 }
+
+.step.is-active .step-dot {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
+}
+
+.step.is-active .step-label {
+  color: var(--text);
+}
+
+.step.is-active .step-status {
+  color: var(--accent);
+}
+
+.step.is-done .step-dot {
+  border-color: var(--success);
+  background: var(--success-weak);
+  color: var(--success);
+}
+
+.step.is-done .step-label {
+  color: var(--text-regular);
+}
+
+.step.is-done .step-status {
+  color: var(--success);
+}
+
+.step.is-failed .step-dot {
+  border-color: var(--danger);
+  background: var(--danger-weak);
+  color: var(--danger);
+}
+
+.step.is-failed .step-label {
+  color: var(--text-regular);
+}
+
+.step.is-failed .step-status {
+  color: var(--danger);
+}
+
+/* 跳过 / 等待：统一灰态，明确区别于成功 */
+.step.is-skipped .step-label,
+.step.is-skipped .step-status,
+.step.is-waiting .step-label,
+.step.is-waiting .step-status {
+  color: var(--text-faint);
+}
+
+/* ---------------- 日志 ---------------- */
 
 /* 滚动区容器：滚动交给 el-scrollbar（细滚动条 + 圆角裁剪），日志内容横向可滚 */
 .log-scroll {
@@ -377,8 +615,13 @@ function handleCancel() {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* 日志整体取最宽行宽度（至少铺满可视区），让每一行等宽，
+     右侧固定列在所有行、所有横向滚动位置都贴住可视区右边 */
+  width: max-content;
+  min-width: 100%;
   box-sizing: border-box;
-  padding: var(--space-1) var(--space-2) var(--space-2);
+  /* 右侧不留内边距：时间列 sticky 才能贴住滚动视口右缘，滑到最右也不回缩 */
+  padding: var(--space-1) 0 var(--space-2) var(--space-2);
 }
 
 .log-empty {
@@ -399,8 +642,8 @@ function handleCancel() {
   display: flex;
   align-items: center;
   gap: 6px;
-  /* 内容比面板宽时横向滚动；min-width 保证短行也能铺满 */
-  width: max-content;
+  /* .log 已按最宽日志定宽；每行铺满该宽度，右侧时间列 sticky 才能固定在最右边 */
+  width: 100%;
   min-width: 100%;
   box-sizing: border-box;
   font-size: 11.5px;
@@ -462,7 +705,7 @@ function handleCancel() {
   align-items: center;
   gap: 2px;
   margin-left: auto;
-  padding-left: var(--space-2);
+  padding: 0 var(--space-2);
   /* 底色与日志区一致，盖住从下面横向滚过的文字；阴影提示下方还有内容 */
   background: var(--surface-2);
   box-shadow: -8px 0 10px -6px rgb(0 0 0 / 26%);
@@ -473,11 +716,13 @@ function handleCancel() {
 }
 
 .log-time {
-  flex-shrink: 0;
+  flex: none;
+  min-width: 46px;
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-faint);
+  text-align: right;
   transition: color 0.15s ease;
 }
 

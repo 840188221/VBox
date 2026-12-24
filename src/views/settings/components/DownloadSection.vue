@@ -16,9 +16,7 @@ const ui = useUiStore()
 const changing = ref(false)
 const opening = ref(false)
 const restoring = ref(false)
-const savingAutoSave = ref(false)
 const savingNetwork = ref(false)
-const savingAutoSavePolicy = ref(false)
 
 /* ---------------- 空间管理 ---------------- */
 const storage = ref<DownloadStorageStatus | null>(null)
@@ -122,27 +120,6 @@ async function onOpenDir() {
   }
 }
 
-/** 「播放时自动保存」开关：开启后播放会额外拉一份完整文件到下载目录 */
-async function onAutoSaveChange(value: string | number | boolean) {
-  if (typeof value !== 'boolean' || savingAutoSave.value) return
-  if (api.demoMode) {
-    ui.notify('浏览器预览模式不支持真实下载', 'info')
-    return
-  }
-  savingAutoSave.value = true
-  try {
-    await store.updateAutoSave(value)
-    ui.notify(
-      value ? '已开启：播放时自动保存到下载目录' : '已关闭播放时自动保存',
-      'success',
-    )
-  } catch (e) {
-    ui.notify('设置失败：' + api.formatError(e), 'error')
-  } finally {
-    savingAutoSave.value = false
-  }
-}
-
 /** 并发数 / 限速：保存到后端（对后续任务生效），成功后回填最新设置 */
 async function onNetworkChange(patch: { concurrency?: number; speedLimitKbps?: number }) {
   if (api.demoMode) {
@@ -172,35 +149,6 @@ function onSpeedLimitChange(value: number | undefined) {
   void onNetworkChange({
     speedLimitKbps: Math.max(0, Math.trunc(Number(value) || 0)),
   })
-}
-
-/** 自动保存策略：低优先级 / 单独限速（只影响非 HLS 的自动保存下载任务） */
-async function saveAutoSavePolicy(lowPriority: boolean, autoSaveLimitKbps: number) {
-  if (api.demoMode) {
-    ui.notify('浏览器预览模式不支持真实下载', 'info')
-    return
-  }
-  if (savingAutoSavePolicy.value) return
-  savingAutoSavePolicy.value = true
-  try {
-    store.settings = await api.downloadSetAutoSavePolicy(lowPriority, autoSaveLimitKbps)
-    ui.notify('自动保存策略已保存', 'success')
-  } catch (e) {
-    ui.notify('设置失败：' + api.formatError(e), 'error')
-  } finally {
-    savingAutoSavePolicy.value = false
-  }
-}
-
-function onLowPriorityChange(value: string | number | boolean) {
-  void saveAutoSavePolicy(Boolean(value), store.settings.autoSaveLimitKbps)
-}
-
-function onAutoSaveLimitChange(value: number | undefined) {
-  void saveAutoSavePolicy(
-    store.settings.autoSaveLowPriority,
-    Math.max(0, Math.trunc(Number(value) || 0)),
-  )
 }
 
 /** 刷新空间总览（目录/缓存/.part/已完成 + 磁盘余量） */
@@ -279,7 +227,7 @@ onMounted(() => {
             <p>下载任务与播放缓存共用这个目录；修改后对新任务 / 新播放生效。</p>
             <p>下载文件按「影片名/集名」直接保存在该目录下（不再按站点分文件夹）。</p>
             <p>Windows 默认「文档\VBox」，macOS 默认「~/Documents/VBox」；修改目录不影响已开始的任务。</p>
-            <p>播放时自动保存是全局默认值；播放器控制条上的「边下边播」可对单个影片单独开关。仅对非 HLS 任务生效的选项，HLS 边看边存复用播放缓存，本身只有一份流量。</p>
+            <p>播放 HLS 时看过的分片会自动缓存在「播放缓存」中，可在下方单独设置保留上限/天数或清空。</p>
           </div>
         </el-popover>
       </div>
@@ -369,58 +317,6 @@ onMounted(() => {
             @update:model-value="onSpeedLimitChange"
           />
           <span class="switch-label">KB/s</span>
-        </div>
-      </div>
-
-      <div class="setting-row setting-row--toggle">
-        <div class="setting-row__main">
-          <span class="setting-row__label">自动保存低优先级</span>
-          <p class="setting-row__hint">手动下载进行时自动让路（仅非 HLS 自动保存）</p>
-        </div>
-        <div class="setting-row__control">
-          <el-switch
-            :model-value="store.settings.autoSaveLowPriority"
-            :loading="savingAutoSavePolicy"
-            :disabled="api.demoMode"
-            aria-label="自动保存低优先级"
-            @change="onLowPriorityChange"
-          />
-        </div>
-      </div>
-
-      <div class="setting-row">
-        <div class="setting-row__main">
-          <span class="setting-row__label">自动保存限速</span>
-          <p class="setting-row__hint">0 = 不额外限制，仅对非 HLS 自动保存生效</p>
-        </div>
-        <div class="setting-row__control">
-          <el-input-number
-            :model-value="store.settings.autoSaveLimitKbps"
-            class="vbox-num-132"
-            :min="0"
-            :max="1048576"
-            :step="128"
-            :disabled="api.demoMode || savingAutoSavePolicy"
-            aria-label="自动保存限速 KB/s"
-            @update:model-value="onAutoSaveLimitChange"
-          />
-          <span class="switch-label">KB/s</span>
-        </div>
-      </div>
-
-      <div class="setting-row setting-row--toggle">
-        <div class="setting-row__main">
-          <span class="setting-row__label">播放时自动保存</span>
-          <p class="setting-row__hint">播放时把当前集另存到下载目录；控制条「边下边播」可按单片开关</p>
-        </div>
-        <div class="setting-row__control">
-          <el-switch
-            :model-value="store.settings.autoSave"
-            :loading="savingAutoSave"
-            :disabled="api.demoMode"
-            aria-label="播放时自动保存"
-            @change="onAutoSaveChange"
-          />
         </div>
       </div>
     </div>

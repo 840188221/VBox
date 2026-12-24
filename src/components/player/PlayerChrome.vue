@@ -9,7 +9,19 @@ import PlayerTopBar from '@/components/PlayerTopBar.vue'
 import PlayerControls from '@/components/PlayerControls.vue'
 import DanmakuOverlay from '@/components/DanmakuOverlay.vue'
 import type { CSSProperties } from 'vue'
-import type { DanmakuOverlayItem, Episode, PlayerState, PlayerTrack, PluginInfo } from '@/types'
+import {
+  DEFAULT_DANMAKU_COLOR,
+  DEFAULT_DANMAKU_FONT_FAMILY,
+  DEFAULT_DANMAKU_FONT_WEIGHT,
+} from '@/utils/danmaku'
+import type {
+  DanmakuFontFamily,
+  DanmakuOverlayItem,
+  Episode,
+  PlayerState,
+  PlayerTrack,
+  PluginInfo,
+} from '@/types'
 
 withDefaults(
   defineProps<{
@@ -51,6 +63,13 @@ withDefaults(
     danmaku?: boolean
     danmakuItems?: DanmakuOverlayItem[]
     danmakuEpoch?: number
+    danmakuOpacity?: number
+    danmakuSpeed?: number
+    danmakuFontSize?: number
+    danmakuArea?: 'quarter' | 'half' | 'threeQuarter' | 'full'
+    danmakuFontFamily?: DanmakuFontFamily
+    danmakuFontWeight?: number
+    danmakuColor?: string
     episodes?: Episode[]
     activeEpisode?: number
     subtitleTracks?: PlayerTrack[]
@@ -63,9 +82,6 @@ withDefaults(
     pluginItems?: PluginInfo[]
     introSec?: number | null
     outroSec?: number | null
-    canSave?: boolean
-    saveState?: 'idle' | 'saving' | 'paused' | 'done'
-    autoSave?: boolean
     /** error / opening 时禁用控件 */
     disabled?: boolean
   }>(),
@@ -99,6 +115,13 @@ withDefaults(
     danmaku: false,
     danmakuItems: () => [],
     danmakuEpoch: 0,
+    danmakuOpacity: 0.9,
+    danmakuSpeed: 150,
+    danmakuFontSize: 16,
+    danmakuArea: 'quarter',
+    danmakuFontFamily: DEFAULT_DANMAKU_FONT_FAMILY,
+    danmakuFontWeight: DEFAULT_DANMAKU_FONT_WEIGHT,
+    danmakuColor: DEFAULT_DANMAKU_COLOR,
     episodes: () => [],
     activeEpisode: -1,
     subtitleTracks: () => [],
@@ -110,9 +133,6 @@ withDefaults(
     pluginItems: () => [],
     introSec: null,
     outroSec: null,
-    canSave: false,
-    saveState: 'idle',
-    autoSave: false,
     disabled: false,
   },
 )
@@ -135,11 +155,20 @@ const emit = defineEmits<{
   (e: 'select-episode', index: number): void
   (e: 'toggle-loop'): void
   (e: 'toggle-danmaku'): void
+  (e: 'toggle-subtitle'): void
   (e: 'select-subtitle', id: string): void
   (e: 'load-subtitle'): void
   (e: 'search-online-subtitle'): void
   (e: 'select-audio', id: string): void
   (e: 'enhance', mode: string): void
+  (e: 'toggle-filters'): void
+  (e: 'set-danmaku-opacity', value: number): void
+  (e: 'set-danmaku-speed', value: number): void
+  (e: 'set-danmaku-font-size', value: number): void
+  (e: 'set-danmaku-area', value: 'quarter' | 'half' | 'threeQuarter' | 'full'): void
+  (e: 'set-danmaku-font-family', value: DanmakuFontFamily): void
+  (e: 'set-danmaku-font-weight', value: number): void
+  (e: 'set-danmaku-color', value: string): void
   (e: 'select-plugin-preset', id: string, preset: string): void
   (e: 'toggle-plugin', id: string, enabled: boolean): void
   (e: 'rate', value: number): void
@@ -150,8 +179,8 @@ const emit = defineEmits<{
   (e: 'set-outro'): void
   (e: 'clear-intro'): void
   (e: 'clear-outro'): void
-  (e: 'save-episode'): void
-  (e: 'toggle-auto-save'): void
+  (e: 'download-current'): void
+  (e: 'download-all'): void
   (e: 'panel-toggle', open: boolean): void
 }>()
 </script>
@@ -265,8 +294,13 @@ const emit = defineEmits<{
         :playing="state.status === 'playing' && !state.paused"
         :enabled="danmaku && danmakuItems.length > 0"
         :epoch="danmakuEpoch"
-        :speed="150"
-        :font-size="18"
+        :speed="danmakuSpeed"
+        :font-size="danmakuFontSize"
+        :opacity="danmakuOpacity"
+        :area="danmakuArea"
+        :font-family="danmakuFontFamily"
+        :font-weight="danmakuFontWeight"
+        :color="danmakuColor"
         :rate="state.rate"
       />
 
@@ -301,6 +335,13 @@ const emit = defineEmits<{
         :disabled="disabled"
         :loop="loop"
         :danmaku="danmaku"
+        :danmaku-opacity="danmakuOpacity"
+        :danmaku-speed="danmakuSpeed"
+        :danmaku-font-size="danmakuFontSize"
+        :danmaku-area="danmakuArea"
+        :danmaku-font-family="danmakuFontFamily"
+        :danmaku-font-weight="danmakuFontWeight"
+        :danmaku-color="danmakuColor"
         :episodes="episodes"
         :active-episode="activeEpisode"
         :subtitle-tracks="subtitleTracks"
@@ -311,9 +352,6 @@ const emit = defineEmits<{
         :plugin-items="pluginItems"
         :intro-sec="introSec"
         :outro-sec="outroSec"
-        :can-save="canSave"
-        :save-state="saveState"
-        :auto-save="autoSave"
         @toggle="emit('toggle')"
         @seek="(sec: number) => emit('seek', sec)"
         @volume="(value: number) => emit('volume', value)"
@@ -324,11 +362,23 @@ const emit = defineEmits<{
         @select-episode="(index: number) => emit('select-episode', index)"
         @toggle-loop="emit('toggle-loop')"
         @toggle-danmaku="emit('toggle-danmaku')"
+        @set-danmaku-opacity="(value: number) => emit('set-danmaku-opacity', value)"
+        @set-danmaku-speed="(value: number) => emit('set-danmaku-speed', value)"
+        @set-danmaku-font-size="(value: number) => emit('set-danmaku-font-size', value)"
+        @set-danmaku-area="
+          (value: 'quarter' | 'half' | 'threeQuarter' | 'full') =>
+            emit('set-danmaku-area', value)
+        "
+        @set-danmaku-font-family="(value: DanmakuFontFamily) => emit('set-danmaku-font-family', value)"
+        @set-danmaku-font-weight="(value: number) => emit('set-danmaku-font-weight', value)"
+        @set-danmaku-color="(value: string) => emit('set-danmaku-color', value)"
+        @toggle-subtitle="emit('toggle-subtitle')"
         @select-subtitle="(id: string) => emit('select-subtitle', id)"
         @load-subtitle="emit('load-subtitle')"
         @search-online-subtitle="emit('search-online-subtitle')"
         @select-audio="(id: string) => emit('select-audio', id)"
         @enhance="(mode: string) => emit('enhance', mode)"
+        @toggle-filters="emit('toggle-filters')"
         @toggle-plugin="(id: string, enabled: boolean) => emit('toggle-plugin', id, enabled)"
         @select-plugin-preset="(id: string, preset: string) => emit('select-plugin-preset', id, preset)"
         @rate="(value: number) => emit('rate', value)"
@@ -340,8 +390,8 @@ const emit = defineEmits<{
         @set-outro="emit('set-outro')"
         @clear-intro="emit('clear-intro')"
         @clear-outro="emit('clear-outro')"
-        @save-episode="emit('save-episode')"
-        @toggle-auto-save="emit('toggle-auto-save')"
+        @download-current="emit('download-current')"
+        @download-all="emit('download-all')"
         @panel-toggle="(open: boolean) => emit('panel-toggle', open)"
       />
     </div>

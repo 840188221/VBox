@@ -1,6 +1,6 @@
 # VBox 插件开发手册
 
-本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.7.0）。
+本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.8.0）。
 
 > 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed` / `player.surface`）、宿主控制条（`player.controls`）、字幕/音轨轨道（`player.tracks`）、弹幕（`danmaku`）、统一文件选择（`files.pick`）、图片批量预取（`media.prefetch`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）、收藏与历史（`history` / `favorites`）、系统时钟（`system.clock`）、SDK UI Kit（`ui.kit`）与开发者模式均已实现。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
 
@@ -246,8 +246,8 @@ grid.appendChild(
 )
 ```
 
-- 公开类名：`vbox-card`、`vbox-panel`（`--inset`）、`vbox-tag`、`vbox-toolbar`、`vbox-icon-btn`、`vbox-segmented`（`--inset` / `--wrap` / `.is-scrollable`，配合 `vbox-segmented__viewport`、`vbox-segmented__item` / `.is-active` / `.is-muted`、`vbox-segmented__count` / `--alert`）、`vbox-poster-grid`、`vbox-poster-card` 及其 BEM 元素（`__cover` / `__img` / `__fallback` / `__badge` / `__actions` / `__action` / `__progress` / `__progress-fill` / `__meta` / `__title` / `__line` / `__line--desc`）、`vbox-poster-skeleton`（`__cover` / `__line` / `__line--short`）、`vbox-skeleton`。样式完全由 token 驱动，自动适配亮/暗主题；`.vbox-toolbar` 内的 `.vbox-icon-btn` 自动使用 32px 紧凑样式。
-- `vbox.ui.kitVersion` 返回 UI Kit 版本（当前 `1.0.0`）；`vbox.supports('ui.kit')` 用于检测宿主是否支持。
+- 公开类名：`vbox-card`、`vbox-panel`（`--inset`）、`vbox-tag`、`vbox-toolbar`（`__sep` 为胶囊内竖线分隔）、`vbox-icon-btn`、`vbox-segmented`（`--inset` / `--wrap` / `.is-scrollable`，配合 `vbox-segmented__viewport`、`vbox-segmented__item` / `.is-active` / `.is-muted`、`vbox-segmented__count` / `--alert`）、`vbox-page-scroll`（`--fill`）、`vbox-page-fixed`（固定分割整屏：统一 `padding: var(--space-4)` / `gap: var(--space-4)`，搭配 `vbox-page-scroll` 时禁用外层滚动，顶部导航与下方内容区固定在一屏内）、`vbox-page-content`（滚动页内容壳，同 `padding` / `gap`）、`vbox-page-body`（顶部导航下方主体区，撑满剩余高度）、`vbox-page-head`（`is-sticky` / `is-wrap`，配合 `__lead` / `__tools`）、`vbox-page-header`（`__back` / `__back--titled` / `__back-sep` / `__title` / `__name` / `__sep` / `__meta` / `__spacer` / `__tools`，与 VBox 点播详情页一致的浮动胶囊顶部：无标题为 40px 圆形返回胶囊，有标题时用 `__back--titled` 把返回箭头、`__back-sep` 竖线与标题合并进同一胶囊，右侧为工具胶囊）、`vbox-poster-grid`、`vbox-poster-card` 及其 BEM 元素（`__cover` / `__img` / `__fallback` / `__badge` / `__actions` / `__action` / `__progress` / `__progress-fill` / `__meta` / `__title` / `__line` / `__line--desc`）、`vbox-poster-skeleton`（`__cover` / `__line` / `__line--short`）、`vbox-skeleton`。样式完全由 token 驱动，自动适配亮/暗主题；`.vbox-toolbar` 内的 `.vbox-icon-btn` 自动使用 32px 紧凑样式。
+- `vbox.ui.kitVersion` 返回 UI Kit 版本（当前 `1.1.0`）；`vbox.supports('ui.kit')` 用于检测宿主是否支持。
 
 ## 4. 开发期预览与 mock
 
@@ -263,7 +263,7 @@ export function installDevMock() {
       id: 'com.example.douyin',
       name: '抖音',
       version: '1.0.0',
-      sdkVersion: '1.7.0',
+      sdkVersion: '1.8.0',
       hostVersion: '0.0.0-dev',
       isDev: true,
       windowKind: 'main',
@@ -550,7 +550,7 @@ if (vbox.supports('player.controls')) {
 
 - 播放/暂停、进度拖拽、音量/静音、倍速、全屏和 `enhance` 会话滤镜浮层由宿主直接执行；`episodes` 驱动选集浮层，`qualities` 驱动分辨率浮层（`activeQuality` 为选中项 id）。
 - `episodesExternal: true` 时「选集」按钮不打开宿主内置选集浮层，点击改为向插件派发 `episodes` action；插件可借此打开自绘选集弹窗（旧宿主会忽略该字段并保留内置浮层作为降级）。
-- `danmakuSettings: true` 时弹幕按钮会显示宿主弹幕设置浮层：显示区域、字体（`danmakuFontFamily`：默认/黑体/宋体/楷体/圆体）、粗细（`danmakuFontWeight`：细体/中等/粗体）、颜色（`danmakuColor`）、不透明度、滚动速度、字号；收听 `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color` 等 action 并回写 `update()`。弹幕按钮收进「更多操作」后仍保留同一弹幕设置二级浮层。
+- 弹幕按钮默认悬停展开宿主弹幕设置浮层（显示区域、字体 `danmakuFontFamily`：默认/黑体/宋体/楷体/圆体、粗细 `danmakuFontWeight`：细体/中等/粗体、颜色 `danmakuColor`、不透明度、滚动速度、字号），点击按钮切换开关；`danmakuSettings: true` 仅为兼容保留。监听 `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color` 等 action 并回写 `update()`。弹幕按钮收进「更多操作」后仍保留同一弹幕设置二级浮层。
 - 控制条自动隐藏规则：只有真正进入播放（`playing` 且有画面、未暂停、未缓冲）后，鼠标空闲约 2.8 秒才自动隐藏；加载、切集、暂停、缓冲、播完时保持可见。切集/切推荐时先通过 `controls.update({ loading: true })`（以及 `activeEpisode`/`episodes` 变化）让宿主立即显示控制条，开始播放后再关闭 `loading` 交给宿主倒计时。
 - 控制条显隐与悬停：
   - 插件不要自己实现一套与宿主不同步的显隐计时器；用 `vbox.player.controls.onVisibility(listener)` 订阅整体显隐（SDK 也维护 `<html data-player-controls="visible|hidden">` 和全屏属性 `data-player-fullscreen`；旧宿主可退回 `window.addEventListener('vbox:controls-visible', ...)`）。
