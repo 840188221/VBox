@@ -292,11 +292,9 @@ jobs:
           set -euo pipefail
           prev_tag="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
           if [ -n "$prev_tag" ]; then
-            commits="$(git log --no-merges --pretty=format:'- %s' "${prev_tag}..HEAD" | head -n 40 || true)"
-            compare=""
+            node scripts/release-notes.mjs --from "$prev_tag" --to HEAD > update-notes.txt
           else
-            commits="$(git log --no-merges --pretty=format:'- %s' -n 40 | head -n 40 || true)"
-            compare=""
+            node scripts/release-notes.mjs --count 40 --to HEAD > update-notes.txt
           fi
           {
             echo "## VBox ${TAG}"
@@ -314,13 +312,7 @@ jobs:
             echo ""
             echo "### 更新内容"
             echo ""
-            if [ -n "$NOTES" ]; then
-              printf '%s\n' "$NOTES"
-            elif [ -n "$commits" ]; then
-              printf '%s\n' "$commits"
-            else
-              echo "- 常规构建"
-            fi
+            cat update-notes.txt
             echo ""
             echo "### 安装说明"
             echo ""
@@ -341,8 +333,7 @@ jobs:
       - name: Generate updater manifest (latest.json)
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
-          UPDATE_NOTES: ${{ inputs.notes }}
-        run: node scripts/latest-json.mjs --dist dist --out dist/latest.json
+        run: UPDATE_NOTES="$(cat update-notes.txt)" node scripts/latest-json.mjs --dist dist --out dist/latest.json
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
