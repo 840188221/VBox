@@ -4,7 +4,7 @@
 
 **规范的效力顺序**：`spec.md`（行为契约）＞ `vbox-api.d.ts`（类型）＞ `manual.md`（实操）＞ 本文。任何文档与类型冲突时，以 `spec.md` 为准，并在插件仓库的 issue 里报告文档差异；不要自行猜测新接口。
 
-> 状态（SDK 1.7.0）：插件管理、运行时、内嵌元素播放（`player.embed`）、独立表面（`player.surface`）、字幕/音轨轨道（`player.tracks`）、宿主播放器控制条（`player.controls`，含 `loading` / `hovering` / `onVisibility` / `data-vbox-controls-hover`）、弹幕叠加层（`danmaku`）、图片批量预取与缓存（`media.prefetch`）、统一本地文件选择与本地字幕选择（`files.pick` + `player.tracks`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）、收藏与历史（`history` / `favorites`，需 `library` 权限）、系统时钟（`system.clock`）、SDK UI Kit 公共样式 / `vbox.ui.posterCard()`（`ui.kit`）、独立窗口角色（`vbox.app.windowKind`）与开发者模式均已实现。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发者模式可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `VBox-plugins` 仓库的 `plugins/vbox-hello/`（演示常用公开能力与降级；个别新能力以本文档和 `vbox-api.d.ts` 为准）。
+> 状态（SDK 1.8.0）：插件管理、运行时、内嵌元素播放（`player.embed`）、独立表面（`player.surface`）、字幕/音轨轨道（`player.tracks`）、宿主播放器控制条（`player.controls`，含 `loading` / `hovering` / `onVisibility` / `data-vbox-controls-hover`）、弹幕叠加层（`danmaku`）、图片批量预取与缓存（`media.prefetch`）、统一本地文件选择与本地字幕选择（`files.pick` + `player.tracks`）、同步加密原语（`crypto`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）、收藏与历史（`history` / `favorites`，需 `library` 权限）、系统时钟（`system.clock`）、SDK UI Kit 公共样式 / `vbox.ui.posterCard()`（`ui.kit`）、独立窗口角色（`vbox.app.windowKind`）与开发者模式均已实现。调用任何能力前仍应先用 `vbox.supports()` 检测，并为不支持的情况准备降级。开发者模式可在「设置 → 插件 → 开发者模式」中登记本地目录（重启后保留），填写 Vite dev server 地址后可直接带 HMR 调试、无需反复 build；清单变更会自动刷新重载。完整示例见 `VBox-plugins` 仓库的 `plugins/vbox-hello/`（演示常用公开能力与降级；个别新能力以本文档和 `vbox-api.d.ts` 为准）。
 
 ## 1. 给 AI 的固定输入
 

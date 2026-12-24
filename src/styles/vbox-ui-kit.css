@@ -12,9 +12,122 @@
 .vbox-tag-button,
 .vbox-stat,
 .vbox-page-header,
+.vbox-page-scroll,
+.vbox-page-fixed,
+.vbox-page-content,
+.vbox-page-body,
+.vbox-page-head,
 .vbox-poster-card,
 .vbox-poster-skeleton {
   box-sizing: border-box;
+}
+
+/* 页面级滚动容器：宿主列表页与插件二级页共用；整页滚动、页头在滚动区内吸顶 */
+.vbox-page-scroll {
+  height: 100%;
+  min-height: 0;
+}
+
+.vbox-page-scroll .el-scrollbar__view {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.vbox-page-scroll .el-scrollbar__thumb {
+  background-color: color-mix(in srgb, var(--el-color-primary) 35%, transparent);
+  opacity: 1;
+}
+
+.vbox-page-scroll .el-scrollbar__thumb:hover {
+  background-color: color-mix(in srgb, var(--el-color-primary) 62%, transparent);
+}
+
+/* 给百分比 min-height 一个确定的包含块高度，页面才能真的撑满一屏 */
+.vbox-page-scroll--fill .el-scrollbar__view {
+  height: 100%;
+}
+
+/* 整页滚动页面的内容壳：与固定页的 padding/gap 同规格；页头 sticky 在其中吸顶 */
+.vbox-page-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+  padding: var(--space-4);
+}
+
+/* 页面主体区：位于顶部导航下方，撑满剩余高度；固定页不滚动，滚动页随内容自然增高 */
+.vbox-page-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vbox-page-fixed > .vbox-page-body {
+  overflow: hidden;
+}
+
+/* 固定分割整屏布局（搜索页等）：页面不滚动，内部区域各自滚动；配合 .vbox-page-scroll 时禁用整页滚动 */
+.vbox-page-fixed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  height: 100%;
+  min-height: 0;
+  padding: var(--space-4);
+  overflow: hidden;
+}
+
+.vbox-page-fixed .vbox-page-scroll > .el-scrollbar__wrap {
+  overflow: hidden;
+}
+
+.vbox-page-fixed .vbox-page-scroll > .el-scrollbar__view {
+  height: 100%;
+  min-height: 0;
+}
+
+/* 吸顶页头骨架：左侧筛选/标题区 + 右侧工具区，滚动时吸附在内容区顶部 var(--space-4) */
+.vbox-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vbox-page-head.is-sticky {
+  position: sticky;
+  top: var(--space-4);
+  z-index: 99;
+}
+
+.vbox-page-head.is-wrap {
+  flex-wrap: wrap;
+}
+
+.vbox-page-head__lead {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vbox-page-head__tools {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .vbox-card {
@@ -58,28 +171,131 @@
   box-shadow: none;
 }
 
-/* 与 VBox 点播二级页一致的 32px 面包屑式页头（无卡片底） */
+/* 页面顶部操作条（点播详情 / 插件子页共用）：
+   与收藏 / 历史等列表页同款浮动胶囊组（无整条卡片底）——
+   左上角是独立的 40px 圆形返回胶囊，左侧信息 / 筛选是独立胶囊，
+   右侧动作收进一个工具胶囊。 */
 .vbox-page-header {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  height: 32px;
+  min-height: 40px;
   color: var(--text);
 }
 
-.vbox-page-header__title {
-  flex: 1 1 auto;
+/* 返回：独立的 40px 圆形胶囊按钮（卡片底 + 阴影，无描边）。
+   兼容旧插件结构：直接放在 .vbox-page-header 下的 .vbox-icon-btn 同样按此样式。 */
+.vbox-page-header > .vbox-icon-btn,
+.vbox-page-header .vbox-page-header__back {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  background: var(--surface-card);
+  color: var(--text-regular);
+  box-shadow: var(--shadow-1);
+}
+
+.vbox-page-header > .vbox-icon-btn:hover,
+.vbox-page-header .vbox-page-header__back:hover {
+  background: var(--surface-2);
+  color: var(--text-strong);
+  box-shadow: var(--shadow-2);
+}
+
+.vbox-page-header > .vbox-icon-btn:disabled,
+.vbox-page-header .vbox-page-header__back:disabled {
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+}
+
+/* 带标题的返回胶囊：有标题时把标题并入 40px 返回胶囊，中间用竖线分隔；
+   无标题的页面继续使用上方独立的 40px 圆形返回胶囊。 */
+.vbox-page-header .vbox-page-header__back--titled {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  width: auto;
   min-width: 0;
+  max-width: 100%;
+  padding: 0 var(--space-4) 0 12px;
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.vbox-page-header__back-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  background: var(--edge, var(--border-light));
+}
+
+/* 独立标题胶囊（旧结构/兼容保留）：片名 + 站点名（或插件子页标题），宽度随内容收缩 */
+.vbox-page-header__title {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 40px;
+  padding: 0 var(--space-4);
   margin: 0;
   overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
   color: var(--text);
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1;
   letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.vbox-page-header__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.vbox-page-header__sep {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.vbox-page-header__meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vbox-page-header__spacer {
+  flex: 1 1 auto;
+  min-width: var(--space-1);
+}
+
+/* 右侧工具胶囊默认靠右（旧插件结构没有 spacer 时也能保持右对齐） */
+.vbox-page-header > .vbox-toolbar,
+.vbox-page-header > .vbox-page-header__tools {
+  flex: none;
+  margin-left: auto;
 }
 
 .vbox-sr-only {
@@ -544,6 +760,15 @@
   box-shadow: var(--shadow-1);
 }
 
+/* 工具胶囊内的竖线分隔（信息型工具条：文字 / 按钮 / 圆形动作之间） */
+.vbox-toolbar__sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--edge, var(--border-light));
+}
+
 .vbox-segmented--inset {
   background: var(--surface-inset);
   box-shadow: none;
@@ -610,12 +835,17 @@
   transition:
     background-color 0.16s var(--ease, ease),
     color 0.16s var(--ease, ease),
-    box-shadow 0.16s var(--ease, ease);
+    box-shadow 0.16s var(--ease, ease),
+    transform 0.16s var(--ease, ease);
 }
 
 .vbox-segmented__item:hover {
   background: var(--fill-1, var(--surface-2));
   color: var(--text);
+}
+
+.vbox-segmented__item:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .vbox-segmented__item:focus-visible {
@@ -1061,11 +1291,13 @@
   color: var(--text);
 }
 
+/* 搜索页通用布局：官方热搜在左（占主区域）、搜索历史在右（34%），顶部固定高度。
+   热搜标签不使用整块底色，热度由小火焰图标着色表达；局部滚动建议交给 ElScrollbar。 */
 .vbox-search-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 34%);
   gap: var(--space-4);
-  height: 208px;
+  height: 158px;
   min-height: 0;
 }
 
@@ -1164,8 +1396,9 @@
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  height: 26px;
   max-width: 100%;
+  height: auto;
+  min-height: 26px;
   padding: 0 3px 0 0;
   border: 1px solid var(--border-light);
   border-radius: var(--radius-pill);
@@ -1175,23 +1408,29 @@
   line-height: 1;
 }
 
+/* 历史关键词完整展示：不截断，超长时在标签内换行 */
 .vbox-search-chip__pick {
   display: inline-flex;
   align-items: center;
-  max-width: 160px;
-  height: 24px;
-  padding: 0 4px 0 10px;
-  overflow: hidden;
+  max-width: none;
+  height: auto;
+  min-height: 24px;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  overflow: visible;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  text-align: left;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
 .vbox-search-chip__remove {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1231,27 +1470,32 @@
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
   min-height: 0;
   overflow: auto;
 }
 
+/* 热搜词：透明底自然流式排列；热度只染小图标，不铺整块背景条 */
 .vbox-search-hot-tag {
   --vbox-search-heat: var(--accent);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
+  width: auto;
   max-width: 100%;
-  height: 32px;
-  padding: 0 13px;
+  height: 30px;
+  min-width: 0;
+  padding: 0 var(--space-1);
   overflow: hidden;
   border: 0;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--vbox-search-heat) 16%, var(--surface-card));
-  color: color-mix(in srgb, var(--vbox-search-heat) 82%, var(--text));
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-regular);
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
+  text-align: left;
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
@@ -1261,34 +1505,34 @@
 }
 
 .vbox-search-hot-tag.is-top {
-  background: color-mix(in srgb, var(--vbox-search-heat) 30%, var(--surface-card));
+  background: transparent;
   color: var(--text);
   font-weight: 600;
 }
 
-.vbox-search-hot-tag.is-top .vbox-search-hot-rank {
-  color: color-mix(in srgb, var(--vbox-search-heat) 70%, var(--text));
-}
-
-.vbox-search-hot-tag:hover {
-  background: color-mix(in srgb, var(--vbox-search-heat) 26%, var(--surface-card));
-  color: color-mix(in srgb, var(--vbox-search-heat) 92%, var(--text));
-}
-
+.vbox-search-hot-tag:hover,
 .vbox-search-hot-tag.is-top:hover {
-  background: color-mix(in srgb, var(--vbox-search-heat) 40%, var(--surface-card));
+  background: var(--surface-2);
   color: var(--text);
 }
 
 .vbox-search-hot-tag:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vbox-search-heat) 45%, var(--surface-card));
+  box-shadow: var(--ring);
+}
+
+.vbox-search-hot-icon {
+  flex: none;
+  color: var(--vbox-search-heat);
 }
 
 .vbox-search-hot-rank {
-  font-weight: 700;
+  flex: none;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  opacity: 0.85;
+  opacity: 0.72;
 }
 
 .vbox-search-results {

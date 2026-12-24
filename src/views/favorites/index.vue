@@ -80,7 +80,7 @@ onMounted(() => {
 
 <template>
   <PageScroll fill>
-    <div class="page page--fill favorites-page">
+    <div class="vbox-page-content favorites-page">
     <PageHead class="list-toolbar" wrap>
       <LibrarySourceSelect v-model="store.source" aria-label="收藏来源" />
       <StatusTabs
@@ -107,6 +107,7 @@ onMounted(() => {
       </template>
     </PageHead>
 
+    <div class="vbox-page-body">
     <HintBar v-if="isDemo">
       浏览器预览模式：收藏保存在本地 localStorage，仅为演示数据；桌面端会写入本机 SQLite。
     </HintBar>
@@ -163,6 +164,7 @@ onMounted(() => {
         @open="onOpen"
         @remove="onRemove"
       />
+    </div>
     </div>
     </div>
   </PageScroll>

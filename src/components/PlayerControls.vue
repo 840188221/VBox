@@ -1,7 +1,7 @@
 <!-- 播放器控制条（受控组件）：悬浮在视频底部，跟随鼠标移入显隐（显隐逻辑由 PlayerPane 统一控制）
      - 第一行：可拖拽进度条（约占 90%）+ 右侧总时长；进度点上方浮动当前时间
      - 第二行：左「上一集 / 播放·暂停 / 下一集 / 重播 / 循环 / 选集 / 片头 / 片尾」
-              右「下载与保存（保存本集 + 本片边下边播） / 弹幕 / 字幕 / 音轨 / 画质（Anime4K 超分） / 倍速 / 音量 / 小窗播放 / 全屏」
+              右「下载（hover 展开：下载本集 / 下载全部） / 弹幕 / 字幕 / 音轨 / 画质（Anime4K 超分） / 倍速 / 音量 / 小窗播放 / 全屏」
      - 只负责展示与 emit；播放命令、状态、持久化都在 PlayerPane / usePlayer 内 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -57,7 +57,7 @@ const props = withDefaults(
     loop?: boolean
     /** 弹幕开关状态 */
     danmaku?: boolean
-    /** 点击弹幕按钮打开宿主原版弹幕设置弹层 */
+    /** 兼容保留：弹幕按钮现在始终悬停展开宿主原版弹幕设置弹层，点击切换开关 */
     danmakuSettings?: boolean
     danmakuOpacity?: number
     danmakuSpeed?: number
@@ -90,12 +90,8 @@ const props = withDefaults(
     introSec?: number | null
     /** 已设置的片尾位置（秒）；null/undefined = 未设置 */
     outroSec?: number | null
-    /** 当前是否为 HLS 代理会话（可「保存本集」） */
-    canSave?: boolean
-    /** 保存状态：idle / saving / paused / done */
-    saveState?: 'idle' | 'saving' | 'paused' | 'done'
-    /** 单片「边下边播」开关状态（详情页算好：本片覆盖优先，否则跟随全局设置） */
-    autoSave?: boolean
+    /** 当前集下载状态：downloading 下载/排队中（图标播放动画）；paused 已暂停 */
+    downloadState?: 'idle' | 'downloading' | 'paused'
   }>(),
   {
     buttons: undefined,
@@ -131,9 +127,7 @@ const props = withDefaults(
     pluginItems: () => [],
     introSec: null,
     outroSec: null,
-    canSave: false,
-    saveState: 'idle',
-    autoSave: false,
+    downloadState: 'idle',
   },
 )
 
@@ -159,11 +153,13 @@ const emit = defineEmits<{
   (e: 'set-danmaku-color', value: string): void
   (e: 'toggle-mini-progress'): void
   (e: 'select-quality', id: string): void
+  (e: 'toggle-subtitle'): void
   (e: 'select-subtitle', id: string): void
   (e: 'load-subtitle'): void
   (e: 'search-online-subtitle'): void
   (e: 'select-audio', id: string): void
   (e: 'enhance', mode: string): void
+  (e: 'toggle-filters'): void
   (e: 'select-plugin-preset', id: string, preset: string): void
   (e: 'toggle-plugin', id: string, enabled: boolean): void
   (e: 'rate', value: number): void
@@ -174,8 +170,10 @@ const emit = defineEmits<{
   (e: 'set-outro'): void
   (e: 'clear-intro'): void
   (e: 'clear-outro'): void
-  (e: 'save-episode'): void
-  (e: 'toggle-auto-save'): void
+  (e: 'download-current'): void
+  (e: 'download-all'): void
+  (e: 'download-pause'): void
+  (e: 'download-resume'): void
   (e: 'panel-toggle', open: boolean): void
 }>()
 
@@ -292,7 +290,7 @@ const collapsePlan = computed<CollapsePlan>(() => {
   }
 
   const rightKeys: string[] = []
-  if (hasButton('download') && (hasEpisodes.value || props.canSave)) rightKeys.push('download')
+  if (hasButton('download') && hasEpisodes.value) rightKeys.push('download')
   if (hasButton('danmaku')) rightKeys.push('danmaku')
   if (props.buttons?.includes('mini-progress')) rightKeys.push('mini-progress')
   if (hasButton('subtitle')) rightKeys.push('subtitle')
@@ -385,20 +383,6 @@ onBeforeUnmount(() => {
 })
 
 /* ---------------- 状态派生 ---------------- */
-
-/** 保存按钮状态派生：图标 / 提示 / 是否旋转 */
-const saveIcon = computed(() => {
-  if (props.saveState === 'done') return 'check-circle'
-  if (props.saveState === 'paused') return 'play'
-  if (props.saveState === 'saving') return 'refresh'
-  return 'download'
-})
-const saveTip = computed(() => {
-  if (props.saveState === 'saving') return '保存中…（点击暂停）'
-  if (props.saveState === 'paused') return '已暂停（点击继续）'
-  if (props.saveState === 'done') return '已保存'
-  return '保存本集'
-})
 
 const duration = computed(() => (props.state.durationSec > 0 ? props.state.durationSec : 0))
 const position = computed(() => {
@@ -637,8 +621,8 @@ const activeQualityLabel = computed(
 
 function onSelectSubtitle(id: string) {
   emit('select-subtitle', id)
-  subtitleOpen.value = false
-  moreRightSub.value = null
+  // 悬浮配置层保持展开（像音量面板一样），仅收起窄屏「更多」里的二级菜单
+  if (moreRightSub.value === 'subtitle') moreRightSub.value = null
 }
 
 /** 加载本地外挂字幕：关闭弹层并交给父组件开原生文件对话框 */
@@ -659,6 +643,20 @@ function onSelectAudio(id: string) {
   emit('select-audio', id)
   audioOpen.value = false
   moreRightSub.value = null
+}
+
+/** 下载二级菜单：收起菜单并触发下载当前集 / 下载全部 */
+function onDownloadMenuItem(scope: 'current' | 'all') {
+  downloadOpen.value = false
+  if (scope === 'all') emit('download-all')
+  else emit('download-current')
+}
+
+/** 点击下载图标：空闲时下载本集；下载中暂停；已暂停继续 */
+function onDownloadButtonClick() {
+  if (props.downloadState === 'downloading') emit('download-pause')
+  else if (props.downloadState === 'paused') emit('download-resume')
+  else emit('download-current')
 }
 
 /* ---------------- 画质增强（Anime4K 超分） ---------------- */
@@ -756,6 +754,10 @@ function pluginSubLabel(plugin: PluginInfo) {
 /** 只展示设置页已启用的滤镜，未启用项由设置页管理，避免播放器浮层出现未开启滤镜。 */
 const visiblePluginItems = computed(() =>
   props.pluginItems.filter((plugin) => plugin.available === true || plugin.enabled),
+)
+/** 任一滤镜/画质插件处于启用状态（控制栏「滤镜」按钮的点击总开关状态） */
+const hasActiveEnhance = computed(
+  () => currentEnhance.value !== 'off' || visiblePluginItems.value.some((plugin) => plugin.enabled),
 )
 
 /** 按用途分组，只保留有插件的组。 */
@@ -1222,14 +1224,15 @@ function episodeText(episode: Episode, index: number): string {
       <span class="btn-spacer" />
 
       <div class="btn-group btn-group-right">
-        <!-- 下载 / 保存：把「保存本集」（一次性动作）和「本片边下边播」（本片策略）合并到一个入口，
-             避免两个下载系图标并排、用户分不清哪个是「现在存」哪个是「边看边自动存」。 -->
+        <!-- 下载：hover 展开二级菜单（下载本集 / 下载全部）；点击图标直接下载当前集 -->
         <el-popover
-          v-if="hasButton('download') && (hasEpisodes || canSave) && !isRightCollapsed('download')"
+          v-if="hasButton('download') && hasEpisodes && !isRightCollapsed('download')"
           v-model:visible="downloadOpen"
           placement="top"
-          :width="252"
-          trigger="click"
+          :width="210"
+          trigger="hover"
+          :show-after="80"
+          :hide-after="120"
           :popper-style="POPOVER_STYLE"
           :show-arrow="false"
           popper-class="player-popover"
@@ -1237,62 +1240,48 @@ function episodeText(episode: Episode, index: number): string {
           <template #reference>
             <button
               type="button"
-              class="pc-btn"
-              :class="{ 'is-active': autoSave }"
+              class="pc-btn download-btn"
+              :class="{
+                'is-active': downloadOpen,
+                'is-downloading': downloadState === 'downloading',
+                'is-download-paused': downloadState === 'paused',
+              }"
               :disabled="disabled"
-              :aria-label="`下载与保存（${saveTip}）`"
-              :title="`下载与保存（${saveTip}）`"
+              aria-label="下载"
+              title="下载（本集 / 全集）"
+              @click="onDownloadButtonClick"
             >
-              <SolarIcon
-                :name="saveIcon"
-                :size="18"
-                :class="{ 'is-spinning': saveState === 'saving' }"
-              />
+              <SolarIcon name="download" :size="18" />
             </button>
           </template>
 
           <div class="pop-head">
-            <span>下载与保存</span>
+            <span>下载</span>
             <span class="pop-count">{{ activeEpisode >= 0 ? `第 ${activeEpisode + 1} 集` : '当前集' }}</span>
           </div>
-
-          <!-- 动作：立即导出当前集（HLS 复用已缓存分片；其他格式由 ffmpeg 重封装） -->
           <button
-            v-if="canSave"
             type="button"
             class="track-item"
             :disabled="disabled"
-            @click="emit('save-episode')"
+            @click="onDownloadMenuItem('current')"
           >
-            <SolarIcon
-              :name="saveIcon"
-              :size="14"
-              :class="{ 'is-spinning': saveState === 'saving' }"
-            />
-            <span class="track-text ellipsis-1">{{ saveTip }}</span>
+            <SolarIcon name="download" :size="14" />
+            <span class="track-text ellipsis-1">下载本集</span>
           </button>
-          <p v-else class="pop-empty">当前播放源不支持直接保存（本地文件）</p>
-
-          <!-- 策略：本片边下边播（仅本片，覆盖设置页全局「播放时自动保存」） -->
-          <div v-if="hasEpisodes" class="autosave-row">
-            <div class="autosave-text">
-              <span class="autosave-title">本片边下边播</span>
-              <span class="autosave-desc">看剧时自动保存每一集 · 仅本片，覆盖设置页「播放时自动保存」</span>
-            </div>
-            <el-switch
-              class="autosave-switch"
-              :model-value="autoSave"
-              size="small"
-              :disabled="disabled"
-              aria-label="本片边下边播"
-              @update:model-value="emit('toggle-auto-save')"
-            />
-          </div>
+          <button
+            type="button"
+            class="track-item"
+            :disabled="disabled"
+            @click="onDownloadMenuItem('all')"
+          >
+            <SolarIcon name="download-minimalistic" :size="14" />
+            <span class="track-text ellipsis-1">下载全集</span>
+          </button>
         </el-popover>
 
-        <!-- 弹幕设置（插件开启 danmakuSettings 时复用宿主 PlayerControls 弹层样式；悬停展开，点击按钮切换开关） -->
+        <!-- 弹幕：悬停展开设置（与音量一致），点击按钮切换开关 -->
         <el-popover
-          v-if="hasButton('danmaku') && danmakuSettings && !isRightCollapsed('danmaku')"
+          v-if="hasButton('danmaku') && !isRightCollapsed('danmaku')"
           v-model:visible="danmakuOpen"
           placement="top"
           :width="268"
@@ -1449,24 +1438,6 @@ function episodeText(episode: Episode, index: number): string {
           </div>
         </el-popover>
 
-        <!-- 弹幕开关（默认普通模式） -->
-        <button
-          v-else-if="hasButton('danmaku') && !isRightCollapsed('danmaku')"
-          type="button"
-          class="pc-btn"
-          :class="{ 'is-active': danmaku }"
-          :disabled="disabled"
-          :aria-pressed="danmaku"
-          aria-label="弹幕开关"
-          @click="emit('toggle-danmaku')"
-        >
-          <SolarIcon
-            name="chat-round-line"
-            :size="18"
-            :weight="danmaku ? 'line-duotone' : 'linear'"
-          />
-        </button>
-
         <!-- 迷你进度条开关（仅插件显式声明时显示） -->
         <button
           v-if="buttons?.includes('mini-progress') && !isRightCollapsed('mini-progress')"
@@ -1486,13 +1457,15 @@ function episodeText(episode: Episode, index: number): string {
           />
         </button>
 
-        <!-- 字幕 -->
+        <!-- 字幕：悬停展开轨道配置，点击按钮开关（主开关交给父组件记住上次字幕轨） -->
         <el-popover
           v-if="hasButton('subtitle') && !isRightCollapsed('subtitle')"
           v-model:visible="subtitleOpen"
           placement="top"
           :width="220"
-          trigger="click"
+          trigger="hover"
+          :show-after="80"
+          :hide-after="120"
           :popper-style="POPOVER_STYLE"
           :show-arrow="false"
           popper-class="player-popover"
@@ -1501,13 +1474,17 @@ function episodeText(episode: Episode, index: number): string {
             <button
               type="button"
               class="pc-btn"
-              :class="{ 'is-active': Boolean(activeSubtitle) }"
+              :class="{ 'is-active': Boolean(activeSubtitle) || subtitleOpen }"
+              :disabled="disabled"
+              :aria-pressed="Boolean(activeSubtitle)"
               aria-label="字幕"
-              title="字幕"
+              :title="activeSubtitle ? '关闭字幕' : '开启字幕'"
+              @click="emit('toggle-subtitle')"
             >
               <SolarIcon
                 name="subtitles"
                 :size="18"
+                :weight="activeSubtitle ? 'line-duotone' : 'linear'"
               />
             </button>
           </template>
@@ -1694,13 +1671,15 @@ function episodeText(episode: Episode, index: number): string {
           </div>
         </el-popover>
 
-        <!-- 画质增强（Anime4K 超分）：开在播放器页面，不放进设置页 -->
+        <!-- 滤镜 / 画质增强：悬停展开可配置项，点击按钮一键关闭/恢复上次启用项 -->
         <el-popover
           v-if="hasButton('enhance')"
           v-model:visible="enhanceOpen"
           placement="top"
           :width="230"
-          trigger="click"
+          trigger="hover"
+          :show-after="80"
+          :hide-after="120"
           :popper-style="POPOVER_STYLE"
           :show-arrow="false"
           popper-class="player-popover"
@@ -1709,15 +1688,20 @@ function episodeText(episode: Episode, index: number): string {
             <button
               type="button"
               class="pc-btn"
-              :class="{ 'is-active': currentEnhance !== 'off', 'pc-collapsed': isRightCollapsed('enhance') }"
+              :class="{
+                'is-active': hasActiveEnhance || enhanceOpen,
+                'pc-collapsed': isRightCollapsed('enhance'),
+              }"
               :disabled="disabled"
-              aria-label="画质增强"
-              :title="`画质增强（${enhanceLabel}）`"
+              :aria-pressed="hasActiveEnhance"
+              aria-label="滤镜与画质增强"
+              :title="hasActiveEnhance ? `关闭全部滤镜（画质增强：${enhanceLabel}）` : '恢复上次滤镜'"
+              @click="emit('toggle-filters')"
             >
               <SolarIcon
                 name="high-quality"
                 :size="18"
-                :weight="currentEnhance !== 'off' ? 'line-duotone' : 'linear'"
+                :weight="hasActiveEnhance ? 'line-duotone' : 'linear'"
               />
             </button>
           </template>
@@ -1951,9 +1935,9 @@ function episodeText(episode: Episode, index: number): string {
             <span>更多操作</span>
           </div>
           <div class="more-menu">
-            <!-- 弹幕设置：收进更多菜单后仍保留与未收起时一致的二级浮层，点击菜单项切换开关 -->
+            <!-- 弹幕：收进更多菜单后仍保留悬停设置，点击切换开关 -->
             <el-popover
-              v-if="hasButton('danmaku') && isRightCollapsed('danmaku') && danmakuSettings"
+              v-if="hasButton('danmaku') && isRightCollapsed('danmaku')"
               v-model:visible="moreDanmakuOpen"
               placement="left"
               :width="268"
@@ -1970,8 +1954,9 @@ function episodeText(episode: Episode, index: number): string {
                 <button
                   type="button"
                   class="track-item"
-                  :class="{ 'is-current': danmaku }"
+                  :class="{ 'is-current': danmaku || moreDanmakuOpen }"
                   :disabled="disabled"
+                  :aria-pressed="danmaku"
                   :aria-label="danmaku ? '关闭弹幕' : '开启弹幕'"
                   @click="emit('toggle-danmaku')"
                 >
@@ -2110,25 +2095,16 @@ function episodeText(episode: Episode, index: number): string {
                 </label>
               </div>
             </el-popover>
-            <button
-              v-else-if="hasButton('danmaku') && isRightCollapsed('danmaku')"
-              type="button"
-              class="track-item"
-              :class="{ 'is-current': danmaku }"
-              :disabled="disabled"
-              @click="moreRightOpen = false; emit('toggle-danmaku')"
-            >
-              <SolarIcon name="chat-round-line" :size="14" />
-              <span class="track-text">{{ danmaku ? '关闭弹幕' : '开启弹幕' }}</span>
-            </button>
-            <!-- 画质增强：二级浮层挂在一级菜单项上，菜单本身保持打开 -->
+            <!-- 滤镜 / 画质增强：二级浮层挂在菜单项上，菜单本身保持打开；点击菜单项一键开关全部滤镜 -->
             <el-popover
               v-if="hasButton('enhance') && isRightCollapsed('enhance')"
               v-model:visible="moreEnhanceOpen"
               placement="left"
               :width="200"
               :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
-              trigger="click"
+              trigger="hover"
+              :show-after="80"
+              :hide-after="120"
               :teleported="false"
               :popper-style="POPOVER_STYLE"
               :show-arrow="false"
@@ -2138,12 +2114,14 @@ function episodeText(episode: Episode, index: number): string {
                 <button
                   type="button"
                   class="track-item"
-                  :class="{ 'is-current': currentEnhance !== 'off' }"
+                  :class="{ 'is-current': hasActiveEnhance || moreEnhanceOpen }"
                   :disabled="disabled"
+                  :aria-pressed="hasActiveEnhance"
+                  @click="emit('toggle-filters')"
                 >
                   <SolarIcon name="high-quality" :size="14" />
-                  <span class="track-text">画质增强</span>
-                  <span class="track-lang">{{ enhanceLabel }}</span>
+                  <span class="track-text">滤镜与画质增强</span>
+                  <span class="track-lang">{{ hasActiveEnhance ? '已开启' : '已关闭' }}</span>
                 </button>
               </template>
               <div class="pop-head pop-head--plugins">
@@ -2257,12 +2235,12 @@ function episodeText(episode: Episode, index: number): string {
               </div>
             </el-popover>
 
-            <!-- 下载与保存：收进更多菜单后仍可保存本集 / 切换本片边下边播 -->
+            <!-- 下载（收进更多菜单后）：本集 / 全部 -->
             <el-popover
-              v-if="hasButton('download') && isRightCollapsed('download') && (hasEpisodes || canSave)"
+              v-if="hasButton('download') && isRightCollapsed('download') && hasEpisodes"
               v-model:visible="moreDownloadOpen"
               placement="left"
-              :width="252"
+              :width="200"
               :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
               trigger="click"
               :teleported="false"
@@ -2274,52 +2252,37 @@ function episodeText(episode: Episode, index: number): string {
                 <button
                   type="button"
                   class="track-item"
-                  :class="{ 'is-current': autoSave }"
+                  :class="{ 'is-current': moreDownloadOpen }"
                   :disabled="disabled"
-                  aria-label="下载与保存"
+                  aria-label="下载"
                 >
-                  <SolarIcon
-                    :name="saveIcon"
-                    :size="14"
-                    :class="{ 'is-spinning': saveState === 'saving' }"
-                  />
-                  <span class="track-text">下载与保存</span>
-                  <span class="track-lang">{{ saveTip }}</span>
+                  <SolarIcon name="download" :size="14" />
+                  <span class="track-text">下载</span>
+                  <span class="track-lang">本集 / 全部</span>
                 </button>
               </template>
               <div class="pop-head">
-                <span>下载与保存</span>
+                <span>下载</span>
                 <span class="pop-count">{{ activeEpisode >= 0 ? `第 ${activeEpisode + 1} 集` : '当前集' }}</span>
               </div>
               <button
-                v-if="canSave"
                 type="button"
                 class="track-item"
                 :disabled="disabled"
-                @click="moreRightOpen = false; emit('save-episode')"
+                @click="moreRightOpen = false; emit('download-current')"
               >
-                <SolarIcon
-                  :name="saveIcon"
-                  :size="14"
-                  :class="{ 'is-spinning': saveState === 'saving' }"
-                />
-                <span class="track-text ellipsis-1">{{ saveTip }}</span>
+                <SolarIcon name="download" :size="14" />
+                <span class="track-text ellipsis-1">下载本集</span>
               </button>
-              <p v-else class="pop-empty">当前播放源不支持直接保存（本地文件）</p>
-              <div v-if="hasEpisodes" class="autosave-row">
-                <div class="autosave-text">
-                  <span class="autosave-title">本片边下边播</span>
-                  <span class="autosave-desc">看剧时自动保存每一集 · 仅本片，覆盖设置页「播放时自动保存」</span>
-                </div>
-                <el-switch
-                  class="autosave-switch"
-                  :model-value="autoSave"
-                  size="small"
-                  :disabled="disabled"
-                  aria-label="本片边下边播"
-                  @update:model-value="emit('toggle-auto-save')"
-                />
-              </div>
+              <button
+                type="button"
+                class="track-item"
+                :disabled="disabled"
+                @click="moreRightOpen = false; emit('download-all')"
+              >
+                <SolarIcon name="download-minimalistic" :size="14" />
+                <span class="track-text ellipsis-1">下载全集</span>
+              </button>
             </el-popover>
 
             <!-- 迷你进度条 -->
@@ -2340,14 +2303,16 @@ function episodeText(episode: Episode, index: number): string {
               <span class="track-lang">{{ miniProgress ? '已开启' : '已关闭' }}</span>
             </button>
 
-            <!-- 字幕 -->
+            <!-- 字幕：二级浮层悬停展开轨道列表，点击菜单项切换主开关 -->
             <el-popover
               v-if="hasButton('subtitle') && isRightCollapsed('subtitle')"
               v-model:visible="moreSubtitleOpen"
               placement="left"
               :width="236"
               :popper-options="{ modifiers: [{ name: 'preventOverflow', options: { padding: 8, altAxis: true } }] }"
-              trigger="click"
+              trigger="hover"
+              :show-after="80"
+              :hide-after="120"
               :teleported="false"
               :popper-style="POPOVER_STYLE"
               :show-arrow="false"
@@ -2357,13 +2322,15 @@ function episodeText(episode: Episode, index: number): string {
                 <button
                   type="button"
                   class="track-item"
-                  :class="{ 'is-current': Boolean(activeSubtitle) }"
+                  :class="{ 'is-current': Boolean(activeSubtitle) || moreSubtitleOpen }"
                   :disabled="disabled"
+                  :aria-pressed="Boolean(activeSubtitle)"
                   aria-label="字幕"
+                  @click="emit('toggle-subtitle')"
                 >
                   <SolarIcon name="subtitles" :size="14" />
                   <span class="track-text">字幕</span>
-                  <span class="track-lang">{{ subtitleTracks.length ? `${subtitleTracks.length} 条` : '默认' }}</span>
+                  <span class="track-lang">{{ activeSubtitle ? '已开启' : '已关闭' }}</span>
                 </button>
               </template>
               <div class="pop-head">
@@ -2568,7 +2535,7 @@ function episodeText(episode: Episode, index: number): string {
   flex-direction: column;
   gap: 2px;
   box-sizing: border-box;
-  padding: var(--space-4) var(--space-2);
+  padding: var(--space-4);
   color: rgba(255, 255, 255, 0.92);
   background: linear-gradient(to bottom,
       rgba(0, 0, 0, 0) 0%,
@@ -2770,6 +2737,31 @@ function episodeText(episode: Episode, index: number): string {
   color: var(--accent);
 }
 
+@keyframes pc-download-flow {
+  0% {
+    opacity: 0.4;
+    transform: translateY(-2px);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(1.5px);
+  }
+  100% {
+    opacity: 0.3;
+    transform: translateY(3px);
+  }
+}
+
+.pc-btn.is-downloading :deep(.solar-icon) {
+  color: var(--accent);
+  animation: pc-download-flow 0.9s ease-in-out infinite;
+}
+
+.pc-btn.is-download-paused :deep(.solar-icon) {
+  color: var(--accent);
+  opacity: 0.72;
+}
+
 /* 窄屏收进「更多」菜单的按钮：保留 DOM，只隐藏，避免弹层锚点丢失 */
 .pc-collapsed {
   display: none !important;
@@ -2810,17 +2802,6 @@ function episodeText(episode: Episode, index: number): string {
 
 .pc-btn-main:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.22);
-}
-
-/* 保存本集：保存中图标旋转 */
-.is-spinning {
-  animation: pc-spin 1s linear infinite;
-}
-
-@keyframes pc-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* ---------------- 片头 / 片尾（图标 + 时间 + x） ---------------- */
@@ -3088,8 +3069,7 @@ function episodeText(episode: Episode, index: number): string {
 
 /* 窄窗格压缩间距，避免按钮换行溢出（与插件 760px 响应式同步） */
 .player-controls.is-compact {
-  padding-right: var(--space-2);
-  padding-left: var(--space-2);
+  padding: var(--space-2);
 }
 
 .player-controls.is-compact .buttons-row {
@@ -3312,40 +3292,6 @@ function episodeText(episode: Episode, index: number): string {
 .track-add:hover:not(:disabled) {
   color: #fff;
   background: rgba(255, 255, 255, 0.12);
-}
-
-/* 下载与保存弹层：动作行下方是本片「边下边播」策略开关 */
-.autosave-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 6px;
-  padding: 9px 8px 3px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.autosave-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.autosave-title {
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: rgba(255, 255, 255, 0.88);
-}
-
-.autosave-desc {
-  font-size: 11px;
-  line-height: 1.5;
-  color: rgba(255, 255, 255, 0.6);
-}
-
-.autosave-switch {
-  flex-shrink: 0;
 }
 
 .volume-mute {

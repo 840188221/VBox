@@ -734,6 +734,15 @@ export interface DownloadTask {
 
 export type DownloadAction = 'pause' | 'resume' | 'cancel' | 'retry'
 
+/** 下载时随视频保存的弹幕条目（时间 + 文本，可选模式 / 颜色） */
+export interface DownloadDanmakuItem {
+  /** 出现时间（毫秒） */
+  timeMs: number
+  text: string
+  mode?: 'rtl' | 'ltr' | 'top' | 'bottom' | number
+  color?: number | string
+}
+
 /** 新建下载任务参数（前端先解析直链，再交给后端下载） */
 export interface DownloadStartPayload {
   siteKey: string
@@ -754,6 +763,8 @@ export interface DownloadStartPayload {
   priority?: number
   /** 按源解密密钥（base64/hex/spade_a）；提供时宿主在下载完成后解密为明文 MP4 */
   decryptKey?: string
+  /** 随视频一起保存的弹幕；完成后落到 `<集名>.danmaku.json` */
+  danmaku?: DownloadDanmakuItem[]
 }
 
 /**
@@ -1320,7 +1331,7 @@ export interface PluginPlayerControlsConfig {
   activeQuality?: string
   loop?: boolean
   danmaku?: boolean
-  /** 控制栏弹幕按钮打开宿主原版弹幕设置弹层 */
+  /** 兼容保留：控制栏弹幕按钮始终悬停展开宿主原版弹幕设置弹层，点击切换开关 */
   danmakuSettings?: boolean
   danmakuOpacity?: number
   danmakuSpeed?: number
@@ -1329,6 +1340,8 @@ export interface PluginPlayerControlsConfig {
   danmakuFontFamily?: DanmakuFontFamily
   danmakuFontWeight?: number
   danmakuColor?: string
+  /** 当前集下载状态：downloading 下载/排队中（图标播放动画）；paused 已暂停 */
+  downloadState?: 'idle' | 'downloading' | 'paused'
   miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null

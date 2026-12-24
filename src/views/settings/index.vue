@@ -114,7 +114,7 @@ watch(() => route.query.section, applySectionQuery)
 
 <template>
   <PageScroll>
-    <div class="page settings-page">
+    <div class="vbox-page-content settings-page">
       <!-- 顶部分区 tab：点击即切换内容；每个 tab 由多张独立卡片组成，不再拼成一张长卡片 -->
       <div class="settings-nav head-sticky">
         <StatusTabs

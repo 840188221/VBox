@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
-pub const SDK_VERSION: &str = "1.7.0";
+pub const SDK_VERSION: &str = "1.8.0";
 
 const ROOT_NAME: &str = "extensions";
 const DATA_ROOT_NAME: &str = "extensions-data";
@@ -4881,7 +4881,7 @@ mod tests {
 
     #[test]
     fn sdk_version_is_bumped_with_capabilities() {
-        assert_eq!(SDK_VERSION, "1.7.0");
+        assert_eq!(SDK_VERSION, "1.8.0");
         assert!(PERMISSIONS.contains(&"files"));
         assert!(PERMISSIONS.contains(&"library"));
         assert!(UI_KIT_SOURCE.contains(".vbox-poster-card"));

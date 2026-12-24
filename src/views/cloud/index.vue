@@ -275,7 +275,7 @@ watch(accountsOpen, (open) => {
 
 <template>
   <PageScroll fill>
-    <div class="page cloud-page">
+    <div class="vbox-page-content cloud-page">
       <!-- 整页模糊封面背景：跟随自动轮播选中的豆瓣条目 -->
       <div
         class="cloud-bg"
@@ -319,6 +319,7 @@ watch(accountsOpen, (open) => {
         </template>
       </PageHead>
 
+      <div class="vbox-page-body">
       <div class="cloud-center">
         <div class="cloud-hero">
           <h1 class="cloud-title">
@@ -448,6 +449,7 @@ watch(accountsOpen, (open) => {
         v-model="accountsOpen"
         :focus-provider="accountsFocus"
       />
+      </div>
     </div>
   </PageScroll>
 </template>
@@ -458,9 +460,6 @@ watch(accountsOpen, (open) => {
 /* 页面容器沿用全局 .page 的内边距与块间距；自身撑满视口高度，模糊背景才有整页可铺 */
 .cloud-page {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
 }
 
 /* —— 整页模糊背景（与点播页 Hero 背景同款：radial 渐隐 + blur） —— */

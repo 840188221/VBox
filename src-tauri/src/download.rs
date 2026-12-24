@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS downloads (
     kind             TEXT    NOT NULL DEFAULT 'file',
     priority         INTEGER NOT NULL DEFAULT 0,
     error            TEXT,
+    danmaku_json     TEXT,
     created_at       INTEGER NOT NULL DEFAULT 0,
     updated_at       INTEGER NOT NULL DEFAULT 0
 );
@@ -169,6 +170,81 @@ pub struct DownloadStart {
     /// 按源解密密钥（可选，base64/hex/spade_a）。提供时在下载完成后解密为明文 MP4。
     #[serde(default)]
     pub decrypt_key: Option<String>,
+    /// 随视频一起保存的弹幕（可选）。完成后写到视频同目录的 `<集名>.danmaku.json`。
+    #[serde(default)]
+    pub danmaku: Option<Vec<DownloadDanmakuItem>>,
+}
+
+/// 下载请求里插件附带的单条弹幕（时间 + 文本，可选模式 / 颜色）。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadDanmakuItem {
+    #[serde(default)]
+    pub time_ms: i64,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub mode: Option<serde_json::Value>,
+    #[serde(default)]
+    pub color: Option<serde_json::Value>,
+}
+
+fn normalize_download_danmaku(items: Option<Vec<DownloadDanmakuItem>>) -> Option<String> {
+    let items = items?;
+    let mut out: Vec<crate::danmaku::DanmakuPayloadItem> = Vec::new();
+    for item in items.into_iter().take(20_000) {
+        let text: String = item.text.trim().chars().take(200).collect();
+        if text.is_empty() {
+            continue;
+        }
+        let mode = match item.mode.as_ref() {
+            Some(value) => match value.as_i64() {
+                Some(4) => 4,
+                Some(5) => 5,
+                Some(_) => 1,
+                None => match value.as_str().map(str::trim) {
+                    Some("bottom") => 4,
+                    Some("top") => 5,
+                    _ => 1,
+                },
+            },
+            None => 1,
+        };
+        let color = item
+            .color
+            .as_ref()
+            .map(parse_download_danmaku_color)
+            .unwrap_or(0);
+        out.push(crate::danmaku::DanmakuPayloadItem {
+            time_ms: item.time_ms.max(0),
+            mode,
+            color,
+            text,
+        });
+    }
+    if out.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&out).ok()
+}
+
+fn parse_download_danmaku_color(value: &serde_json::Value) -> u32 {
+    if let Some(num) = value.as_u64() {
+        return (num as u32) & 0x00FF_FFFF;
+    }
+    let Some(text) = value.as_str() else {
+        return 0;
+    };
+    let raw = text.trim().trim_start_matches('#');
+    let hex = if raw.len() == 3 {
+        raw.chars().flat_map(|ch| [ch, ch]).collect::<String>()
+    } else {
+        raw.chars().take(6).collect::<String>()
+    };
+    if hex.len() < 6 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return 0;
+    }
+    u32::from_str_radix(&hex, 16).unwrap_or(0) & 0x00FF_FFFF
 }
 
 /// 下载目录设置：`dir` 当前目录，`default_dir` 系统默认（文档/VBox），
@@ -598,7 +674,7 @@ impl DownloadStore {
             created_at: now,
             updated_at: now,
         };
-        self.inner.insert_task(&task, "", "{}", None)?;
+        self.inner.insert_task(&task, "", "{}", None, None)?;
         self.inner
             .get_task(&id)?
             .ok_or_else(|| "登记保存文件后记录丢失".to_string())
@@ -808,7 +884,7 @@ impl DownloadStore {
             created_at: now,
             updated_at: now,
         };
-        self.inner.insert_task(&task, "", "{}", None)?;
+        self.inner.insert_task(&task, "", "{}", None, None)?;
         let saved = self
             .inner
             .get_task(&id)?
@@ -1053,6 +1129,9 @@ impl DownloadStore {
             let size = fs::metadata(&path)
                 .map(|meta| meta.len() as i64)
                 .unwrap_or(0);
+            if let Some(sidecar) = crate::danmaku::sidecar_path_for_media(&path) {
+                let _ = fs::remove_file(sidecar);
+            }
             if fs::remove_file(&path).is_ok() {
                 removed_files += 1;
                 freed_bytes += size;
@@ -1432,6 +1511,7 @@ impl StoreInner {
         if url.is_empty() {
             return Err("下载地址为空".to_string());
         }
+        let danmaku_json = normalize_download_danmaku(params.danmaku);
         let name = fallback_name(&params.name, "未命名影片");
         let ep_index = params.ep_index.unwrap_or(0).max(0);
         let ep_title = fallback_name(
@@ -1476,6 +1556,7 @@ impl StoreInner {
                     &url,
                     &headers_json,
                     decrypt_key.as_deref(),
+                    danmaku_json.as_deref(),
                 );
             }
             return Ok(existing);
@@ -1514,7 +1595,13 @@ impl StoreInner {
             created_at: now,
             updated_at: now,
         };
-        self.insert_task(&task, &url, &headers_json, decrypt_key.as_deref())?;
+        self.insert_task(
+            &task,
+            &url,
+            &headers_json,
+            decrypt_key.as_deref(),
+            danmaku_json.as_deref(),
+        )?;
         self.control_for(&task.id);
         Ok(task)
     }
@@ -1579,6 +1666,7 @@ impl StoreInner {
         url: &str,
         headers_json: &str,
         decrypt_key: Option<&str>,
+        danmaku_json: Option<&str>,
     ) -> Result<DownloadTask, String> {
         let control = self.control_for(&task.id);
         control.pause.store(false, Ordering::SeqCst);
@@ -1587,9 +1675,17 @@ impl StoreInner {
             conn.execute(
                 "UPDATE downloads
                  SET status = 'queued', error = NULL, speed_bps = 0,
-                     url = ?2, headers_json = ?3, decrypt_key = ?4, updated_at = ?5
+                     url = ?2, headers_json = ?3, decrypt_key = ?4,
+                     danmaku_json = COALESCE(?5, danmaku_json), updated_at = ?6
                  WHERE id = ?1",
-                params![task.id, url, headers_json, decrypt_key, now_ms()],
+                params![
+                    task.id,
+                    url,
+                    headers_json,
+                    decrypt_key,
+                    danmaku_json,
+                    now_ms()
+                ],
             )
             .map_err(err_str)
             .map(|_| ())
@@ -1604,15 +1700,16 @@ impl StoreInner {
         url: &str,
         headers_json: &str,
         decrypt_key: Option<&str>,
+        danmaku_json: Option<&str>,
     ) -> Result<(), String> {
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO downloads (
                      id, site_key, site_name, line, vod_id, ep_index, name, ep_title, cover,
                      url, headers_json, decrypt_key, status, progress, downloaded_bytes, total_bytes,
-                     speed_bps, file_path, kind, priority, error, created_at, updated_at
+                     speed_bps, file_path, kind, priority, error, danmaku_json, created_at, updated_at
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
                 params![
                     task.id,
                     task.site_key,
@@ -1635,6 +1732,7 @@ impl StoreInner {
                     task.kind,
                     task.priority,
                     task.error,
+                    danmaku_json,
                     task.created_at,
                     task.updated_at,
                 ],
@@ -1769,7 +1867,11 @@ impl StoreInner {
         if remove_file {
             if let Some(task) = task {
                 if let Some(path) = task.file_path.as_deref() {
-                    let _ = fs::remove_file(Path::new(path));
+                    let path = Path::new(path);
+                    if let Some(sidecar) = crate::danmaku::sidecar_path_for_media(path) {
+                        let _ = fs::remove_file(sidecar);
+                    }
+                    let _ = fs::remove_file(path);
                 }
                 // HLS：只删该集的中间目录，不能删 file_path 的 parent
                 // （新结构里 parent 是线路目录，会误删整条线路的成品）。
@@ -2195,8 +2297,43 @@ impl StoreInner {
             .map_err(err_str)
             .map(|_| ())
         })?;
+        // 下载时带了弹幕：完成时写到视频同目录的 `<集名>.danmaku.json`，
+        // 本地播放器 / 外部播放器都能直接取到。
+        self.write_danmaku_sidecar(id, file_path);
         self.emit_by_id(id, true);
         Ok(())
+    }
+
+    /// 把任务里保存的弹幕 JSON 写到成品视频旁；写失败只记日志，不影响下载完成。
+    fn write_danmaku_sidecar(&self, id: &str, file_path: &Path) {
+        let json = self
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT danmaku_json FROM downloads WHERE id = ?1",
+                    params![id],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .map_err(err_str)
+            })
+            .ok()
+            .flatten()
+            .flatten();
+        let Some(json) = json.filter(|value| !value.trim().is_empty()) else {
+            return;
+        };
+        let Some(sidecar) = crate::danmaku::sidecar_path_for_media(file_path) else {
+            return;
+        };
+        if let Some(parent) = sidecar.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Err(err) = fs::write(&sidecar, json) {
+            crate::logs::push(
+                "warn",
+                format!("写入弹幕文件失败（{}）：{err}", sidecar.display()),
+            );
+        }
     }
 
     /* ---------------- HTTP 直链 ---------------- */
@@ -3120,14 +3257,31 @@ fn line_component(show_dir: &Path, line: &str) -> String {
     )
 }
 
-fn episode_dir_for(media_dir: &Path, site_name: &str, name: &str, line: &str) -> PathBuf {
+fn episode_dir_for(
+    media_dir: &Path,
+    site_key: &str,
+    site_name: &str,
+    name: &str,
+    line: &str,
+) -> PathBuf {
     let show_dir = show_dir(media_dir, site_name, name);
-    show_dir.join(line_component(&show_dir, line))
+    // 插件类来源没有「线路」层级：直接落到剧名目录，避免出现「未命名线路」空目录。
+    if site_key.trim().starts_with("plugin:") {
+        show_dir
+    } else {
+        show_dir.join(line_component(&show_dir, line))
+    }
 }
 
-/// 一集的目录：`<下载目录>/<站点>/<剧名>/<线路>/`。
+/// 一集的目录：`<下载目录>/<站点>/<剧名>/<线路>/`；插件来源跳过线路层。
 fn episode_dir(media_dir: &Path, task: &DownloadTask) -> PathBuf {
-    episode_dir_for(media_dir, &task_site_name(task), &task.name, &task.line)
+    episode_dir_for(
+        media_dir,
+        &task.site_key,
+        &task_site_name(task),
+        &task.name,
+        &task.line,
+    )
 }
 
 /// 集名兜底：空标题按 `第N集`（N = ep_index + 1）生成。
@@ -3142,13 +3296,14 @@ fn episode_label(ep_title: &str, ep_index: i64) -> String {
 
 fn episode_stem_in(
     media_dir: &Path,
+    site_key: &str,
     site_name: &str,
     name: &str,
     line: &str,
     ep_title: &str,
     ep_index: i64,
 ) -> String {
-    let dir = episode_dir_for(media_dir, site_name, name, line);
+    let dir = episode_dir_for(media_dir, site_key, site_name, name, line);
     fit_component(
         &dir,
         &safe_component(&episode_label(ep_title, ep_index), "未命名"),
@@ -3161,6 +3316,7 @@ fn episode_stem_in(
 fn episode_stem(media_dir: &Path, task: &DownloadTask) -> String {
     episode_stem_in(
         media_dir,
+        &task.site_key,
         &task_site_name(task),
         &task.name,
         &task.line,
@@ -3184,11 +3340,13 @@ fn hls_work_dir(media_dir: &Path, task: &DownloadTask) -> PathBuf {
     episode_dir(media_dir, task).join(episode_stem(media_dir, task))
 }
 
-/// 「保存本集 / 自动保存」用：同一套四级目录。
+/// 「保存本集 / 自动保存」用：同一套目录层级。
 pub fn episode_dir_for_info(media_dir: &Path, info: &SavedFileInfo) -> PathBuf {
+    let site_name = display_site_name(info.site_name.as_deref(), &info.site_key);
     episode_dir_for(
         media_dir,
-        &display_site_name(info.site_name.as_deref(), &info.site_key),
+        &info.site_key,
+        &site_name,
         &info.name,
         &info.line,
     )
@@ -3196,9 +3354,11 @@ pub fn episode_dir_for_info(media_dir: &Path, info: &SavedFileInfo) -> PathBuf {
 
 /// 「保存本集 / 自动保存」用：同一套集名（不含扩展名）。
 pub fn episode_stem_for_info(media_dir: &Path, info: &SavedFileInfo) -> String {
+    let site_name = display_site_name(info.site_name.as_deref(), &info.site_key);
     episode_stem_in(
         media_dir,
-        &display_site_name(info.site_name.as_deref(), &info.site_key),
+        &info.site_key,
+        &site_name,
         &info.name,
         &info.line,
         &info.ep_title,
@@ -3375,6 +3535,10 @@ fn ensure_download_columns(conn: &Connection) -> Result<(), String> {
     add(
         "decrypt_key",
         "ALTER TABLE downloads ADD COLUMN decrypt_key TEXT",
+    )?;
+    add(
+        "danmaku_json",
+        "ALTER TABLE downloads ADD COLUMN danmaku_json TEXT",
     )?;
     Ok(())
 }
@@ -4155,6 +4319,7 @@ mod tests {
             headers: None,
             priority: None,
             decrypt_key: None,
+            danmaku: None,
         }
     }
 
@@ -4840,6 +5005,7 @@ mod tests {
                 headers: None,
                 priority: None,
                 decrypt_key: None,
+                danmaku: None,
             })
             .unwrap();
         let err = store.open_file_location(&task.id).unwrap_err();
@@ -4947,6 +5113,7 @@ mod tests {
                     headers: None,
                     priority,
                     decrypt_key: None,
+                    danmaku: None,
                 })
                 .unwrap()
         };
@@ -5243,6 +5410,79 @@ mod tests {
             episode_output_path(&media, &task, "ts"),
             episode_output_path(&media, &ep2, "ts")
         );
+    }
+
+    /// 插件类来源没有线路层级：跳过线路目录，按「站点/剧名/集名」落盘。
+    #[test]
+    fn plugin_download_paths_skip_line_level() {
+        let root = temp_dir("plugin-paths");
+        let store = test_store(&root);
+        let mut payload = start_payload("http://127.0.0.1:1/movie.mp4");
+        payload.site_key = "plugin:com.example.hongguo".to_string();
+        payload.site_name = Some("红果短剧".to_string());
+        payload.name = "高武世界：最严厉的父亲".to_string();
+        payload.ep_title = "第1集".to_string();
+        payload.line = String::new();
+        let task = store.create_task(payload).unwrap();
+        let media = store.media_dir();
+        let show = media.join("红果短剧").join("高武世界：最严厉的父亲");
+
+        assert_eq!(episode_dir(&media, &task), show, "插件来源不应生成线路目录");
+        assert_eq!(episode_stem(&media, &task), "第1集");
+        assert_eq!(
+            episode_output_path(&media, &task, "mp4"),
+            show.join("第1集.mp4"),
+            "插件来源直接落在剧名目录下"
+        );
+        assert_eq!(hls_work_dir(&media, &task), show.join("第1集"));
+    }
+
+    /// 下载请求带弹幕：完成后在视频同目录写 `<集名>.danmaku.json`，删除文件时一并清理。
+    #[test]
+    fn download_writes_danmaku_sidecar_and_remove_cleans_it() {
+        let data = b"fake-video-data".to_vec();
+        let base = spawn_server(move |path| match path.split('?').next().unwrap_or(path) {
+            "/movie.mp4" => Some((data.clone(), "video/mp4")),
+            _ => None,
+        });
+        let root = temp_dir("danmaku-sidecar");
+        let store = test_store(&root);
+        let mut payload = start_payload(&format!("{base}/movie.mp4"));
+        payload.site_key = "plugin:com.example.hongguo".to_string();
+        payload.site_name = Some("红果短剧".to_string());
+        payload.name = "测试短剧".to_string();
+        payload.ep_title = "第1集".to_string();
+        payload.danmaku = Some(vec![
+            DownloadDanmakuItem {
+                time_ms: 1200,
+                text: "第一条".to_string(),
+                mode: None,
+                color: None,
+            },
+            DownloadDanmakuItem {
+                time_ms: 3500,
+                text: "第二条".to_string(),
+                mode: Some(serde_json::json!(5)),
+                color: Some(serde_json::json!("#ff0000")),
+            },
+        ]);
+        let task = store.create_task(payload).unwrap();
+        assert!(store.inner.run_next_once().unwrap());
+        let done = store.get_task(&task.id).unwrap().unwrap();
+        assert_eq!(done.status, STATUS_COMPLETED, "错误: {:?}", done.error);
+        let path = PathBuf::from(done.file_path.as_deref().unwrap());
+        let sidecar = crate::danmaku::sidecar_path_for_media(&path).unwrap();
+        assert!(sidecar.is_file(), "弹幕边车文件应写到视频同目录");
+        let items: Vec<crate::danmaku::DanmakuPayloadItem> =
+            serde_json::from_str(&fs::read_to_string(&sidecar).unwrap()).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].time_ms, 1200);
+        assert_eq!(items[1].mode, 5);
+        assert_eq!(items[1].color, 0xff0000);
+
+        store.remove(&task.id, true).unwrap();
+        assert!(!path.exists());
+        assert!(!sidecar.exists(), "删除本地文件时弹幕边车也应删除");
     }
 
     /// 路径安全化：`│`/emoji 本身合法应保留；非法字符、保留名、结尾空格/点要处理成合法路径。

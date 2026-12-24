@@ -233,7 +233,9 @@ async function loadRepos(manual = false) {
   repoLoading.value = true
   repoError.value = ''
   try {
-    repoOverview.value = await api.appPluginRepoRefresh()
+    const overview = await api.appPluginRepoRefresh()
+    repoOverview.value = overview
+    plugins.setRepoOverview(overview)
     if (manual) ui.notify('插件列表已刷新', 'success')
   } catch (error) {
     repoError.value = api.formatError(error)

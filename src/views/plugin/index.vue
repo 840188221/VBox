@@ -26,6 +26,7 @@ import {
 } from '@/utils/danmaku'
 import type {
   DownloadAction,
+  DownloadDanmakuItem,
   DownloadStartPayload,
   DownloadTask,
   DanmakuOverlayItem,
@@ -1551,6 +1552,7 @@ const PLUGIN_CONTROL_BUTTONS = [
   'danmaku',
   'mini-progress',
   'enhance',
+  'download',
   'quality',
   'rate',
   'volume',
@@ -1675,6 +1677,16 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
     }
     out.miniProgress = raw.miniProgress
   }
+  if (has('downloadState')) {
+    if (
+      raw.downloadState !== 'idle' &&
+      raw.downloadState !== 'downloading' &&
+      raw.downloadState !== 'paused'
+    ) {
+      throw rpcError('E_INVALID_ARGUMENT', 'downloadState 只能是 idle / downloading / paused')
+    }
+    out.downloadState = raw.downloadState
+  }
   for (const key of ['introSec', 'outroSec'] as const) {
     if (!has(key)) continue
     const value = raw[key]
@@ -1717,7 +1729,9 @@ function createPlayerControlsConfig(
     buttons: explicitButtons
       ? patch.buttons
       : PLUGIN_CONTROL_BUTTONS.filter(
-          (key) => key !== 'enhance' || sessionInfo.permissions.includes('filters'),
+          (key) =>
+            (key !== 'enhance' || sessionInfo.permissions.includes('filters')) &&
+            (key !== 'download' || sessionInfo.permissions.includes('download')),
         ),
     episodes: [],
     episodesExternal: false,
@@ -1738,11 +1752,13 @@ function createPlayerControlsConfig(
     introSec: null,
     outroSec: null,
     hidden: false,
+    downloadState: 'idle',
     loading: false,
     hovering: false,
   }
   const next = { ...defaults, ...patch }
   if (explicitButtons && next.buttons?.includes('enhance')) requirePermission('filters')
+  if (explicitButtons && next.buttons?.includes('download')) requirePermission('download')
   return next
 }
 
@@ -1752,6 +1768,7 @@ function updatePlayerControlsConfig(
 ): PluginPlayerControlsConfig {
   const next = { ...current, ...normalizePlayerControlsPatch(raw) }
   if (next.buttons?.includes('enhance')) requirePermission('filters')
+  if (next.buttons?.includes('download')) requirePermission('download')
   return next
 }
 
@@ -2572,6 +2589,37 @@ async function syncDownloads(emitEvents: boolean): Promise<DownloadTask[]> {
   return mine
 }
 
+function normalizeDownloadDanmaku(value: unknown): DownloadDanmakuItem[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: DownloadDanmakuItem[] = []
+  for (const raw of value.slice(0, 20000)) {
+    const row = asRecord(raw)
+    if (!row) continue
+    const text = asString(row.text).trim().slice(0, 200)
+    if (!text) continue
+    const timeMs = Number(row.timeMs)
+    if (!Number.isFinite(timeMs) || timeMs < 0) continue
+    const item: DownloadDanmakuItem = { timeMs: Math.floor(timeMs), text }
+    if (typeof row.mode === 'number' && Number.isFinite(row.mode)) {
+      item.mode = Math.floor(row.mode)
+    } else if (
+      row.mode === 'rtl' ||
+      row.mode === 'ltr' ||
+      row.mode === 'top' ||
+      row.mode === 'bottom'
+    ) {
+      item.mode = row.mode
+    }
+    if (typeof row.color === 'number' && Number.isFinite(row.color)) {
+      item.color = Math.floor(row.color) & 0xffffff
+    } else if (typeof row.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(row.color.trim())) {
+      item.color = row.color.trim().toLowerCase()
+    }
+    out.push(item)
+  }
+  return out.length ? out : undefined
+}
+
 async function handleDownloadCall(method: string, params: Record<string, unknown>): Promise<unknown> {
   const current = requirePermission('download')
   if (method === 'create') {
@@ -2582,17 +2630,20 @@ async function handleDownloadCall(method: string, params: Record<string, unknown
       throw rpcError('E_INVALID_ARGUMENT', 'download.create 需要有效的 URL')
     }
     if (!title) throw rpcError('E_INVALID_ARGUMENT', 'download.create 需要 title')
+    const seriesTitle = asString(request?.seriesTitle).trim().slice(0, 200) || title
+    const episodeTitle = asString(request?.episodeTitle).trim().slice(0, 200) || title
     const headers = buildPlayHeaders(request)
     const payload: DownloadStartPayload = {
       siteKey: pluginSiteKey(current),
       siteName: current.name,
-      name: title,
-      epTitle: title,
+      name: seriesTitle,
+      epTitle: episodeTitle,
       cover: asString(request.cover) || undefined,
       url,
       headers: Object.keys(headers).length ? headers : undefined,
       decryptKey: asString(request.decryptKey) || undefined,
       priority: 0,
+      danmaku: normalizeDownloadDanmaku(request.danmaku),
     }
     const task = await api.downloadStart(payload)
     const entry: PluginDownloadEntry = { url, title, task }

@@ -2,17 +2,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import DefaultLayout from '@/layouts/default/index.vue'
 import { useConfigStore } from '@/store/config'
 import { useUiStore } from '@/store/ui'
 import { isTauri, jvmPrewarm } from '@/api'
 import { useUpdateStore } from '@/store/update'
+import { usePluginsStore } from '@/store/plugins'
 
 const route = useRoute()
 const router = useRouter()
 const ui = useUiStore()
 const config = useConfigStore()
 const updates = useUpdateStore()
+const plugins = usePluginsStore()
 
 /** 独立窗口（日志 / 播放器）：不套主布局（无侧栏 / 标题栏） */
 const standalone = computed(
@@ -49,6 +52,8 @@ function handleDrop(paths: string[]) {
 
 let unlistenDrop: (() => void) | undefined
 let unlistenPluginRetract: (() => void) | undefined
+let pluginUpdateTimer: number | undefined
+let pluginUpdatePrompted = false
 
 /**
  * 启动后接管更新：先读本地已下载缓存（有就立即提示安装），
@@ -58,6 +63,42 @@ let unlistenPluginRetract: (() => void) | undefined
 function scheduleUpdateCheck() {
   if (!updates.supported || standalone.value) return
   void updates.init()
+}
+
+/** 启动后静默检查插件仓库更新；发现已安装插件可更新时提示一次 */
+function schedulePluginUpdateCheck() {
+  if (standalone.value) return
+  pluginUpdateTimer = window.setTimeout(() => {
+    pluginUpdateTimer = undefined
+    void checkPluginUpdates()
+  }, 7000)
+}
+
+async function checkPluginUpdates() {
+  const available = await plugins.checkPluginUpdates()
+  if (!available.length || pluginUpdatePrompted) return
+  pluginUpdatePrompted = true
+  const names = available
+    .slice(0, 4)
+    .map((item) => `${item.name} v${item.currentVersion} → v${item.latestVersion}`)
+    .join('、')
+  const suffix = available.length > 4 ? ` 等 ${available.length} 个插件` : ''
+  try {
+    await ElMessageBox.confirm(
+      `检测到 ${available.length} 个插件有新版本：${names}${suffix}。前往「设置 → 插件」安装更新。`,
+      '发现插件更新',
+      {
+        confirmButtonText: '去插件管理',
+        cancelButtonText: '稍后',
+        type: 'info',
+        closeOnClickModal: false,
+        distinguishCancelAndClose: true,
+      },
+    )
+    await router.push({ name: 'settings', query: { section: 'anchor-app-plugins' } })
+  } catch {
+    // 用户选择「稍后」
+  }
 }
 
 onMounted(async () => {
@@ -86,6 +127,7 @@ onMounted(async () => {
   // 后台预热 JVM 宿主：把 10–15s 的宿主冷启动藏到导航之前，第一次搜索直接见效（失败静默）
   void jvmPrewarm()
   scheduleUpdateCheck()
+  schedulePluginUpdateCheck()
 
   // Tauri 原生拖放（WebView 默认把文件拖放交给系统处理，浏览器里没有这个事件）
   if (isTauri) {
@@ -104,6 +146,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   unlistenDrop?.()
   unlistenPluginRetract?.()
+  if (pluginUpdateTimer !== undefined) {
+    window.clearTimeout(pluginUpdateTimer)
+    pluginUpdateTimer = undefined
+  }
 })
 </script>
 

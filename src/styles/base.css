@@ -49,20 +49,6 @@ img {
   max-width: 100%;
 }
 
-/* —— 通用页面容器：所有内容页统一内边距 + 块间距 —— */
-.page {
-  /* 页面内缩 16px：内容靠底色差 + 阴影分区，不靠线 */
-  padding: var(--space-4);
-  display: flex;
-  flex-flow: column;
-  gap: var(--space-4);
-}
-
-/* 内容不足一屏时撑满滚动视口：配合 PageScroll fill，页内 flex 子项（如整页空态）才有剩余高度可居中 */
-.page--fill {
-  min-height: 100%;
-}
-
 .page-header {
   display: flex;
   align-items: center;

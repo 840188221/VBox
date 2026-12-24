@@ -162,43 +162,61 @@ let pluginsLoaded = false
 let pluginsLoading = false
 
 const FILTER_PREFS_PREFIX = 'vbox.plugin.session-filters.'
+const LAST_FILTER_PREFS_PREFIX = 'vbox.plugin.session-filters-last.'
 
 interface SessionFilterPrefs {
   ids: string[]
   presets: Record<string, string>
 }
 
-function filterPrefsKey(): string {
-  return `${FILTER_PREFS_PREFIX}${props.pluginId || 'default'}`
+function filterPrefsKey(prefix = FILTER_PREFS_PREFIX): string {
+  return `${prefix}${props.pluginId || 'default'}`
 }
 
-function readSessionFilterPrefs(): SessionFilterPrefs | null {
+function parseFilterPrefs(raw: string | null): SessionFilterPrefs | null {
+  if (!raw) return null
+  const parsed = JSON.parse(raw) as Partial<SessionFilterPrefs> | null
+  if (!parsed || !Array.isArray(parsed.ids)) return null
+  const presets: Record<string, string> = {}
+  if (parsed.presets && typeof parsed.presets === 'object') {
+    for (const [key, value] of Object.entries(parsed.presets)) {
+      if (typeof value === 'string' && value) presets[key] = value
+    }
+  }
+  return {
+    ids: parsed.ids.filter((id): id is string => typeof id === 'string' && id.length > 0),
+    presets,
+  }
+}
+
+function readFilterPrefs(prefix = FILTER_PREFS_PREFIX): SessionFilterPrefs | null {
   try {
-    const raw = window.localStorage.getItem(filterPrefsKey())
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<SessionFilterPrefs> | null
-    if (!parsed || !Array.isArray(parsed.ids)) return null
-    const presets: Record<string, string> = {}
-    if (parsed.presets && typeof parsed.presets === 'object') {
-      for (const [key, value] of Object.entries(parsed.presets)) {
-        if (typeof value === 'string' && value) presets[key] = value
-      }
-    }
-    return {
-      ids: parsed.ids.filter((id): id is string => typeof id === 'string' && id.length > 0),
-      presets,
-    }
+    return parseFilterPrefs(localStorage.getItem(filterPrefsKey(prefix)))
   } catch {
     return null
   }
 }
 
-function persistSessionFilters(ids: string[], presets: Record<string, string>): void {
+function writeFilterPrefs(
+  ids: string[],
+  presets: Record<string, string>,
+  prefix = FILTER_PREFS_PREFIX,
+): void {
   try {
-    window.localStorage.setItem(filterPrefsKey(), JSON.stringify({ ids, presets }))
+    localStorage.setItem(filterPrefsKey(prefix), JSON.stringify({ ids, presets }))
   } catch {
     // localStorage 不可用时仅当前会话生效
   }
+}
+
+function readSessionFilterPrefs(): SessionFilterPrefs | null {
+  return readFilterPrefs(FILTER_PREFS_PREFIX)
+}
+
+function persistSessionFilters(ids: string[], presets: Record<string, string>): void {
+  // 当前会话选择（允许为空）；非空时同步记录「上一次开启的内容」，供主按钮一键恢复
+  writeFilterPrefs(ids, presets, FILTER_PREFS_PREFIX)
+  if (ids.length) writeFilterPrefs(ids, presets, LAST_FILTER_PREFS_PREFIX)
 }
 
 const needsFilters = computed(
@@ -254,6 +272,7 @@ async function loadPlugins(): Promise<void> {
         }
         filterIds.value = activeIds
         sessionPresets.value = presets
+        if (activeIds.length) writeFilterPrefs(activeIds, presets, LAST_FILTER_PREFS_PREFIX)
         if (stored) {
           await applySessionFilters(activeIds, presets).catch(() => {})
         }
@@ -386,6 +405,69 @@ async function onSelectPluginPreset(id: string, preset: string): Promise<void> {
   }
 }
 
+let filtersToggleBusy = false
+
+/** 控制栏「滤镜」按钮点击：有启用的滤镜则全部关闭并记住，否则恢复上次启用的一组（或默认内置超分） */
+async function onToggleFilters(): Promise<void> {
+  if (filtersToggleBusy) return
+  filtersToggleBusy = true
+  const previousIds = filterIds.value
+  const previousPresets = sessionPresets.value
+  try {
+    if (previousIds.length > 0) {
+      writeFilterPrefs(previousIds, previousPresets, LAST_FILTER_PREFS_PREFIX)
+      filterIds.value = []
+      sessionPresets.value = {}
+      try {
+        await applySessionFilters([], {})
+      } catch (error) {
+        filterIds.value = previousIds
+        sessionPresets.value = previousPresets
+        ElMessage.error(api.formatError(error))
+      }
+      return
+    }
+
+    const available = rawPlugins.value.filter((plugin) => plugin.status !== 'error')
+    const availableById = new Map(available.map((plugin) => [plugin.id, plugin] as const))
+    const saved = readFilterPrefs(LAST_FILTER_PREFS_PREFIX)
+    let nextIds = normalizeSessionFilters(
+      (saved?.ids ?? []).filter((id) => availableById.has(id)),
+    )
+    const nextPresets: Record<string, string> = {}
+    for (const id of nextIds) {
+      const plugin = availableById.get(id)
+      const savedPreset = saved?.presets[id]
+      const preset =
+        savedPreset && plugin?.shaders.some((shader) => shader.id === savedPreset)
+          ? savedPreset
+          : plugin?.preset || plugin?.shaders[0]?.id || ''
+      if (preset) nextPresets[id] = preset
+    }
+    if (!nextIds.length && available.length) {
+      const fallback = available.find((plugin) => plugin.id === 'vbox.anime4k') || available[0]
+      if (fallback) {
+        nextIds = [fallback.id]
+        const preset = fallback.preset || fallback.shaders[0]?.id || ''
+        if (preset) nextPresets[fallback.id] = preset
+      }
+    }
+    if (!nextIds.length) return
+
+    filterIds.value = nextIds
+    sessionPresets.value = nextPresets
+    try {
+      await applySessionFilters(nextIds, nextPresets)
+    } catch (error) {
+      filterIds.value = previousIds
+      sessionPresets.value = previousPresets
+      ElMessage.error(api.formatError(error))
+    }
+  } finally {
+    filtersToggleBusy = false
+  }
+}
+
 /* ---------------- 适配 PlayerControls 声明式数据 ---------------- */
 
 const episodes = computed<Episode[]>(() =>
@@ -445,6 +527,7 @@ onBeforeUnmount(() => {
       :allow-pip="false"
       :fullscreen="fullscreen"
       :disabled="status === 'error'"
+      :download-state="config.downloadState ?? 'idle'"
       @toggle="emitAction('toggle')"
       @seek="(sec: number) => emitAction('seek', { value: sec })"
       @volume="(value: number) => emitAction('volume', { value })"
@@ -455,6 +538,10 @@ onBeforeUnmount(() => {
       @replay="emitAction('replay')"
       @select-episode="(index: number) => emitAction('select-episode', { index })"
       @episodes="emitAction('episodes')"
+      @download-current="emitAction('download-current')"
+      @download-all="emitAction('download-all')"
+      @download-pause="emitAction('download-pause')"
+      @download-resume="emitAction('download-resume')"
       @toggle-loop="emitAction('toggle-loop')"
       @toggle-danmaku="emitAction('toggle-danmaku')"
       @set-danmaku-opacity="(value: number) => emitAction('set-danmaku-opacity', { value })"
@@ -478,6 +565,7 @@ onBeforeUnmount(() => {
       @set-outro="emitAction('set-outro')"
       @clear-outro="emitAction('clear-outro')"
       @fullscreen="emitAction('fullscreen')"
+      @toggle-filters="onToggleFilters"
       @toggle-plugin="onTogglePlugin"
       @select-plugin-preset="onSelectPluginPreset"
       @panel-toggle="panelOpen = $event"

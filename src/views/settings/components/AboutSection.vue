@@ -1,8 +1,9 @@
 <!-- 设置页 · 关于分区：版本 / 技术栈 / 自动更新 / 不内置任何源 -->
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import SolarIcon from '@/components/SolarIcon.vue'
 import HintBar from '@/components/HintBar.vue'
+import * as api from '@/api'
 import { useConfigStore } from '@/store/config'
 import { useUpdateStore } from '@/store/update'
 
@@ -10,6 +11,7 @@ const config = useConfigStore()
 const update = useUpdateStore()
 
 const version = computed(() => update.currentVersion || '—')
+const sdkVersion = ref('')
 
 const statusText = computed(() => {
   if (!update.supported) return '浏览器预览模式不支持自动更新（需桌面端）'
@@ -36,6 +38,14 @@ const notes = computed(() => update.available?.notes || update.cached?.notes || 
 onMounted(() => {
   // 启动后 5s 才会自动检查；提前进入设置页时这里兜底初始化（内部幂等）
   void update.init()
+  void api
+    .appPluginOverview()
+    .then((overview) => {
+      sdkVersion.value = overview.sdkVersion
+    })
+    .catch(() => {
+      sdkVersion.value = ''
+    })
 })
 </script>
 
@@ -50,6 +60,10 @@ onMounted(() => {
       <div class="about-row">
         <dt class="about-key">应用</dt>
         <dd class="about-value">VBox {{ version }}</dd>
+      </div>
+      <div class="about-row">
+        <dt class="about-key">SDK 版本</dt>
+        <dd class="about-value">{{ sdkVersion || '—' }}</dd>
       </div>
       <div class="about-row">
         <dt class="about-key">标语</dt>

@@ -277,7 +277,7 @@ onActivated(() => {
 </script>
 
 <template>
-  <div class="page cloud-search-page">
+  <div class="vbox-page-fixed cloud-search-page">
       <header class="search-top">
         <div class="search-left">
           <section class="search-bar vbox-panel">

@@ -49,8 +49,8 @@ const TABS: { value: StatusTab; label: string }[] = [
 ]
 
 const activeTab = ref<StatusTab>('all')
-/** 下载来源：点播 / 直播 / 云盘 / 插件 */
-const sourceKey = ref('vod')
+/** 下载来源：全部 / 点播 / 直播 / 云盘 / 插件 */
+const sourceKey = ref('all')
 
 const sourceTasks = computed(() =>
   store.tasks.filter((task) => matchesLibrarySource(task.siteKey, sourceKey.value)),
@@ -118,11 +118,14 @@ function onCachePlay(entry: CachedEpisode) {
   })
 }
 
-/** 从缓存下载：完整缓存走离线导出，不完整则回退 source 补流 */
-async function onCacheDownload(entry: CachedEpisode) {
+/** 从缓存导出为文件：完整缓存走离线导出，不完整则复用缓存补流后导出 */
+async function onCacheExport(entry: CachedEpisode) {
   try {
     const task = await api.playbackCacheDownload(entry.id)
-    ui.notify(task.status === 'completed' ? '已有可用成品' : '已加入下载任务', 'success')
+    ui.notify(
+      task.status === 'completed' ? '已有导出文件' : '已开始导出，可在下载页查看进度',
+      'success',
+    )
     viewMode.value = 'downloads'
     activeTab.value =
       task.status === 'completed'
@@ -132,7 +135,46 @@ async function onCacheDownload(entry: CachedEpisode) {
           : 'downloading'
     await store.refresh()
   } catch (e) {
-    ui.notify('缓存下载失败：' + api.formatError(e), 'error')
+    ui.notify('导出失败：' + api.formatError(e), 'error')
+  }
+}
+
+/** 批量导出全部完整缓存（一次启动多条后台导出任务，由后端串行落盘） */
+const exportingAllCache = ref(false)
+async function onCacheExportAll() {
+  if (exportingAllCache.value) return
+  const targets = cacheEntries.value.filter((entry) => entry.complete)
+  if (!targets.length) {
+    ui.notify('暂无可导出的完整缓存', 'info')
+    return
+  }
+  exportingAllCache.value = true
+  let started = 0
+  let existing = 0
+  let failed = 0
+  try {
+    for (const entry of targets) {
+      try {
+        const task = await api.playbackCacheDownload(entry.id)
+        if (task.status === 'completed') existing += 1
+        else started += 1
+      } catch {
+        failed += 1
+      }
+    }
+    const parts = [
+      started ? `已开始导出 ${started} 集` : '',
+      existing ? `${existing} 集已有导出文件` : '',
+      failed ? `${failed} 集失败` : '',
+    ].filter(Boolean)
+    ui.notify(parts.join('，'), failed ? 'warning' : 'success')
+    if (started > 0 || existing > 0) {
+      viewMode.value = 'downloads'
+      activeTab.value = started > 0 ? 'downloading' : 'completed'
+      await store.refresh()
+    }
+  } finally {
+    exportingAllCache.value = false
   }
 }
 
@@ -377,7 +419,7 @@ onActivated(() => {
 
 <template>
   <PageScroll fill>
-    <div class="page page--fill downloads-page">
+    <div class="vbox-page-content downloads-page">
     <!-- 页头：标题 + 状态筛选 tab + 统计/目录 + 全局圆形操作 -->
     <PageHead class="downloads-head" wrap>
       <div class="header-left">
@@ -457,6 +499,7 @@ onActivated(() => {
       </template>
     </PageHead>
 
+    <div class="vbox-page-body">
     <!-- 浏览器预览才提示：任务为本地演示数据，不会真实下载 -->
     <HintBar v-if="isDemo">
       浏览器预览模式：以下为本地演示数据，不会真实下载；桌面端由 Rust 下载引擎执行。
@@ -475,7 +518,7 @@ onActivated(() => {
         v-else-if="store.isEmpty"
         fill
         title="暂无下载任务"
-        desc="在详情页点「下载」或「下载全部」加入下载任务"
+        desc="在详情页点「下载」或「下载全集」加入下载任务"
         action-text="去点播"
         @action="goVod"
       />
@@ -523,8 +566,10 @@ onActivated(() => {
         :entries="filteredCacheEntries"
         :filter="cacheTab"
         :loading="cacheLoading"
+        :exporting-all="exportingAllCache"
         @play="onCachePlay"
-        @download="onCacheDownload"
+        @export="onCacheExport"
+        @export-all="onCacheExportAll"
         @remove="onCacheRemove"
       />
     </template>
@@ -544,6 +589,7 @@ onActivated(() => {
       @cancel="confirmOpen = false"
       @update:open="confirmOpen = $event"
     />
+    </div>
     </div>
   </PageScroll>
 </template>

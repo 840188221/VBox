@@ -79,7 +79,6 @@ defineExpose({ updateArrows })
 <template>
   <!-- 不足两条线路时无需切换，整块隐藏 -->
   <div v-if="groups.length > 1" class="episode-lines">
-    <span class="label">线路</span>
     <div class="chips-wrap" @wheel="onWheel">
       <div
         ref="viewport"
@@ -129,17 +128,10 @@ defineExpose({ updateArrows })
 <style scoped>
 .episode-lines {
   display: flex;
-  align-items: flex-start;
+  flex: 0 1 auto;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
-}
-
-.label {
-  flex-shrink: 0;
-  padding: 7px 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1;
 }
 
 /* 单行视口：溢出横向滚动、滚动条隐藏；箭头浮在两端（同首页状态 tab） */

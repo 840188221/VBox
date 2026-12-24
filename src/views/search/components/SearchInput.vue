@@ -85,15 +85,63 @@ function onKeydown(evt: Event) {
 
 /* 保留：搜索输入撑满布局（min-width:0，与路径输入不同） */
 .search-input {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   width: 100%;
   min-width: 0;
+  height: 40px;
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
 }
 
 .search-input :deep(.el-input) {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  height: 32px;
+}
+
+.search-input :deep(.el-input__wrapper) {
+  height: 32px;
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+  box-shadow: none;
+}
+
+.search-input :deep(.el-input__wrapper:hover) {
+  box-shadow: none;
+}
+
+.search-input :deep(.el-input__wrapper.is-focus) {
+  box-shadow: var(--ring);
+}
+
+.search-input :deep(.el-input__inner) {
+  height: 32px;
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 32px;
+}
+
+.search-input :deep(.el-input__prefix) {
+  color: var(--text-muted);
+}
+
+.search-input :deep(.el-input__clear) {
+  color: var(--text-muted);
+}
+
+.search-input :deep(.el-button) {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
 }
 </style>

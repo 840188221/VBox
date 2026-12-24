@@ -700,7 +700,7 @@ function goBack() {
 </script>
 
 <template>
-  <div class="page search-page">
+  <div class="search-page vbox-page-fixed">
     <!-- 顶部：紧凑模式（msearch 进入：返回 + 剧名 + 刷新）/ 常规模式（搜索框 + 历史 + 热搜） -->
     <section
       v-if="compactMode"
@@ -742,16 +742,20 @@ function goBack() {
         </template>
       </el-button>
     </section>
-    <section v-else class="search-top">
-      <div class="search-left">
-        <section class="search-bar vbox-panel">
-          <el-button
-            circle
-            aria-label="返回点播首页"
-            @click="goBack"
-          >
-            <template #icon><SolarIcon name="arrow-left" /></template>
-          </el-button>
+    <template v-else>
+      <header class="search-page-head vbox-page-header">
+        <button
+          type="button"
+          class="vbox-icon-btn vbox-page-header__back vbox-page-header__back--titled"
+          aria-label="返回点播首页"
+          title="返回"
+          @click="goBack"
+        >
+          <SolarIcon name="arrow-left" size="16" />
+          <span class="vbox-page-header__back-sep" aria-hidden="true"></span>
+          <span class="vbox-page-header__name">搜索</span>
+        </button>
+        <div class="search-head-input">
           <SearchInput
             ref="inputRef"
             :model-value="searchStore.keyword"
@@ -760,21 +764,22 @@ function goBack() {
             @search="runSearch"
             @clear="onClearInput"
           />
-        </section>
+        </div>
+      </header>
+      <section class="search-top">
+        <HotSearch
+          :items="searchStore.hotKeywords"
+          :loading="searchStore.hotLoading"
+          @pick="onPick"
+        />
         <KeywordHistory
           :items="searchStore.history"
           @pick="onPick"
           @remove="onRemove"
           @clear="onClearHistory"
         />
-      </div>
-      <HotSearch
-        class="hot-panel"
-        :items="searchStore.hotKeywords"
-        :loading="searchStore.hotLoading"
-        @pick="onPick"
-      />
-    </section>
+      </section>
+    </template>
 
     <!-- 结果：3/7 布局（左站点 / 右当前站点卡片） -->
     <section class="search-results">
@@ -971,44 +976,29 @@ function goBack() {
 
 /* 保留：搜索框插槽样式 */
 /* 页面固定一屏：顶部搜索区 + 下方结果区各自内部滚动（内容区外层 el-scrollbar 不再滚动） */
-.search-page {
-  position: relative;
-  z-index: 1;
-  height: calc(100vh - var(--titlebar-h));
-  box-sizing: border-box;
-  overflow: hidden;
+
+.search-page-head {
+  flex: none;
+  min-width: 0;
 }
 
-/* —— 顶部左右布局（固定高度：右侧热搜内部滚动，左侧历史铺满剩余空间） —— */
+.search-head-input {
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  min-width: 160px;
+  margin-left: auto;
+}
+
+/* —— 顶部两张卡片：官方热搜在左、搜索历史在右；固定高度，热搜只露出 3 行 —— */
 .search-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 34%);
   gap: var(--space-4);
   flex-shrink: 0;
-  height: 208px;
+  height: 158px;
   min-height: 0;
 }
-
-.search-left {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.search-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  min-width: 0;
-}
-
-.search-bar :deep(.search-input) {
-  flex: 1;
-  min-width: 0;
-}
-
 
 .hot-panel {
   min-width: 0;

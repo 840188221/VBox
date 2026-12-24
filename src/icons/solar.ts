@@ -49,6 +49,8 @@ import { DownloadMinimalisticIcon as DownloadMinimalisticLinear } from '@solar-i
 import { DownloadMinimalisticIcon as DownloadMinimalisticLineDuotone } from '@solar-icons/vue/line-duotone/download-minimalistic'
 import { FilePenIcon as FilePenLinear } from '@solar-icons/vue/linear/file-pen'
 import { FilePenIcon as FilePenLineDuotone } from '@solar-icons/vue/line-duotone/file-pen'
+import { FlameIcon as FlameLinear } from '@solar-icons/vue/linear/flame'
+import { FlameIcon as FlameLineDuotone } from '@solar-icons/vue/line-duotone/flame'
 import { FlagIcon as FlagLinear } from '@solar-icons/vue/linear/flag'
 import { FlagIcon as FlagLineDuotone } from '@solar-icons/vue/line-duotone/flag'
 import { Flag2Icon as Flag2Linear } from '@solar-icons/vue/linear/flag-2'
@@ -181,6 +183,7 @@ export const solarIcons = {
   'download-minimalistic': { linear: DownloadMinimalisticLinear, lineDuotone: DownloadMinimalisticLineDuotone },
   'file-pen': { linear: FilePenLinear, lineDuotone: FilePenLineDuotone },
   flag: { linear: FlagLinear, lineDuotone: FlagLineDuotone },
+  flame: { linear: FlameLinear, lineDuotone: FlameLineDuotone },
   'flag-2': { linear: Flag2Linear, lineDuotone: Flag2LineDuotone },
   'folder-open': { linear: FolderOpenLinear, lineDuotone: FolderOpenLineDuotone },
   'full-screen': { linear: FullScreenLinear, lineDuotone: FullScreenLineDuotone },

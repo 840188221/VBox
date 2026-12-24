@@ -18,7 +18,6 @@ import { usePlayerExtras } from '@/composables/usePlayerExtras'
 import { usePlaybackMarkers } from '@/composables/usePlaybackMarkers'
 import { decideAdvance, type AdvanceDecision } from '@/services/playback-flow'
 import { useUiStore } from '@/store/ui'
-import { useDownloadsStore } from '@/store/downloads'
 import type { DownloadFileInfo, Episode, PlayerState, PlayerTrack } from '@/types'
 
 const props = withDefaults(
@@ -53,9 +52,7 @@ const props = withDefaults(
     loadingText?: string
     /** 无媒体时的错误文案（解析失败），显示 error 态 + 重试 */
     errorText?: string
-    /** 单片「边下边播」开关状态（详情页算好：本片覆盖优先，否则跟随全局设置） */
-    autoSave?: boolean
-    /** 当前播放集的站点 / 线路 / 影片 / 集信息；用于「保存本集」计算下载目录 */
+    /** 当前播放集的站点 / 线路 / 影片 / 集信息；用于播放缓存 manifest 与导出目录计算 */
     saveInfo?: DownloadFileInfo | null
     /** 独立播放器窗口模式：窗格铺满整个窗口（无 16:9 / 圆角），并显示 HDR 标识 */
     windowMode?: boolean
@@ -81,7 +78,6 @@ const props = withDefaults(
     loading: false,
     loadingText: '',
     errorText: '',
-    autoSave: false,
     saveInfo: null,
     windowMode: false,
     detached: false,
@@ -93,7 +89,9 @@ const emit = defineEmits<{
   (e: 'prev'): void
   (e: 'next'): void
   (e: 'select-episode', index: number): void
-  (e: 'toggle-auto-save'): void
+  /** 控制条「下载本集 / 下载全部」：交给详情页走统一下载流程 */
+  (e: 'download-current'): void
+  (e: 'download-all'): void
   /** 播放器进入 error 态（详情页据此做「复用缓存地址失效 → 重新解析」回退） */
   (e: 'error', message: string): void
   /** 控制条「弹窗播放」：交给详情页切到独立播放器窗口 */
@@ -103,7 +101,6 @@ const emit = defineEmits<{
 }>()
 
 const ui = useUiStore()
-const downloads = useDownloadsStore()
 
 /** 播放器状态 / 命令 / 视频洞矩形的唯一来源。 */
 const {
@@ -142,7 +139,6 @@ const seriesName = computed(() => props.seriesName ?? '')
 const episodeLabel = computed(() => props.episodeLabel ?? '')
 const markerKey = computed(() => props.markerKey ?? '')
 const saveInfo = computed(() => props.saveInfo)
-const autoSave = computed(() => props.autoSave)
 const windowMode = computed(() => Boolean(props.windowMode))
 const detached = computed(() => Boolean(props.detached))
 const episodes = computed(() => props.episodes)
@@ -239,6 +235,13 @@ const {
 
 const {
   danmaku,
+  danmakuOpacity,
+  danmakuSpeed,
+  danmakuFontSize,
+  danmakuArea,
+  danmakuFontFamily,
+  danmakuFontWeight,
+  danmakuColor,
   danmakuItems,
   danmakuEpoch,
   enhance,
@@ -248,12 +251,12 @@ const {
   activeSubtitle,
   activeAudio,
   activeAudioLabel,
-  canSaveEpisode,
-  saveState,
   subtitleDialogOpen,
   onlineSubtitleQuery,
   loadDanmakuForCurrent,
   toggleDanmaku,
+  toggleSubtitle,
+  toggleFilters,
   onEnhance,
   onTogglePlugin,
   onSelectPluginPreset,
@@ -262,17 +265,19 @@ const {
   onLoadSubtitle,
   onSearchOnlineSubtitle,
   onOnlineSubtitleLoaded,
-  onSaveEpisode,
   onRate,
+  setDanmakuOpacity,
+  setDanmakuSpeed,
+  setDanmakuFontSize,
+  setDanmakuArea,
+  setDanmakuFontFamily,
+  setDanmakuFontWeight,
+  setDanmakuColor,
 } = usePlayerExtras({
   playerState,
   ui,
-  downloads,
   title,
   seriesName,
-  episodeLabel,
-  cover,
-  saveInfo,
   setRate,
 })
 
@@ -459,6 +464,13 @@ defineExpose({
         :danmaku="danmaku"
         :danmaku-items="danmakuItems"
         :danmaku-epoch="danmakuEpoch"
+        :danmaku-opacity="danmakuOpacity"
+        :danmaku-speed="danmakuSpeed"
+        :danmaku-font-size="danmakuFontSize"
+        :danmaku-area="danmakuArea"
+        :danmaku-font-family="danmakuFontFamily"
+        :danmaku-font-weight="danmakuFontWeight"
+        :danmaku-color="danmakuColor"
         :episodes="episodes"
         :active-episode="activeEpisode"
         :subtitle-tracks="subtitleTracks"
@@ -470,9 +482,6 @@ defineExpose({
         :plugin-items="pluginItems"
         :intro-sec="introSec"
         :outro-sec="outroSec"
-        :can-save="canSaveEpisode"
-        :save-state="saveState"
-        :auto-save="autoSave"
         :disabled="status === 'error'"
         @activity="onActivity"
         @leave="onLeave"
@@ -489,11 +498,20 @@ defineExpose({
         @select-episode="onSelectEpisode"
         @toggle-loop="toggleLoop"
         @toggle-danmaku="toggleDanmaku"
+        @set-danmaku-opacity="setDanmakuOpacity"
+        @set-danmaku-speed="setDanmakuSpeed"
+        @set-danmaku-font-size="setDanmakuFontSize"
+        @set-danmaku-area="setDanmakuArea"
+        @set-danmaku-font-family="setDanmakuFontFamily"
+        @set-danmaku-font-weight="setDanmakuFontWeight"
+        @set-danmaku-color="setDanmakuColor"
+        @toggle-subtitle="toggleSubtitle"
         @select-subtitle="onSelectSubtitle"
         @load-subtitle="onLoadSubtitle"
         @search-online-subtitle="onSearchOnlineSubtitle"
         @select-audio="onSelectAudio"
         @enhance="onEnhance"
+        @toggle-filters="toggleFilters"
         @toggle-plugin="onTogglePlugin"
         @select-plugin-preset="onSelectPluginPreset"
         @rate="onRate"
@@ -505,8 +523,8 @@ defineExpose({
         @set-outro="setOutro"
         @clear-intro="clearIntro"
         @clear-outro="clearOutro"
-        @save-episode="onSaveEpisode"
-        @toggle-auto-save="emit('toggle-auto-save')"
+        @download-current="emit('download-current')"
+        @download-all="emit('download-all')"
         @panel-toggle="onPanelToggle"
       />
     </PlayerSurface>

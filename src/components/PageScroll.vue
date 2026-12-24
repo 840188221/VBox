@@ -9,26 +9,9 @@ withDefaults(defineProps<{ fill?: boolean }>(), { fill: false })
 
 <template>
   <el-scrollbar
-    class="page-scroll"
-    :class="{ 'page-scroll--fill': fill }"
+    class="page-scroll vbox-page-scroll"
+    :class="{ 'page-scroll--fill vbox-page-scroll--fill': fill }"
   >
     <slot />
   </el-scrollbar>
 </template>
-
-<style scoped>
-
-/* 保留：el-scrollbar__view 内部 DOM，页面撑满高度布局；各处取值不同 */
-.page-scroll {
-  height: 100%;
-}
-
-.page-scroll :deep(.el-scrollbar__view) {
-  min-height: 100%;
-}
-
-/* 给百分比 min-height 一个确定的包含块高度，页面才能真的撑满一屏 */
-.page-scroll--fill :deep(.el-scrollbar__view) {
-  height: 100%;
-}
-</style>

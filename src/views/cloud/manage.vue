@@ -149,7 +149,7 @@ onActivated(() => void loadDir())
 
 <template>
   <PageScroll>
-    <div class="page cloud-manage-page">
+    <div class="vbox-page-content cloud-manage-page">
       <header class="manage-top">
         <el-button
           circle
@@ -308,7 +308,6 @@ onActivated(() => void loadDir())
 </template>
 
 <style scoped>
-/* 与其它内容页统一：内边距与块间距由全局 .page 提供 */
 .cloud-manage-page {
   min-height: 100%;
 }

@@ -214,7 +214,6 @@ const metaText = computed(() => {
           <el-button
             circle
             type="danger"
-            plain
             aria-label="删除记录"
             @click="emit('remove', task)"
           >
@@ -231,7 +230,6 @@ const metaText = computed(() => {
           <el-button
             circle
             type="danger"
-            plain
             aria-label="删除记录"
             @click="emit('remove', task)"
           >

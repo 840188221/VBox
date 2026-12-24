@@ -1,5 +1,7 @@
 <!-- 搜索页 · 热搜条目：豆瓣热门片名派生的 tag 标签云（可点击直接搜索） -->
 <script setup lang="ts">
+import SolarIcon from '@/components/SolarIcon.vue'
+
 defineProps<{
   /** 热搜关键词（由 store 从豆瓣首页提取，失败时用兜底词） */
   items: string[]
@@ -11,7 +13,7 @@ const emit = defineEmits<{
   (e: 'pick', keyword: string): void
 }>()
 
-/** 热力配色：越靠前越红，用一条 --heat 变量驱动底色/文字/圆标，不参与 T3 标签体系 */
+/** 热力配色：越靠前越红，用一条 --heat 变量驱动小火焰颜色 */
 function heatColor(index: number): string {
   if (index < 3) return 'var(--el-color-danger)'
   if (index < 8) return 'var(--el-color-warning)'
@@ -34,10 +36,12 @@ function heatColor(index: number): string {
           :class="{ 'is-top': index < 3 }"
           type="button"
           :style="{ '--heat': heatColor(index) }"
+          :title="keyword"
           @click="emit('pick', keyword)"
         >
+          <SolarIcon name="flame" size="12" class="hot-icon" />
           <span class="hot-rank">{{ index + 1 }}</span>
-          {{ keyword }}
+          <span class="hot-word">{{ keyword }}</span>
         </button>
         <span v-if="!items.length && !loading" class="hot-empty">暂无热搜数据</span>
       </div>
@@ -51,100 +55,111 @@ function heatColor(index: number): string {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: 100%;
   padding: var(--space-3);
+  overflow: hidden;
 }
 
 .hot-head {
   display: flex;
-  align-items: baseline;
+  flex: none;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
-  flex-shrink: 0;
 }
 
 .hot-title {
   margin: 0;
+  color: var(--text);
   font-size: 14px;
   font-weight: 600;
-  color: var(--text);
+  line-height: 1.4;
 }
 
 .hot-loading {
-  font-size: 12px;
   color: var(--text-faint);
+  font-size: var(--fs-meta);
 }
 
 .hot-scroll {
-  flex: 1;
-  min-height: 0;
+  flex: none;
+  width: 100%;
+  height: calc(30px * 3 + var(--space-1) * 2);
 }
 
 .hot-tags {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
 }
 
-/* 热力 chip：无描边，靠"染色底 + 提亮文字"表达热度，越靠前越暖越实 */
 .hot-tag {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
+  width: auto;
   max-width: 100%;
-  height: 32px;
-  padding: 0 13px;
+  height: 30px;
+  min-width: 0;
+  padding: 0 var(--space-1);
   overflow: hidden;
   border: 0;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--heat) 16%, var(--el-bg-color-page));
-  color: color-mix(in srgb, var(--heat) 82%, var(--el-text-color-primary));
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-regular);
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
+  text-align: left;
   white-space: nowrap;
-  text-overflow: ellipsis;
   cursor: pointer;
   transition:
     background-color var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
 }
 
-/* 前三名：底色更重，字回归正文色，热度靠面积与浓度顶住 */
 .hot-tag.is-top {
-  background: color-mix(in srgb, var(--heat) 30%, var(--el-bg-color-page));
-  color: var(--el-text-color-primary);
+  color: var(--text);
   font-weight: 600;
 }
 
-.hot-tag.is-top .hot-rank {
-  color: color-mix(in srgb, var(--heat) 70%, var(--el-text-color-primary));
-}
-
-.hot-tag:hover {
-  background: color-mix(in srgb, var(--heat) 26%, var(--el-bg-color-page));
-  color: color-mix(in srgb, var(--heat) 92%, var(--el-text-color-primary));
-}
-
+.hot-tag:hover,
 .hot-tag.is-top:hover {
-  background: color-mix(in srgb, var(--heat) 40%, var(--el-bg-color-page));
-  color: var(--el-text-color-primary);
+  background: var(--surface-2);
+  color: var(--text);
 }
 
 .hot-tag:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--heat) 45%, var(--el-bg-color-page));
+  box-shadow: var(--ring);
+}
+
+.hot-icon {
+  flex: none;
+  color: var(--heat);
 }
 
 .hot-rank {
-  font-weight: 700;
-  opacity: 0.85;
+  flex: none;
+  min-width: 0;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+.hot-word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hot-empty {
-  font-size: 12px;
   color: var(--text-faint);
+  font-size: var(--fs-meta);
 }
 </style>

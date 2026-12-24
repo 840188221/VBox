@@ -14,51 +14,17 @@ withDefaults(
 
 <template>
   <header
-    class="page-head"
+    class="page-head vbox-page-head"
     :class="{ 'is-sticky': sticky, 'is-wrap': wrap }"
   >
-    <div class="page-head__lead">
+    <div class="page-head__lead vbox-page-head__lead">
       <slot />
     </div>
     <div
       v-if="$slots.tools"
-      class="page-head__tools"
+      class="page-head__tools vbox-page-head__tools"
     >
       <slot name="tools" />
     </div>
   </header>
 </template>
-
-<style scoped>
-.page-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.page-head.is-sticky {
-  position: sticky;
-  top: 6px;
-  z-index: 99;
-}
-
-.page-head.is-wrap {
-  flex-wrap: wrap;
-}
-
-.page-head__lead {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.page-head__tools {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-2);
-}
-</style>

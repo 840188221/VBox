@@ -1,4 +1,4 @@
-// 播放器附加能力：弹幕偏好、画质插件、字幕轨、保存本集。
+// 播放器附加能力：弹幕偏好、画质插件、字幕轨。
 // 循环/片头片尾在 usePlaybackMarkers；「结束/片尾后做什么」在 services/playback-flow。
 import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue'
 import {
@@ -8,9 +8,6 @@ import {
   playerAddSubtitle,
   playerPickSubtitle,
   playerPrefs,
-  playerSaveCurrent,
-  playerSavePause,
-  playerSaveResume,
   playerSetAudioTrack,
   playerSetEnhance,
   playerSetSubtitleTrack,
@@ -18,11 +15,24 @@ import {
   pluginSetEnabled,
   pluginSetPreset,
 } from '@/api'
-import type { DanmakuOverlayItem, DownloadFileInfo, PlayerState, PluginInfo } from '@/types'
+import type { DanmakuOverlayItem, PlayerState, PluginInfo } from '@/types'
+import {
+  DEFAULT_DANMAKU_COLOR,
+  DEFAULT_DANMAKU_FONT_FAMILY,
+  DEFAULT_DANMAKU_FONT_WEIGHT,
+  normalizeDanmakuColor,
+  normalizeDanmakuFontFamily,
+  normalizeDanmakuFontWeight,
+} from '@/utils/danmaku'
 
 type Notify = (text: string, level?: 'success' | 'info' | 'warning' | 'error') => unknown
 
+type DanmakuArea = 'quarter' | 'half' | 'threeQuarter' | 'full'
+
 const PREF_DANMAKU = 'vbox.player.danmaku'
+const PREF_SUBTITLE_LAST = 'vbox.player.subtitle-last'
+const PREF_DANMAKU_SETTINGS = 'vbox.player.danmaku-settings'
+const PREF_FILTERS_LAST = 'vbox.player.filters-last'
 const BUNDLED_PLUGIN_ID = 'vbox.anime4k'
 const ENHANCE_PRESETS = ['lite', 'standard', 'strong']
 
@@ -44,18 +54,121 @@ function writeBoolPref(key: string, value: boolean) {
   }
 }
 
+function readStringPref(key: string, fallback = ''): string {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw === null ? fallback : raw
+  } catch {
+    return fallback
+  }
+}
+
+function writeStringPref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // localStorage 不可用时仅内存态
+  }
+}
+
+function readJsonPref<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    return JSON.parse(raw) as T
+  } catch {
+    return null
+  }
+}
+
+function writeJsonPref(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // localStorage 不可用时仅内存态
+  }
+}
+
+function normalizeDanmakuArea(value: unknown, fallback: DanmakuArea = 'quarter'): DanmakuArea {
+  return value === 'quarter' || value === 'half' || value === 'threeQuarter' || value === 'full'
+    ? value
+    : fallback
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return fallback
+  return Math.min(max, Math.max(min, num))
+}
+
+interface DanmakuSettings {
+  opacity: number
+  speed: number
+  fontSize: number
+  area: DanmakuArea
+  fontFamily: typeof DEFAULT_DANMAKU_FONT_FAMILY
+  fontWeight: number
+  color: string
+}
+
+const DEFAULT_DANMAKU_SETTINGS: DanmakuSettings = {
+  opacity: 0.9,
+  speed: 150,
+  fontSize: 16,
+  area: 'quarter',
+  fontFamily: DEFAULT_DANMAKU_FONT_FAMILY,
+  fontWeight: DEFAULT_DANMAKU_FONT_WEIGHT,
+  color: DEFAULT_DANMAKU_COLOR,
+}
+
+function readDanmakuSettings(): DanmakuSettings {
+  const stored = readJsonPref<Partial<DanmakuSettings>>(PREF_DANMAKU_SETTINGS)
+  if (!stored || typeof stored !== 'object') return { ...DEFAULT_DANMAKU_SETTINGS }
+  return {
+    opacity: clampNumber(stored.opacity, 0.1, 1, DEFAULT_DANMAKU_SETTINGS.opacity),
+    speed: clampNumber(stored.speed, 60, 320, DEFAULT_DANMAKU_SETTINGS.speed),
+    fontSize: clampNumber(stored.fontSize, 12, 30, DEFAULT_DANMAKU_SETTINGS.fontSize),
+    area: normalizeDanmakuArea(stored.area, DEFAULT_DANMAKU_SETTINGS.area),
+    fontFamily: normalizeDanmakuFontFamily(stored.fontFamily, DEFAULT_DANMAKU_SETTINGS.fontFamily),
+    fontWeight: normalizeDanmakuFontWeight(stored.fontWeight, DEFAULT_DANMAKU_SETTINGS.fontWeight),
+    color: normalizeDanmakuColor(stored.color, DEFAULT_DANMAKU_SETTINGS.color),
+  }
+}
+
+interface SavedFilterState {
+  id: string
+  preset: string
+}
+
+function readSavedFilters(): SavedFilterState[] {
+  const raw = readJsonPref<unknown>(PREF_FILTERS_LAST)
+  if (!Array.isArray(raw)) return []
+  const out: SavedFilterState[] = []
+  const seen = new Set<string>()
+  for (const row of raw) {
+    if (!row || typeof row !== 'object') continue
+    const item = row as Record<string, unknown>
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, preset: typeof item.preset === 'string' ? item.preset : '' })
+  }
+  return out
+}
+
+function writeSavedFilters(items: SavedFilterState[]) {
+  if (!items.length) return
+  writeJsonPref(PREF_FILTERS_LAST, items)
+}
+
 export function usePlayerExtras(options: {
   playerState: Readonly<Ref<PlayerState>>
   ui: { notify: Notify }
-  downloads: { refresh: () => unknown }
   title: ComputedRef<string>
   seriesName: ComputedRef<string>
-  episodeLabel: ComputedRef<string>
-  cover: ComputedRef<string | null>
-  saveInfo: ComputedRef<DownloadFileInfo | null>
   setRate: (rate: number) => Promise<void>
 }) {
-  const { playerState, ui, downloads, title, seriesName } = options
+  const { playerState, ui, title, seriesName } = options
 
   /* ---------------- 本地偏好 ---------------- */
 
@@ -64,6 +177,68 @@ export function usePlayerExtras(options: {
   const enhance = ref('off')
 
   watch(danmaku, (value) => writeBoolPref(PREF_DANMAKU, value))
+
+  /* ---------------- 弹幕外观（宿主播放器与插件控制条共用；关闭弹幕后保留设置） ---------------- */
+
+  const storedDanmaku = readDanmakuSettings()
+  const danmakuOpacity = ref(storedDanmaku.opacity)
+  const danmakuSpeed = ref(storedDanmaku.speed)
+  const danmakuFontSize = ref(storedDanmaku.fontSize)
+  const danmakuArea = ref<DanmakuArea>(storedDanmaku.area)
+  const danmakuFontFamily = ref(storedDanmaku.fontFamily)
+  const danmakuFontWeight = ref(storedDanmaku.fontWeight)
+  const danmakuColor = ref(storedDanmaku.color)
+
+  watch(
+    [
+      danmakuOpacity,
+      danmakuSpeed,
+      danmakuFontSize,
+      danmakuArea,
+      danmakuFontFamily,
+      danmakuFontWeight,
+      danmakuColor,
+    ],
+    () => {
+      writeJsonPref(PREF_DANMAKU_SETTINGS, {
+        opacity: danmakuOpacity.value,
+        speed: danmakuSpeed.value,
+        fontSize: danmakuFontSize.value,
+        area: danmakuArea.value,
+        fontFamily: danmakuFontFamily.value,
+        fontWeight: danmakuFontWeight.value,
+        color: danmakuColor.value,
+      } satisfies DanmakuSettings)
+    },
+  )
+
+  function setDanmakuOpacity(value: number) {
+    danmakuOpacity.value = clampNumber(value, 0.1, 1, danmakuOpacity.value)
+  }
+
+  function setDanmakuSpeed(value: number) {
+    danmakuSpeed.value = Math.round(clampNumber(value, 60, 320, danmakuSpeed.value))
+  }
+
+  function setDanmakuFontSize(value: number) {
+    danmakuFontSize.value = Math.round(clampNumber(value, 12, 30, danmakuFontSize.value))
+  }
+
+  function setDanmakuArea(value: DanmakuArea) {
+    danmakuArea.value = normalizeDanmakuArea(value, danmakuArea.value)
+  }
+
+  function setDanmakuFontFamily(value: unknown) {
+    danmakuFontFamily.value = normalizeDanmakuFontFamily(value, danmakuFontFamily.value)
+  }
+
+  function setDanmakuFontWeight(value: number) {
+    danmakuFontWeight.value = normalizeDanmakuFontWeight(value, danmakuFontWeight.value)
+  }
+
+  function setDanmakuColor(value: unknown) {
+    danmakuColor.value = normalizeDanmakuColor(value, danmakuColor.value)
+  }
 
   /* ---------------- 画质增强 / 插件 ---------------- */
 
@@ -102,14 +277,101 @@ export function usePlayerExtras(options: {
     enhance.value = bundled.enabled && ENHANCE_PRESETS.includes(preset) ? preset : 'off'
   }
 
+  /** 当前启用的滤镜插件快照（记住上一次开启的内容，供控制栏点击一键关闭/恢复） */
+  function activePluginSnapshot(): SavedFilterState[] {
+    return pluginItems.value
+      .filter((plugin) => plugin.enabled)
+      .map((plugin) => ({ id: plugin.id, preset: plugin.preset || '' }))
+  }
+
   async function loadPlugins() {
     try {
       const overview = await pluginOverview()
       // 安全模式下后端不加载插件，浮层也不展示，避免误导为「已生效」
-      pluginItems.value = overview.disabled ? [] : overview.plugins
-      if (!overview.disabled) syncEnhanceFromPlugins()
+      pluginItems.value = overview.disabled
+        ? []
+        : overview.plugins.map((plugin) => ({
+            ...plugin,
+            available:
+              plugin.status !== 'error' &&
+              (plugin.shaders.length > 0 ||
+                plugin.videoFilters.length > 0 ||
+                plugin.audioFilters.length > 0),
+          }))
+      if (!overview.disabled) {
+        syncEnhanceFromPlugins()
+        const active = activePluginSnapshot()
+        if (active.length) writeSavedFilters(active)
+      }
     } catch {
       pluginItems.value = []
+    }
+  }
+
+  let filterToggleBusy = false
+
+  /** 控制栏「滤镜」按钮点击：有启用的滤镜则全部关闭并记住，否则恢复上次启用的一组（或默认内置超分） */
+  async function toggleFilters() {
+    if (filterToggleBusy) return
+    filterToggleBusy = true
+    try {
+      const active = pluginItems.value.filter((plugin) => plugin.enabled)
+      if (active.length) {
+        writeSavedFilters(activePluginSnapshot())
+        for (const plugin of active) {
+          await pluginSetEnabled(plugin.id, false).catch(() => {})
+        }
+        await loadPlugins()
+        ui.notify('已关闭全部滤镜', 'info')
+        return
+      }
+
+      const available = new Map(
+        pluginItems.value
+          .filter((plugin) => plugin.status !== 'error')
+          .map((plugin) => [plugin.id, plugin] as const),
+      )
+      const targets: Array<{ plugin: PluginInfo; preset: string }> = []
+      for (const saved of readSavedFilters()) {
+        const plugin = available.get(saved.id)
+        if (!plugin) continue
+        const preset = saved.preset && plugin.shaders.some((shader) => shader.id === saved.preset)
+          ? saved.preset
+          : plugin.preset || plugin.shaders[0]?.id || ''
+        targets.push({ plugin, preset })
+      }
+      if (!targets.length) {
+        const fallback =
+          available.get(BUNDLED_PLUGIN_ID) ||
+          pluginItems.value.find(
+            (plugin) =>
+              plugin.status !== 'error' &&
+              (plugin.shaders.length > 0 ||
+                plugin.videoFilters.length > 0 ||
+                plugin.audioFilters.length > 0),
+          )
+        if (fallback) {
+          targets.push({
+            plugin: fallback,
+            preset:
+              fallback.id === BUNDLED_PLUGIN_ID
+                ? fallback.preset || 'standard'
+                : fallback.preset || fallback.shaders[0]?.id || '',
+          })
+        }
+      }
+      if (!targets.length) return
+
+      for (const { plugin, preset } of targets) {
+        if (preset && plugin.shaders.some((shader) => shader.id === preset)) {
+          await pluginSetPreset(plugin.id, preset).catch(() => {})
+        }
+        await pluginSetEnabled(plugin.id, true).catch(() => {})
+      }
+      await loadPlugins()
+      ui.notify(`已开启 ${targets.length} 个滤镜`, 'info')
+    } finally {
+      filterToggleBusy = false
     }
   }
 
@@ -235,6 +497,14 @@ export function usePlayerExtras(options: {
     playerState.value.activeAudioId === 'no' ? '' : playerState.value.activeAudioId,
   )
 
+  /** 上次启用的字幕轨（换集 / 重新打开后优先恢复；不存在时退回第一条可用字幕） */
+  const lastSubtitleId = ref(readStringPref(PREF_SUBTITLE_LAST))
+  watch(activeSubtitle, (id) => {
+    if (!id) return
+    lastSubtitleId.value = id
+    writeStringPref(PREF_SUBTITLE_LAST, id)
+  })
+
   /** 顶部信息条展示的当前音轨文案（名称 + 编码，关闭时显示「静音」） */
   const activeAudioLabel = computed(() => {
     if (playerState.value.activeAudioId === 'no') return '静音'
@@ -244,11 +514,27 @@ export function usePlayerExtras(options: {
   })
 
   async function onSelectSubtitle(id: string) {
+    if (id) {
+      lastSubtitleId.value = id
+      writeStringPref(PREF_SUBTITLE_LAST, id)
+    }
     try {
       await playerSetSubtitleTrack(id || 'no')
     } catch (e) {
       console.warn('[VBox] 切换字幕轨失败：', e)
     }
+  }
+
+  /** 控制栏字幕按钮点击：开启时记住上次字幕轨，关闭时只关字幕不清空记忆 */
+  async function toggleSubtitle() {
+    if (activeSubtitle.value) {
+      await onSelectSubtitle('')
+      return
+    }
+    const tracks = subtitleTracks.value
+    if (!tracks.length) return
+    const target = tracks.find((track) => track.id === lastSubtitleId.value) || tracks[0]
+    if (target) await onSelectSubtitle(target.id)
   }
 
   async function onSelectAudio(id: string) {
@@ -296,18 +582,7 @@ export function usePlayerExtras(options: {
     }
   }
 
-  /* ---------------- 保存本集（HLS 边看边存） ---------------- */
-
-  const canSaveEpisode = computed(() => /^https?:\/\//i.test(playerState.value.url))
-  type SaveState = 'idle' | 'saving' | 'paused' | 'done'
-  const saveState = ref<SaveState>('idle')
-
-  watch(
-    () => playerState.value.url,
-    () => {
-      if (saveState.value === 'done') saveState.value = 'idle'
-    },
-  )
+  /* ---------------- 切集后的弹幕刷新 ---------------- */
 
   // 切集 / 重新打开：只有「剧名」变化才重新拉弹幕；
   // 播放地址在 HLS 下是每次都变的本地代理地址，不能作为触发条件。
@@ -320,48 +595,6 @@ export function usePlayerExtras(options: {
       void loadDanmakuForCurrent()
     },
   )
-
-  async function onSaveEpisode() {
-    if (saveState.value === 'saving') {
-      if (await playerSavePause()) {
-        saveState.value = 'paused'
-        ui.notify('已暂停保存，点击继续', 'info')
-      }
-      return
-    }
-    if (saveState.value === 'paused') {
-      if (await playerSaveResume()) {
-        saveState.value = 'saving'
-        ui.notify('继续保存…', 'info')
-      }
-      return
-    }
-    const name = seriesName.value.trim() || title.value.trim() || 'HLS 缓存'
-    const episode = options.episodeLabel.value.trim()
-    // 详情页会传完整信息（站点 / 线路 / vodId / 集序号）；其他页面回退到占位站点/线路
-    const info: DownloadFileInfo = options.saveInfo.value ?? {
-      siteKey: '',
-      siteName: '',
-      line: '',
-      vodId: '',
-      epIndex: 0,
-      name,
-      epTitle: episode,
-      cover: options.cover.value ?? undefined,
-    }
-    saveState.value = 'saving'
-    ui.notify('开始保存（缺失分片会自动补下，可点击暂停）…', 'info')
-    try {
-      const path = await playerSaveCurrent(info)
-      saveState.value = 'done'
-      ui.notify(`已保存：${path}`, 'success')
-      // 保存结果会登记为一条已完成下载记录，刷新下载列表方便用户直接去下载页播放
-      void downloads.refresh()
-    } catch (e) {
-      saveState.value = 'idle'
-      ui.notify(`保存失败：${formatError(e)}`, 'error')
-    }
-  }
 
   /** 倍速切换（PlayerControls 弹出层） */
   function onRate(value: number) {
@@ -386,6 +619,13 @@ export function usePlayerExtras(options: {
 
   return {
     danmaku,
+    danmakuOpacity,
+    danmakuSpeed,
+    danmakuFontSize,
+    danmakuArea,
+    danmakuFontFamily,
+    danmakuFontWeight,
+    danmakuColor,
     danmakuItems,
     danmakuEpoch,
     enhance,
@@ -395,23 +635,29 @@ export function usePlayerExtras(options: {
     activeSubtitle,
     activeAudio,
     activeAudioLabel,
-    canSaveEpisode,
-    saveState,
     subtitleDialogOpen,
     onlineSubtitleQuery,
     loadEnhance,
     loadPlugins,
     onEnhance,
     onTogglePlugin,
+    toggleFilters,
     onSelectPluginPreset,
     loadDanmakuForCurrent,
     toggleDanmaku,
+    toggleSubtitle,
     onSelectSubtitle,
     onSelectAudio,
     onLoadSubtitle,
     onSearchOnlineSubtitle,
     onOnlineSubtitleLoaded,
-    onSaveEpisode,
     onRate,
+    setDanmakuOpacity,
+    setDanmakuSpeed,
+    setDanmakuFontSize,
+    setDanmakuArea,
+    setDanmakuFontFamily,
+    setDanmakuFontWeight,
+    setDanmakuColor,
   }
 }

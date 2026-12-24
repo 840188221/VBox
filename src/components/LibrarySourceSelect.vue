@@ -35,6 +35,7 @@ const options = computed<LibrarySourceOption[]>(() => {
       key: pluginSourceKey(plugin.id),
       label: plugin.name || plugin.id,
       icon: pluginIcon(plugin.nav[0]?.icon),
+      iconImage: plugin.icon || null,
       kind: 'plugin',
       pluginId: plugin.id,
     })
@@ -46,6 +47,7 @@ const options = computed<LibrarySourceOption[]>(() => {
       key: pluginSourceKey(dev.pluginId),
       label: dev.name || dev.pluginId,
       icon: pluginIcon(dev.contributes.nav[0]?.icon),
+      iconImage: dev.icon || null,
       kind: 'plugin',
       pluginId: dev.pluginId,
     })
@@ -76,7 +78,15 @@ onMounted(() => {
   >
     <template #label>
       <span class="library-source-option">
-        <SolarIcon class="library-source-icon" :name="selectedOption.icon" :size="15" />
+        <img
+          v-if="selectedOption.iconImage"
+          class="library-source-icon library-source-image"
+          :src="selectedOption.iconImage"
+          alt=""
+          aria-hidden="true"
+          draggable="false"
+        />
+        <SolarIcon v-else class="library-source-icon" :name="selectedOption.icon" :size="15" />
         <span class="library-source-label">{{ selectedOption.label }}</span>
       </span>
     </template>
@@ -87,7 +97,15 @@ onMounted(() => {
       :value="option.key"
     >
       <span class="library-source-option">
-        <SolarIcon class="library-source-icon" :name="option.icon" :size="15" />
+        <img
+          v-if="option.iconImage"
+          class="library-source-icon library-source-image"
+          :src="option.iconImage"
+          alt=""
+          aria-hidden="true"
+          draggable="false"
+        />
+        <SolarIcon v-else class="library-source-icon" :name="option.icon" :size="15" />
         <span class="library-source-label">{{ option.label }}</span>
       </span>
     </el-option>
@@ -182,6 +200,12 @@ onMounted(() => {
   width: 15px;
   height: 15px;
   color: var(--text-muted);
+}
+
+.library-source-option .library-source-image {
+  display: block;
+  border-radius: 4px;
+  object-fit: cover;
 }
 
 .library-source-option .library-source-label {

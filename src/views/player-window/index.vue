@@ -1,7 +1,7 @@
 <!-- 独立播放器窗口（player-window）
      - 窗口由 Rust 在 player_window_open 时创建，mpv 渲染目标直接指向本窗口 HWND；
      - 页面只做一件事：把详情页传来的完整播放上下文交给 PlayerPane（与旧详情页同一套控制条/选集/音轨字幕/倍速等 UI）；
-     - 切集/重试/自动保存开关等会改动详情页状态的操作，通过 Tauri 事件回传主窗口（detail 页面处理解析与历史记录）。 -->
+     - 切集/重试等会改动详情页状态的操作，通过 Tauri 事件回传主窗口（detail 页面处理解析与历史记录）。 -->
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
@@ -21,7 +21,6 @@ const episodeLabel = ref('')
 const episodes = ref<Episode[]>([])
 const activeEpisode = ref(-1)
 const cover = ref<string | null>(null)
-const autoSave = ref(false)
 const saveInfo = ref<DownloadFileInfo | null>(null)
 const forceDirect = ref(false)
 const hasMedia = ref(false)
@@ -51,7 +50,6 @@ function applyRequest(req: api.PlayerWindowRequest) {
   episodes.value = (req.episodes ?? []) as Episode[]
   activeEpisode.value = typeof req.activeEpisode === 'number' ? req.activeEpisode : -1
   cover.value = req.cover ?? null
-  autoSave.value = Boolean(req.autoSave)
   saveInfo.value = req.mediaInfo ?? null
   forceDirect.value = Boolean(req.forceDirect)
   hasMedia.value = true
@@ -102,9 +100,35 @@ function onRetry() {
   void emit('player-window-retry', {})
 }
 
-function onToggleAutoSave() {
-  autoSave.value = !autoSave.value
-  void emit('player-window-autosave-toggle', {})
+/** 独立播放器窗口「下载本集」：直接复用当前播放会话导出（HLS 缓存补全后落盘） */
+const downloadingCurrent = ref(false)
+async function onDownloadCurrent() {
+  if (downloadingCurrent.value) return
+  downloadingCurrent.value = true
+  try {
+    const info: DownloadFileInfo = saveInfo.value ?? {
+      siteKey: '',
+      siteName: '',
+      line: '',
+      vodId: '',
+      epIndex: activeEpisode.value >= 0 ? activeEpisode.value : 0,
+      name: seriesName.value.trim() || title.value.trim() || 'HLS 缓存',
+      epTitle: episodeLabel.value.trim(),
+      cover: cover.value ?? undefined,
+    }
+    ui.notify('开始下载当前集（缺失分片会自动补下）…', 'info')
+    const path = await api.playerSaveCurrent(info)
+    ui.notify(`已下载：${path}`, 'success')
+  } catch (e) {
+    ui.notify('下载失败：' + api.formatError(e), 'error')
+  } finally {
+    downloadingCurrent.value = false
+  }
+}
+
+/** 独立播放器窗口「下载全部」：交由主窗口详情页的下载流程处理 */
+function onDownloadAll() {
+  void emit('player-window-download-all', {})
 }
 
 function onError(message: string) {
@@ -225,13 +249,13 @@ onBeforeUnmount(() => {
       :loading="loading"
       :loading-text="loadingText"
       :error-text="errorText"
-      :auto-save="autoSave"
       :save-info="saveInfo"
       @retry="onRetry"
       @prev="onPrev"
       @next="onNext"
       @select-episode="onSelectEpisode"
-      @toggle-auto-save="onToggleAutoSave"
+      @download-current="onDownloadCurrent"
+      @download-all="onDownloadAll"
       @error="onError"
       @close-window="onCloseWindow"
     />
