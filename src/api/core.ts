@@ -54,6 +54,7 @@ import type {
   PlayerState,
   PlayerFrame,
   PluginOverview,
+  PluginWindowInfo,
   PythonStatus,
   JvmConvertSnapshot,
   JvmPrepareReport,
@@ -536,6 +537,16 @@ export function pluginWindowOpen(key: string, page: string, title: string) {
 /** 恢复主窗口并导航到该插件页面（由插件独立窗口标题栏“缩回”调用） */
 export function pluginWindowRetract(key: string, page: string) {
   return invoke<void>('plugin_window_retract', { key, page })
+}
+
+/** 列出当前已打开的插件独立窗口 */
+export function pluginWindowList() {
+  return invoke<PluginWindowInfo[]>('plugin_window_list')
+}
+
+/** 关闭对应插件独立窗口（主窗口占位页「缩回弹窗」） */
+export function pluginWindowClose(key: string, page: string) {
+  return invoke<void>('plugin_window_close', { key, page })
 }
 
 /** 当前登记的开发插件列表 */

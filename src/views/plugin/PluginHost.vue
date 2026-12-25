@@ -2,12 +2,14 @@
      返回或浮窗切换都不重新加载插件页面。浮窗是内容区内的可拖动面板，
      与停靠态共用同一个 iframe（不跨 Tauri 窗口搬移 DOM）。 -->
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import * as api from '@/api'
 import SolarIcon from '@/components/SolarIcon.vue'
 import { solarIcons, type SolarIconName } from '@/icons/solar'
-import { usePluginHostStore } from '@/store/pluginHost'
+import { usePluginHostStore, type PluginHostEntry } from '@/store/pluginHost'
 import { usePluginsStore } from '@/store/plugins'
+import { useUiStore } from '@/store/ui'
 
 const PluginView = defineAsyncComponent(() => import('./index.vue'))
 
@@ -15,10 +17,13 @@ const route = useRoute()
 const router = useRouter()
 const host = usePluginHostStore()
 const plugins = usePluginsStore()
+const ui = useUiStore()
 
 const rect = reactive({ x: 0, y: 0, width: 720, height: 520 })
 let rectInitialized = false
 let dragCleanup: (() => void) | null = null
+const retractingKey = ref('')
+let popupUnlisten: Array<() => void> = []
 
 function entryFor(key: string, page: string) {
   return (
@@ -205,6 +210,24 @@ function retract(): void {
   }
 }
 
+function popupOpen(key: string, page: string): boolean {
+  return plugins.isPopupWindowOpen(key, page)
+}
+
+async function retractPopup(entry: PluginHostEntry): Promise<void> {
+  if (retractingKey.value) return
+  retractingKey.value = entry.key
+  try {
+    await api.pluginWindowClose(entry.key, entry.page)
+    // Destroyed 事件也会同步一次；这里先乐观移除，避免窗口未产生事件时卡在占位态。
+    plugins.markPopupWindowClosed(entry.key, entry.page)
+  } catch (error) {
+    ui.notify(`缩回弹窗失败：${api.formatError(error)}`, 'error')
+  } finally {
+    retractingKey.value = ''
+  }
+}
+
 function onWindowResize(): void {
   if (host.floating) {
     clampRect()
@@ -214,12 +237,39 @@ function onWindowResize(): void {
 
 onMounted(() => {
   window.addEventListener('resize', onWindowResize)
+  void api
+    .pluginWindowList()
+    .then((list) => plugins.setPopupWindows(list))
+    .catch(() => {})
+  if (api.isTauri) {
+    void (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event')
+        popupUnlisten = await Promise.all([
+          listen<{ key?: string; page?: string }>('plugin-window-opened', (event) => {
+            const key = event.payload?.key
+            if (!key) return
+            plugins.markPopupWindowOpen(key, event.payload?.page ?? '')
+          }),
+          listen<{ key?: string; page?: string }>('plugin-window-closed', (event) => {
+            const key = event.payload?.key
+            if (!key) return
+            plugins.markPopupWindowClosed(key, event.payload?.page ?? '')
+          }),
+        ])
+      } catch {
+        // 浏览器预览 / 事件总线不可用：忽略
+      }
+    })()
+  }
 })
 
 onBeforeUnmount(() => {
   dragCleanup?.()
   dragCleanup = null
   window.removeEventListener('resize', onWindowResize)
+  for (const unlisten of popupUnlisten) unlisten()
+  popupUnlisten = []
 })
 </script>
 
@@ -259,7 +309,30 @@ onBeforeUnmount(() => {
       </header>
 
       <div class="plugin-host-body">
+        <div
+          v-if="popupOpen(entry.key, entry.page)"
+          class="plugin-popout-state"
+          role="status"
+        >
+          <div class="plugin-popout-icon" aria-hidden="true">
+            <SolarIcon name="pip" :size="26" />
+          </div>
+          <p class="plugin-popout-title">已在独立窗口显示</p>
+          <p class="plugin-popout-desc">
+            {{ entryTitle(entry.key, entry.page) }} 正在独立窗口中运行
+          </p>
+          <el-button
+            type="primary"
+            size="small"
+            :loading="retractingKey === entry.key"
+            @click="retractPopup(entry)"
+          >
+            <template #icon><SolarIcon name="quit-pip" :size="14" /></template>
+            缩回弹窗
+          </el-button>
+        </div>
         <component
+          v-else
           :is="PluginView"
           :plugin-key="entry.key"
           :plugin-page="entry.page"
@@ -313,6 +386,44 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: hidden;
   background: transparent;
+}
+
+.plugin-popout-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  user-select: none;
+}
+
+.plugin-popout-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
+.plugin-popout-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.plugin-popout-desc {
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
 }
 
 .plugin-float-bar {

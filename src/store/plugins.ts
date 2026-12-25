@@ -2,7 +2,12 @@
 // 插件运行时本身不常驻内存；这里只读取清单，真正打开页面时由 plugin 页面创建会话。
 import { defineStore } from 'pinia'
 import * as api from '@/api'
-import type { AppPluginInfo, AppPluginRepoOverview, ExtDevSessionInfo } from '@/types'
+import type {
+  AppPluginInfo,
+  AppPluginRepoOverview,
+  ExtDevSessionInfo,
+  PluginWindowInfo,
+} from '@/types'
 
 export interface PluginUpdateEntry {
   id: string
@@ -33,6 +38,8 @@ export const usePluginsStore = defineStore('plugins', {
     dev: [] as ExtDevSessionInfo[],
     loaded: false,
     repoOverview: null as AppPluginRepoOverview | null,
+    /** 当前打开中的插件独立窗口（主窗口据此显示占位与「缩回弹窗」） */
+    popupWindows: [] as PluginWindowInfo[],
     updatesChecking: false,
     updatesError: '',
   }),
@@ -120,6 +127,29 @@ export const usePluginsStore = defineStore('plugins', {
     },
     setRepoOverview(overview: AppPluginRepoOverview | null) {
       this.repoOverview = overview
+    },
+    setPopupWindows(list: PluginWindowInfo[]) {
+      this.popupWindows = list.map((item) => ({
+        key: String(item.key ?? ''),
+        page: String(item.page ?? ''),
+      }))
+    },
+    markPopupWindowOpen(key: string, page: string) {
+      const k = String(key ?? '')
+      const p = String(page ?? '')
+      if (!k) return
+      if (this.popupWindows.some((item) => item.key === k && item.page === p)) return
+      this.popupWindows.push({ key: k, page: p })
+    },
+    markPopupWindowClosed(key: string, page: string) {
+      const k = String(key ?? '')
+      const p = String(page ?? '')
+      this.popupWindows = this.popupWindows.filter(
+        (item) => !(item.key === k && item.page === p),
+      )
+    },
+    isPopupWindowOpen(key: string, page: string): boolean {
+      return this.popupWindows.some((item) => item.key === key && item.page === (page ?? ''))
     },
     /** 检查插件仓库更新；默认复用本会话已加载的索引，force=true 强制联网刷新 */
     async checkPluginUpdates(force = false): Promise<PluginUpdateEntry[]> {

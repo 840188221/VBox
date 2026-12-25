@@ -8,6 +8,7 @@ import { ElMessageBox } from 'element-plus'
 import * as api from '@/api'
 import HintBar from '@/components/HintBar.vue'
 import SolarIcon from '@/components/SolarIcon.vue'
+import { proxyImage } from '@/utils/image'
 import PluginDocsSection from './PluginDocsSection.vue'
 import { useUiStore } from '@/store/ui'
 import { usePluginsStore } from '@/store/plugins'
@@ -86,6 +87,12 @@ const repoBusy = ref('')
 const repoDialogOpen = ref(false)
 const repoUrlInput = ref('')
 const repoAddBusy = ref(false)
+/** 本机图片代理前缀（见 utils/image.ts proxyImage）；仓库图标来自 GitHub 等外站时走代理。 */
+const imageProxyBase = ref<string | null>(null)
+
+function iconSrc(icon: string | null | undefined): string {
+  return proxyImage(icon, imageProxyBase.value)
+}
 
 const canAddRepo = computed(
   () => /^https:\/\//i.test(repoUrlInput.value.trim()) && !repoAddBusy.value,
@@ -113,10 +120,11 @@ const repoGroups = computed<PluginRepoGroup[]>(() =>
     repo,
     rows: repo.plugins.map((entry) => {
       const installed = installedById.value.get(entry.id) ?? null
+      const rawIcon = entry.icon || installed?.icon || null
       return {
         entry,
         installed,
-        icon: entry.icon || installed?.icon || null,
+        icon: rawIcon ? iconSrc(rawIcon) : null,
       }
     }),
   })),
@@ -651,6 +659,14 @@ let devChangedUnlisten: (() => void) | null = null
 onMounted(() => {
   void load()
   void loadRepos()
+  void api
+    .localBase()
+    .then((base) => {
+      imageProxyBase.value = base ? `${base}/img?url=` : null
+    })
+    .catch(() => {
+      imageProxyBase.value = null
+    })
   void (async () => {
     try {
       const { listen } = await import('@tauri-apps/api/event')
@@ -874,7 +890,7 @@ onBeforeUnmount(() => {
         <ul v-if="extraInstalled.length" class="plugin-store-list plugin-extra-installed">
           <li v-for="plugin in extraInstalled" :key="plugin.id" class="plugin-store-row">
             <div class="plugin-icon plugin-store-icon">
-              <img v-if="plugin.icon" :src="plugin.icon" :alt="plugin.name" />
+              <img v-if="plugin.icon" :src="iconSrc(plugin.icon)" :alt="plugin.name" />
               <SolarIcon v-else name="box" :size="22" />
             </div>
             <div class="plugin-store-main">
@@ -991,7 +1007,7 @@ onBeforeUnmount(() => {
           <li v-for="dev in devSessions" :key="dev.key" class="plugin-dev-row">
             <div class="plugin-dev-summary">
               <div class="plugin-icon plugin-dev-icon">
-                <img v-if="dev.icon" :src="dev.icon" :alt="dev.name" />
+                <img v-if="dev.icon" :src="iconSrc(dev.icon)" :alt="dev.name" />
                 <SolarIcon v-else name="box" :size="22" />
               </div>
               <div class="plugin-dev-main">
@@ -1096,7 +1112,7 @@ onBeforeUnmount(() => {
       <div v-if="preview" class="preview-body">
         <div class="preview-head">
           <div class="plugin-icon is-large">
-            <img v-if="preview.icon" :src="preview.icon" :alt="preview.name" />
+            <img v-if="preview.icon" :src="iconSrc(preview.icon)" :alt="preview.name" />
             <SolarIcon v-else name="box" :size="26" />
           </div>
           <div class="preview-title-text">

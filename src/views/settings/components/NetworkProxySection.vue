@@ -580,7 +580,6 @@ html.glass-on .proxy-mode {
 
 .github-card__desc {
   margin: 0;
-  max-width: 66ch;
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-muted);
@@ -759,5 +758,7 @@ html.glass-on .mirror-radio {
 
 .github-mirrors .field-hint {
   margin-top: var(--space-2);
+  /* 覆盖设置页通用的 60ch 限宽，避免卡片右侧大量留白时文案提前换行 */
+  max-width: none;
 }
 </style>

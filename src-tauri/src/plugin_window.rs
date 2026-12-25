@@ -5,7 +5,37 @@
 //! - 创建/聚焦时通知主窗口停掉本地插件播放，避免两个窗口争用同一个 mpv 实例；
 //! - 窗口销毁时由 `player::release_window_player` 释放绑定到该窗口的 mpv 实例。
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+
+/// 独立插件窗口 `(key, page)` 信息：返回给主窗口用于显示「已在独立窗口显示」占位。
+#[derive(Clone, serde::Serialize)]
+pub struct PluginWindowInfo {
+    pub key: String,
+    pub page: String,
+}
+
+fn open_windows() -> &'static Mutex<HashMap<String, PluginWindowInfo>> {
+    static OPEN_WINDOWS: OnceLock<Mutex<HashMap<String, PluginWindowInfo>>> = OnceLock::new();
+    OPEN_WINDOWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn remember_window(label: &str, key: &str, page: &str) {
+    let mut guard = open_windows().lock().unwrap_or_else(|e| e.into_inner());
+    guard.insert(
+        label.to_string(),
+        PluginWindowInfo {
+            key: key.to_string(),
+            page: page.to_string(),
+        },
+    );
+}
+
+fn forget_window(label: &str) -> Option<PluginWindowInfo> {
+    let mut guard = open_windows().lock().unwrap_or_else(|e| e.into_inner());
+    guard.remove(label)
+}
 
 /// 由 (key, page) 生成稳定的窗口 label：只含 `[a-z0-9-]`，并带前缀供 capability 通配。
 fn plugin_window_label(key: &str, page: &str) -> String {
@@ -62,6 +92,7 @@ pub async fn plugin_window_open(
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        remember_window(&label, key, &page);
         // 对已存在的窗口再次点击侧栏弹窗按钮时也通知主窗让出播放器。
         let _ = app.emit_to(
             "main",
@@ -93,6 +124,7 @@ pub async fn plugin_window_open(
         .build()
         .map_err(|err| format!("创建插件独立窗口失败: {err}"))?;
     let _ = window.set_focus();
+    remember_window(&label, &key, &page);
 
     crate::logs::push(
         "info",
@@ -116,6 +148,9 @@ pub async fn plugin_window_open(
             if let Some(store) = handle.try_state::<crate::app_plugins::ExtStore>() {
                 store.close_window_sessions(&label_for_event);
             }
+            if let Some(info) = forget_window(&label_for_event) {
+                let _ = handle.emit_to("main", "plugin-window-closed", info);
+            }
         }
         _ => {}
     });
@@ -126,6 +161,31 @@ pub async fn plugin_window_open(
         "plugin-window-opened",
         serde_json::json!({ "key": key, "page": page }),
     );
+    Ok(())
+}
+
+/// 列出当前已打开的插件独立窗口（主窗口初始化时同步占位状态）。
+#[tauri::command]
+pub fn plugin_window_list() -> Vec<PluginWindowInfo> {
+    let guard = open_windows().lock().unwrap_or_else(|e| e.into_inner());
+    let mut list: Vec<PluginWindowInfo> = guard.values().cloned().collect();
+    list.sort_by(|a, b| a.key.cmp(&b.key).then_with(|| a.page.cmp(&b.page)));
+    list
+}
+
+/// 从主窗口关闭对应插件独立窗口（占位页「缩回弹窗」按钮），关闭后由 Destroyed 事件恢复主窗内容。
+#[tauri::command]
+pub fn plugin_window_close(app: AppHandle, key: String, page: String) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("缺少插件标识".to_string());
+    }
+    let label = plugin_window_label(key, page.trim());
+    if let Some(window) = app.get_webview_window(&label) {
+        window
+            .close()
+            .map_err(|err| format!("关闭插件独立窗口失败: {err}"))?;
+    }
     Ok(())
 }
 

@@ -909,7 +909,6 @@ async function playEpisode(
       // 后端标记 sniff=true：交给桌面端 WebView 抓包拿真实直链
       playUrl = first.url
       headers = first.headers ?? {}
-      let sniffed = false
       if (first.sniff) {
         const sniffedResult = await api.sniff({
           url: first.url,
@@ -920,7 +919,6 @@ async function playEpisode(
         })
         playUrl = sniffedResult.url || first.url
         headers = sniffedResult.headers ?? headers
-        sniffed = true
       }
 
       if (!playUrl) {
@@ -935,20 +933,6 @@ async function playEpisode(
 
       // 记住这次解析结果（含抓包后的最终地址 + 请求头）：TTL 内同集直接复用，失败时清掉重解析
       setResolveCache(cacheKey, playUrl, headers)
-
-      const meta = [
-        first.parseName ? `解析器 ${first.parseName}` : '',
-        first.jxFrom ? `来源 ${first.jxFrom}` : '',
-        sniffed ? '已抓包' : '',
-      ]
-        .filter(Boolean)
-        .join(' · ')
-      ui.notify(
-        !api.isTauri
-          ? `已解析到直链${meta ? `（${meta}）` : ''}（浏览器预览：独立播放器窗口需桌面端）`
-          : `已解析到直链${meta ? `（${meta}）` : ''}，正在打开播放器`,
-        'success',
-      )
     }
 
         playingUrl.value = playUrl

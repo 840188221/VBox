@@ -577,6 +577,8 @@ pub fn run() {
             app_plugins::ext_session_close,
             plugin_window::plugin_window_open,
             plugin_window::plugin_window_retract,
+            plugin_window::plugin_window_list,
+            plugin_window::plugin_window_close,
             player::player_bind_window,
             app_plugins::ext_dev_overview,
             app_plugins::ext_dev_pick_dir,
