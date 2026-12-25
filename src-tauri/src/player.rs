@@ -238,6 +238,15 @@ impl PlayerHub {
             .and_then(|guard| guard.as_ref().map(Arc::clone))
     }
 
+    /// 是否已有播放器实例；只查不克隆 Arc，可在主线程安全使用
+    /// （克隆出的最后一个 Arc 若在主线程释放，会触发 `terminate_destroy` 阻塞主线程）。
+    pub(crate) fn has_player(&self) -> bool {
+        self.player
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
     fn set_player(&self, player: Arc<Player>) {
         // 先取出旧值、锁外再释放：`Player::drop`（terminate_destroy）在目标窗口
         // 仍存活时会一直阻塞，绝不能发生在 `player` 互斥锁内（会连累 CloseRequested
@@ -729,16 +738,34 @@ fn render_handle_for(_app: &AppHandle, _label: &str) -> Result<usize, String> {
 
 /// 把播放器窗格 rect 换算成 mpv 的 `video-margin-ratio-*`，让视频只画在窗格里。
 fn apply_margins(app: &AppHandle, hub: &PlayerHub) {
-    let Some(player) = hub.player() else {
+    // macOS 内嵌不靠 margin 留边：只同步子窗口几何，且不碰 libmpv。
+    // 同样不要在主线程克隆 Player 的 Arc（最后一个引用释放会触发阻塞的 terminate_destroy）。
+    #[cfg(target_os = "macos")]
+    {
+        if !hub.has_player() {
+            return;
+        }
+        let label = hub.target_label();
+        if label == "main" {
+            crate::macos_video::place_main_view(app, hub.current_rect());
+        } else {
+            crate::macos_video::place_fill_window(app, &label);
+        }
         return;
-    };
-    apply_margins_for(
-        app,
-        &player,
-        &hub.target_label(),
-        hub.current_rect(),
-        hub.fit(),
-    );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let Some(player) = hub.player() else {
+            return;
+        };
+        apply_margins_for(
+            app,
+            &player,
+            &hub.target_label(),
+            hub.current_rect(),
+            hub.fit(),
+        );
+    }
 }
 
 /// 给指定实例应用视频区域（不要求它是 active 会话）。
@@ -2567,53 +2594,71 @@ pub fn player_save_resume() -> bool {
     true
 }
 
-#[tauri::command]
-pub fn player_play(app: AppHandle) -> Result<(), String> {
-    with_player(&app, |player| player.play())
+/// 在后台阻塞线程池执行 libmpv 操作。
+///
+/// macOS 上 libmpv 的 macvk 窗口在应用激活/失活（Cmd+Tab）时会向主线程派发操作；
+/// 主线程如果正同步阻塞在 libmpv 调用里（同步 Tauri 命令），两边会互相等待卡死。
+/// 所有碰 libmpv 的命令都必须 async + 本函数，绝不占用主线程。
+async fn spawn_player_task<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|err| format!("播放器任务执行失败: {err}"))
 }
 
 #[tauri::command]
-pub fn player_pause(app: AppHandle) -> Result<(), String> {
-    with_player(&app, |player| player.pause())
+pub async fn player_play(app: AppHandle) -> Result<(), String> {
+    spawn_player_task(move || with_player(&app, |player| player.play())).await?
+}
+
+#[tauri::command]
+pub async fn player_pause(app: AppHandle) -> Result<(), String> {
+    spawn_player_task(move || with_player(&app, |player| player.pause())).await?
 }
 
 /// 切换播放/暂停，返回切换后是否暂停。
 #[tauri::command]
-pub fn player_toggle_pause(app: AppHandle) -> Result<bool, String> {
-    let player = require_player(&app)?;
-    let paused = player.toggle_pause().map_err(|e| e.to_string())?;
-    let snapshot = player.snapshot();
-    app.state::<PlayerHub>().apply_state(&app, snapshot);
-    Ok(paused)
+pub async fn player_toggle_pause(app: AppHandle) -> Result<bool, String> {
+    spawn_player_task(move || {
+        let player = require_player(&app)?;
+        let paused = player.toggle_pause().map_err(|e| e.to_string())?;
+        let snapshot = player.snapshot();
+        app.state::<PlayerHub>().apply_state(&app, snapshot);
+        Ok(paused)
+    })
+    .await?
 }
 
 #[tauri::command]
-pub fn player_seek(app: AppHandle, sec: f64) -> Result<(), String> {
-    with_player(&app, |player| player.seek(sec))
+pub async fn player_seek(app: AppHandle, sec: f64) -> Result<(), String> {
+    spawn_player_task(move || with_player(&app, |player| player.seek(sec))).await?
 }
 
 #[tauri::command]
-pub fn player_seek_relative(app: AppHandle, delta: f64) -> Result<(), String> {
-    with_player(&app, |player| player.seek_relative(delta))
+pub async fn player_seek_relative(app: AppHandle, delta: f64) -> Result<(), String> {
+    spawn_player_task(move || with_player(&app, |player| player.seek_relative(delta))).await?
 }
 
 #[tauri::command]
-pub fn player_set_volume(app: AppHandle, volume: f64) -> Result<(), String> {
-    with_player(&app, |player| player.set_volume(volume))
+pub async fn player_set_volume(app: AppHandle, volume: f64) -> Result<(), String> {
+    spawn_player_task(move || with_player(&app, |player| player.set_volume(volume))).await?
 }
 
-/// 把 mpv 当前音量写回 `player.json`（关闭播放 / 退出应用时调用）。
+/// 把当前音量写回 `player.json`（关闭播放 / 退出应用时调用）。
 ///
+/// 只读内存里的最新快照，不调 libmpv：`RunEvent::Exit` 在主线程执行，
+/// 退出时再从 libmpv 读属性同样可能把主线程卡死。
 /// 设置页已不再提供「默认音量」：音量由用户在播放时调节，这里记住最后一次的值，
 /// 下次创建播放器时作为初始音量恢复（音量 0 / 100 也会被记住）。
 pub fn remember_volume(app: &AppHandle) {
-    let Some(volume) = app
-        .state::<PlayerHub>()
-        .player()
-        .and_then(|player| player.property_f64("volume"))
-    else {
+    let hub = app.state::<PlayerHub>();
+    if !hub.has_player() {
         return;
-    };
+    }
+    let volume = hub.snapshot().volume;
     if !volume.is_finite() {
         return;
     }
@@ -2632,21 +2677,25 @@ pub fn remember_volume(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn player_set_mute(app: AppHandle, muted: bool) -> Result<(), String> {
-    with_player(&app, |player| player.set_mute(muted))
+pub async fn player_set_mute(app: AppHandle, muted: bool) -> Result<(), String> {
+    spawn_player_task(move || with_player(&app, |player| player.set_mute(muted))).await?
 }
 
 #[tauri::command]
-pub fn player_set_rate(app: AppHandle, rate: f64) -> Result<(), String> {
+pub async fn player_set_rate(app: AppHandle, rate: f64) -> Result<(), String> {
     if !rate.is_finite() {
         return Err("倍速不是有效数字".to_string());
     }
     let value = rate.clamp(0.25, 4.0);
-    with_player(&app, |player| {
-        player.set_rate(value)?;
-        player.refresh();
-        Ok(())
-    })?;
+    let app_task = app.clone();
+    spawn_player_task(move || {
+        with_player(&app_task, |player| {
+            player.set_rate(value)?;
+            player.refresh();
+            Ok(())
+        })
+    })
+    .await??;
     if let Some(store) = app.try_state::<crate::player_prefs::PlayerPrefsStore>() {
         let mut prefs = store.load();
         if (prefs.rate - value).abs() > 0.001 {
@@ -2666,7 +2715,7 @@ pub fn player_set_rate(app: AppHandle, rate: f64) -> Result<(), String> {
 /// - 播放器还没创建时也会更新插件状态，下一次 `player_open` 会按插件状态应用；
 /// - 返回实际生效的模式（便于前端把 UI 回正）。
 #[tauri::command]
-pub fn player_set_enhance(app: AppHandle, mode: String) -> Result<String, String> {
+pub async fn player_set_enhance(app: AppHandle, mode: String) -> Result<String, String> {
     let normalized = crate::player_prefs::normalize_enhance(&mode);
     if let Some(store) = app.try_state::<crate::player_prefs::PlayerPrefsStore>() {
         let mut prefs = store.load();
@@ -2675,7 +2724,9 @@ pub fn player_set_enhance(app: AppHandle, mode: String) -> Result<String, String
             crate::logs::push("warn", format!("保存画质增强设置失败：{err}"));
         }
     }
-    crate::plugins::set_bundled_enhance(&app, &normalized)?;
+    let app_task = app.clone();
+    let mode_task = normalized.clone();
+    spawn_player_task(move || crate::plugins::set_bundled_enhance(&app_task, &mode_task)).await??;
     Ok(normalized)
 }
 
@@ -2684,32 +2735,40 @@ pub fn player_set_enhance(app: AppHandle, mode: String) -> Result<String, String
 /// 设置后立即重建一次快照并广播 `player-state`，让 UI 马上高亮新选中轨道，
 /// 不用等事件线程的下一拍。
 #[tauri::command]
-pub fn player_set_audio_track(app: AppHandle, id: String) -> Result<(), String> {
-    let player = require_player(&app)?;
-    player.set_audio_track(&id).map_err(|e| e.to_string())?;
-    player.refresh();
-    Ok(())
+pub async fn player_set_audio_track(app: AppHandle, id: String) -> Result<(), String> {
+    spawn_player_task(move || {
+        let player = require_player(&app)?;
+        player.set_audio_track(&id).map_err(|e| e.to_string())?;
+        player.refresh();
+        Ok(())
+    })
+    .await?
 }
 
 /// 切换字幕轨（id 为 mpv track id 字符串；"no" / 空串表示关闭）。
 #[tauri::command]
-pub fn player_set_subtitle_track(app: AppHandle, id: String) -> Result<(), String> {
-    let player = require_player(&app)?;
-    player.set_subtitle_track(&id).map_err(|e| e.to_string())?;
-    player.refresh();
-    Ok(())
+pub async fn player_set_subtitle_track(app: AppHandle, id: String) -> Result<(), String> {
+    spawn_player_task(move || {
+        let player = require_player(&app)?;
+        player.set_subtitle_track(&id).map_err(|e| e.to_string())?;
+        player.refresh();
+        Ok(())
+    })
+    .await?
 }
 
 /// 加载外挂字幕（本地文件路径）；成功后自动选中新字幕轨并广播状态。
 #[tauri::command]
-pub fn player_add_subtitle(app: AppHandle, path: String) -> Result<(), String> {
-    let player = require_player(&app)?;
-    player.add_subtitle(&path).map_err(|e| e.to_string())?;
-    // `add_subtitle` 内部已 refresh（会回调一次），这里再同步一次缓存，保证
-    // `player_state` 命令和事件与 UI 看到的一致。
-    app.state::<PlayerHub>()
-        .apply_state(&app, player.snapshot());
-    Ok(())
+pub async fn player_add_subtitle(app: AppHandle, path: String) -> Result<(), String> {
+    spawn_player_task(move || {
+        let player = require_player(&app)?;
+        player.add_subtitle(&path).map_err(|e| e.to_string())?;
+        // `add_subtitle` 内部已 refresh（会回调一次），这里再同步一次缓存，保证
+        // `player_state` 命令和事件与 UI 看到的一致。
+        app.state::<PlayerHub>().apply_state(&app, player.snapshot());
+        Ok(())
+    })
+    .await?
 }
 
 /// 原生「选择字幕文件」对话框（后台线程执行，避免阻塞主线程；取消返回 null）。
