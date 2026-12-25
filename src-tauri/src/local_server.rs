@@ -805,26 +805,12 @@ fn handle_img(request: Request, query: &str, ext: &Arc<ExtRuntime>) -> Result<()
         }
     };
 
-    let response = match client.get(&fetch_url).send() {
+    let response = match send_image_request(&client, &fetch_url) {
         Ok(response) => response,
-        Err(e) => {
-            return respond_text(
-                request,
-                502,
-                format!("image fetch failed: {e}"),
-                "text/plain; charset=utf-8",
-            );
+        Err(message) => {
+            return respond_text(request, 502, message, "text/plain; charset=utf-8");
         }
     };
-
-    if !response.status().is_success() {
-        return respond_text(
-            request,
-            502,
-            format!("image upstream status {}", response.status()),
-            "text/plain; charset=utf-8",
-        );
-    }
     if let Some(length) = response.content_length() {
         if length as usize > MAX_RESPONSE_BYTES {
             return respond_text(request, 502, "image too large", "text/plain; charset=utf-8");
@@ -998,6 +984,33 @@ fn is_fetchable_image_url(url: &str) -> bool {
         }
     }
     true
+}
+
+/// 按当前 GitHub 国内代理配置依次请求候选地址（镜像 → 直连），返回首个成功响应。
+///
+/// 非 GitHub 地址只有一个候选；镜像域名已在 `apply_network` 的 no_proxy 列表里，
+/// 因此开启系统 / 自定义代理时镜像请求仍直连。
+fn send_image_request(
+    client: &reqwest::blocking::Client,
+    url: &str,
+) -> Result<reqwest::blocking::Response, String> {
+    let mut last_error = String::new();
+    for candidate in vbox_core::net::candidate_urls(url) {
+        match client.get(&candidate).send() {
+            Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response) => {
+                last_error = format!("image upstream status {}", response.status());
+            }
+            Err(e) => {
+                last_error = format!("image fetch failed: {e}");
+            }
+        }
+    }
+    Err(if last_error.is_empty() {
+        "image fetch failed".to_string()
+    } else {
+        last_error
+    })
 }
 
 /// 按请求头构造一次性图片客户端（只在带防盗链标记时使用，避免污染共享连接池的默认头）。

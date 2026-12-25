@@ -1476,6 +1476,12 @@ export interface AppPluginRepoOverview {
   repos: AppPluginRepoEntry[]
 }
 
+/** 已打开的插件独立窗口（Tauri `plugin-window-*` 命令 / 事件） */
+export interface PluginWindowInfo {
+  key: string
+  page: string
+}
+
 /** 插件文件选择器返回的本地文件（仅由宿主原生文件对话框产生） */
 export interface ExtPickedFile {
   path: string

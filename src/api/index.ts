@@ -67,6 +67,7 @@ import type {
   PlayerState,
   PlayerFrame,
   PluginOverview,
+  PluginWindowInfo,
   SearchHit,
   SearchPageResult,
   SearchPrefs,
@@ -1276,6 +1277,16 @@ export function pluginWindowOpen(key: string, page: string, title: string): Prom
 export function pluginWindowRetract(key: string, page: string): Promise<void> {
   if (demoMode) return Promise.resolve()
   return core.pluginWindowRetract(key, page)
+}
+
+export function pluginWindowList(): Promise<PluginWindowInfo[]> {
+  if (!isTauri) return Promise.resolve([])
+  return core.pluginWindowList()
+}
+
+export function pluginWindowClose(key: string, page: string): Promise<void> {
+  if (!isTauri) return Promise.resolve()
+  return core.pluginWindowClose(key, page)
 }
 
 export function appPluginDevOverview(): Promise<ExtDevSessionInfo[]> {

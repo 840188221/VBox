@@ -950,8 +950,9 @@ function defaultEmbeddedRadius(): number {
 }
 
 /**
- * 视频洞四角圆角：非全屏时默认圆角（--radius-lg）；
+ * 视频洞四角圆角：非全屏时主窗口默认圆角（--radius-lg）；
  * 贴着宿主内容区 / 浮窗面板的角时跟随容器轮廓（例如停靠态只圆左侧两角）；
+ * 独立插件窗口本身是方角容器、不再套 VBox 界面圆角，默认直角（仅保留插件自己声明的圆角）；
  * 全屏时全部直角（全屏视频铺满窗口，直角）。
  */
 function embeddedHoleRadii(
@@ -959,12 +960,19 @@ function embeddedHoleRadii(
   reportedRadius: number,
 ): CornerRadii {
   if (pluginFullscreen.value) return { tl: 0, tr: 0, br: 0, bl: 0 }
-  const fallback = reportedRadius > 0 ? reportedRadius : defaultEmbeddedRadius()
+  const popupWindow = route.name === 'plugin-window'
+  const fallback = popupWindow
+    ? reportedRadius
+    : reportedRadius > 0
+      ? reportedRadius
+      : defaultEmbeddedRadius()
   const radii: CornerRadii = { tl: fallback, tr: fallback, br: fallback, bl: fallback }
   const page = pluginPageEl.value
   const hostEl = props.floating
     ? page?.closest<HTMLElement>('.plugin-host-panel')
-    : page?.closest<HTMLElement>('.app-content')
+    : popupWindow
+      ? page?.closest<HTMLElement>('.pw-body')
+      : page?.closest<HTMLElement>('.app-content')
   if (!hostEl) return radii
   const hostRect = hostEl.getBoundingClientRect()
   const hostRadii = readCornerRadii(hostEl)
