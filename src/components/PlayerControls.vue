@@ -3216,7 +3216,6 @@ function episodeText(episode: Episode, index: number): string {
 }
 
 .pc-btn.is-active {
-  --solar-secondary-opacity: 0.72;
   color: var(--accent);
 }
 
@@ -3322,7 +3321,6 @@ function episodeText(episode: Episode, index: number): string {
 }
 
 .mark-icon.is-active {
-  --solar-secondary-opacity: 0.72;
   color: var(--accent);
   background: var(--accent-weak);
 }
@@ -3655,8 +3653,8 @@ function episodeText(episode: Episode, index: number): string {
 }
 
 .danmaku-area-segment.is-current {
-  background: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.12));
-  color: #fff;
+  background: var(--accent);
+  color: var(--text-on-accent, #fff);
   font-weight: 600;
 }
 
@@ -3695,7 +3693,7 @@ function episodeText(episode: Episode, index: number): string {
 
 .danmaku-color-swatch.is-current {
   border-color: #fff;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 72%, transparent);
+  box-shadow: 0 0 0 2px var(--accent);
   transform: scale(1.08);
 }
 
