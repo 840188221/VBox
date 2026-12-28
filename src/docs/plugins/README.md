@@ -70,7 +70,7 @@ const handle = await vbox.player.play({
 | `vbox.player.play` | 已实现 | VBox 原生 mpv 覆盖层播放；传入 `options.element` 时以 `player.embed` 内嵌到插件页元素位置 |
 | `vbox.player.mount` | 已实现 | 独立表面 API（`player.surface`）：`setFit` / `setSource` / `autoPause` / `destroy` |
 | `vbox.player.tracks` | 已实现 | 字幕 / 音轨轨道读取与切换、本地字幕选择与加载（`pickSubtitle` / `addSubtitle`） |
-| `vbox.player.controls` | 已实现 | 宿主渲染 VBox 原版 `PlayerControls`；布局声明按钮、选集与分辨率，`episodesExternal`；`onVisibility` / `loading` / `hovering` / `data-vbox-controls-hover` 同步显隐与悬停，`setHidden` 让出抽屉/弹层 |
+| `vbox.player.controls` | 已实现 | 宿主渲染 VBox 原版 `PlayerControls`；布局声明按钮、选集与分辨率，`episodesExternal`；`onVisibility` / `loading` / `hovering` / `data-vbox-controls-hover` 同步显隐与悬停，`setHidden` 让出抽屉/弹层；SDK 1.9.0 起支持章节进度条 `chapters` 与高能进度条 `highlightPoints` |
 | `vbox.danmaku` | 已实现 | 宿主用 `danmaku` 库渲染弹幕叠加层，原生播放器与插件页共用；支持替换/追加弹幕、外观与显隐 |
 | `vbox.files` | 已实现 | 宿主原生文件选择器（`files.pick` / `pickMultiple`，需 `files` 权限）与本地字幕白名单 |
 | `vbox.download` | 已实现 | 任务进入 VBox 全局下载队列 |
@@ -82,7 +82,7 @@ const handle = await vbox.player.play({
 | `vbox.app.windowKind` | 已实现（SDK 1.7.0） | 区分主窗口 `'main'` 与独立插件窗口 `'popup'`；独立窗口为新的 iframe 会话，共享 `vbox.storage` 与 Cookie 容器，用于状态接力 |
 | `vbox.ui` UI Kit / `vbox.ui.posterCard` | 已实现（SDK 1.3.0） | 宿主注入 `.vbox-*` 公共样式，统一卡片与海报卡片（`ui.kit`） |
 
-**当前状态（SDK 1.8.0）：** 插件管理、插件运行时、内嵌元素播放、独立表面、轨道、宿主控制条（含显隐/悬停同步）、弹幕叠加层、图片批量预取/缓存、统一文件选择、收藏与历史、系统时钟、SDK UI Kit 公共样式 / 海报卡片、插件仓库索引（官方源与自定义源、列表展示、兼容版本选择、启动后自动检测插件更新并提示，设置页与侧栏同步显示可更新状态）、独立窗口角色与开发者模式均已实现。VBox 已支持应用型插件的本地/网络安装、启停与卸载（设置 → 插件），并可在「插件仓库」中直接从 `VBox-plugins` 仓库索引查看插件列表与更新；也支持在「开发者模式」中持久化登记本地目录并在 VBox 运行时中调试（`vbox.app.isDev` 为 `true`）；可填写 Vite dev server 地址直接走 HMR 开发，清单/入口变化会自动刷新重载。插件通过 `vbox.supports(name)` 判断能力是否可用，调用前仍须检测并准备降级界面（例如 `vbox.player.mount` 不可用时改用带 `options.element` 的 `vbox.player.play`）。插件页面根背景保持透明以继承 VBox 的 `.app-content` 背景（支持亚克力），只给卡片等局部容器设置背景；示例中的竖屏视频流用 `vbox.player.play` + `options.element`（`player.embed`）播放宿主 libmpv，并用 `scroll-snap` 做上下滑动切换，不使用 iframe 内 `<video>`。
+**当前状态（SDK 1.9.0）：** 插件管理、插件运行时、内嵌元素播放、独立表面、轨道、宿主控制条（含显隐/悬停同步与章节/高能进度条）、弹幕叠加层、图片批量预取/缓存、统一文件选择、收藏与历史、系统时钟、SDK UI Kit 公共样式 / 海报卡片、插件仓库索引（官方源与自定义源、列表展示、兼容版本选择、启动后自动检测插件更新并提示，设置页与侧栏同步显示可更新状态）、独立窗口角色与开发者模式均已实现。VBox 已支持应用型插件的本地/网络安装、启停与卸载（设置 → 插件），并可在「插件仓库」中直接从 `VBox-plugins` 仓库索引查看插件列表与更新；也支持在「开发者模式」中持久化登记本地目录并在 VBox 运行时中调试（`vbox.app.isDev` 为 `true`）；可填写 Vite dev server 地址直接走 HMR 开发，清单/入口变化会自动刷新重载。插件通过 `vbox.supports(name)` 判断能力是否可用，调用前仍须检测并准备降级界面（例如 `vbox.player.mount` 不可用时改用带 `options.element` 的 `vbox.player.play`）。插件页面根背景保持透明以继承 VBox 的 `.app-content` 背景（支持亚克力），只给卡片等局部容器设置背景；示例中的竖屏视频流用 `vbox.player.play` + `options.element`（`player.embed`）播放宿主 libmpv，并用 `scroll-snap` 做上下滑动切换，不使用 iframe 内 `<video>`。
 
 > 宿主会按插件 key 保活多个插件 iframe（主窗口默认最多 8 个常驻条目）：切到其它插件/页面只隐藏并暂停播放，不卸载会话；切回后恢复显示（原先播放中则续播）。独立插件窗口（`#/plugin-window/...`）是新的 iframe 会话，通过 `vbox.app.windowKind === 'popup'` 与 `vbox.storage` 快照完成状态接力。
 

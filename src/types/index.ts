@@ -313,6 +313,19 @@ export interface PlayerBufferRange {
   endSec: number
 }
 
+/** 播放器进度条上的章节（秒；endSec 缺省时延续到下一章或视频结尾） */
+export interface PlayerChapter {
+  startSec: number
+  endSec?: number
+  title?: string
+}
+
+/** 高能进度条采样点（timeSec 秒；value 为 0-1 相对强度） */
+export interface PlayerHighlightPoint {
+  timeSec: number
+  value: number
+}
+
 export interface PlayerState {
   status: PlayerStatus
   /** 当前打开的媒体地址（idle 时为空串） */
@@ -1345,6 +1358,10 @@ export interface PluginPlayerControlsConfig {
   miniProgress?: boolean
   introSec?: number | null
   outroSec?: number | null
+  /** 章节进度条：章节起点/终点与标题（按时间升序渲染章节刻度和悬停章节名） */
+  chapters?: PlayerChapter[]
+  /** 高能进度条：按时间分布的 0-1 热度采样点，渲染为进度条上方曲线 */
+  highlightPoints?: PlayerHighlightPoint[]
   hidden?: boolean
   /** 插件侧加载/切集阶段：保持控制条显示，不自动隐藏 */
   loading?: boolean
@@ -1458,6 +1475,8 @@ export interface AppPluginRepoPlugin {
   latest: AppPluginRepoVersion | null
   installedVersion: string | null
   updateAvailable: boolean
+  /** 仓库索引声明为隐藏条目：不在插件市场列表展示，仍参与更新检测与安装 */
+  hidden: boolean
   /** 所属仓库索引地址 */
   source: string
   official: boolean

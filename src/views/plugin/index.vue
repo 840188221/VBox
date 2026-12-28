@@ -35,6 +35,8 @@ import type {
   ExtSessionInfo,
   FavoriteItem,
   HistoryItem,
+  PlayerChapter,
+  PlayerHighlightPoint,
   PlayerState,
   PlayerTrack,
   PluginInfo,
@@ -1706,6 +1708,57 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
       throw rpcError('E_INVALID_ARGUMENT', `${key} 必须是非负数字或 null`)
     }
   }
+  if (has('chapters')) {
+    if (!Array.isArray(raw.chapters) || raw.chapters.length > 200) {
+      throw rpcError('E_INVALID_ARGUMENT', 'player.controls 的 chapters 必须是不超过 200 项的数组')
+    }
+    const chapters: PlayerChapter[] = raw.chapters.map((item) => {
+      const row = asRecord(item)
+      if (!row) throw rpcError('E_INVALID_ARGUMENT', 'chapters 的每一项必须是对象')
+      const startSec = Number(row.startSec)
+      if (!Number.isFinite(startSec) || startSec < 0) {
+        throw rpcError('E_INVALID_ARGUMENT', 'chapters 的 startSec 必须是非负数字')
+      }
+      const chapter: PlayerChapter = { startSec }
+      if (row.endSec !== undefined && row.endSec !== null) {
+        const endSec = Number(row.endSec)
+        if (!Number.isFinite(endSec) || endSec <= startSec) {
+          throw rpcError(
+            'E_INVALID_ARGUMENT',
+            'chapters 的 endSec 必须是大于 startSec 的数字或 null',
+          )
+        }
+        chapter.endSec = endSec
+      }
+      if (typeof row.title === 'string' && row.title.trim()) {
+        chapter.title = row.title.trim().slice(0, 120)
+      }
+      return chapter
+    })
+    out.chapters = chapters.sort((a, b) => a.startSec - b.startSec)
+  }
+  if (has('highlightPoints')) {
+    if (!Array.isArray(raw.highlightPoints) || raw.highlightPoints.length > 600) {
+      throw rpcError(
+        'E_INVALID_ARGUMENT',
+        'player.controls 的 highlightPoints 必须是不超过 600 项的数组',
+      )
+    }
+    const points: PlayerHighlightPoint[] = raw.highlightPoints.map((item) => {
+      const row = asRecord(item)
+      if (!row) throw rpcError('E_INVALID_ARGUMENT', 'highlightPoints 的每一项必须是对象')
+      const timeSec = Number(row.timeSec)
+      if (!Number.isFinite(timeSec) || timeSec < 0) {
+        throw rpcError('E_INVALID_ARGUMENT', 'highlightPoints 的 timeSec 必须是非负数字')
+      }
+      const value = Number(row.value)
+      if (!Number.isFinite(value)) {
+        throw rpcError('E_INVALID_ARGUMENT', 'highlightPoints 的 value 必须是数字')
+      }
+      return { timeSec, value: Math.min(1, Math.max(0, value)) }
+    })
+    out.highlightPoints = points.sort((a, b) => a.timeSec - b.timeSec)
+  }
   if (has('hidden')) {
     if (typeof raw.hidden !== 'boolean') {
       throw rpcError('E_INVALID_ARGUMENT', 'hidden 必须是布尔值')
@@ -1759,6 +1812,8 @@ function createPlayerControlsConfig(
     miniProgress: false,
     introSec: null,
     outroSec: null,
+    chapters: [],
+    highlightPoints: [],
     hidden: false,
     downloadState: 'idle',
     loading: false,

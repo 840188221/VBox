@@ -115,7 +115,7 @@ interface PluginRepoGroup {
   rows: PluginRepoRow[]
 }
 
-const repoGroups = computed<PluginRepoGroup[]>(() =>
+const allRepoGroups = computed<PluginRepoGroup[]>(() =>
   (repoOverview.value?.repos ?? []).map((repo) => ({
     repo,
     rows: repo.plugins.map((entry) => {
@@ -130,11 +130,33 @@ const repoGroups = computed<PluginRepoGroup[]>(() =>
   })),
 )
 
+/** 仓库中标记 hidden 的条目（如 VBox 能力演示）：不在插件市场列表显示，只在开发者模式提供安装入口。 */
+const hiddenRepoRows = computed<PluginRepoRow[]>(() => {
+  const rows: PluginRepoRow[] = []
+  const seen = new Set<string>()
+  for (const group of allRepoGroups.value) {
+    for (const row of group.rows) {
+      if (!row.entry.hidden || seen.has(row.entry.id)) continue
+      seen.add(row.entry.id)
+      rows.push(row)
+    }
+  }
+  return rows.sort((a, b) => Number(b.entry.official) - Number(a.entry.official))
+})
+
+/** 插件市场列表：过滤 hidden 条目，但已安装的 hidden 插件也视为仓库内条目，不再落入 extraInstalled。 */
+const repoGroups = computed<PluginRepoGroup[]>(() =>
+  allRepoGroups.value.map((group) => ({
+    ...group,
+    rows: group.rows.filter((row) => !row.entry.hidden),
+  })),
+)
+
 /** 已安装但不在任何仓库里的插件（本地安装包 / 仓库已移除），追加在同一列表末尾管理。 */
 const extraInstalled = computed<AppPluginInfo[]>(() => {
   const listed = new Set<string>()
-  for (const repo of repoGroups.value) {
-    for (const row of repo.rows) listed.add(row.entry.id)
+  for (const group of allRepoGroups.value) {
+    for (const row of group.rows) listed.add(row.entry.id)
   }
   return overview.value.plugins.filter((plugin) => !listed.has(plugin.id))
 })
@@ -487,6 +509,15 @@ function openDev(dev: ExtDevSessionInfo) {
   void router.push({
     name: 'plugin',
     params: { key: dev.key, ...(page ? { page } : {}) },
+  })
+}
+
+function openInstalledPlugin(plugin: AppPluginInfo) {
+  if (!plugin.enabled) return
+  const page = plugin.nav[0]?.page
+  void router.push({
+    name: 'plugin',
+    params: { key: plugin.id, ...(page ? { page } : {}) },
   })
 }
 
@@ -1003,7 +1034,97 @@ onBeforeUnmount(() => {
           <code>plugin.json</code> 或重新构建入口后会自动刷新清单并重载插件页。
         </p>
         <HintBar v-if="devError" variant="error">读取开发插件失败：{{ devError }}</HintBar>
-        <ul v-if="devSessions.length" class="plugin-dev-list">
+        <ul v-if="hiddenRepoRows.length || devSessions.length" class="plugin-dev-list">
+          <li
+            v-for="row in hiddenRepoRows"
+            :key="`hidden:${row.entry.source}:${row.entry.id}`"
+            class="plugin-dev-row"
+          >
+            <div class="plugin-dev-summary">
+              <div class="plugin-icon plugin-dev-icon">
+                <img v-if="row.icon" :src="row.icon" :alt="row.entry.name" />
+                <SolarIcon v-else name="box" :size="22" />
+              </div>
+              <div class="plugin-dev-main">
+                <div class="plugin-title-line">
+                  <span class="plugin-name">{{ row.entry.name }}</span>
+                  <span v-if="row.entry.latest" class="plugin-version">
+                    v{{ row.entry.latest.version }}
+                  </span>
+                  <span class="plugin-badge">插件库演示</span>
+                  <span
+                    class="plugin-status"
+                    :class="storeStatusClass(row.entry)"
+                  >
+                    <span class="plugin-status-dot" />
+                    {{ storeStatusText(row.entry) }}
+                  </span>
+                </div>
+                <p class="plugin-dev-meta">
+                  {{ storeMetaText(row.entry) }} · 更新跟随插件库
+                </p>
+                <p v-if="row.entry.summary" class="plugin-store-desc">
+                  {{ row.entry.summary }}
+                </p>
+                <HintBar v-if="!row.entry.latest" variant="warning">
+                  当前 VBox SDK 没有兼容版本。
+                </HintBar>
+              </div>
+            </div>
+            <div class="plugin-dev-row-actions">
+              <el-button
+                v-if="row.entry.latest && !row.installed"
+                type="primary"
+                :loading="repoEntryBusy(row.entry)"
+                :disabled="repoEntryDisabled(row.entry)"
+                @click="installFromRepo(row.entry)"
+              >
+                <template #icon><SolarIcon name="download" /></template>
+                安装
+              </el-button>
+              <el-button
+                v-else-if="row.entry.latest && row.entry.updateAvailable && row.installed"
+                type="primary"
+                :loading="repoEntryBusy(row.entry)"
+                :disabled="repoEntryDisabled(row.entry)"
+                @click="installFromRepo(row.entry)"
+              >
+                <template #icon><SolarIcon name="download" /></template>
+                更新
+              </el-button>
+              <template v-if="row.installed">
+                <div class="plugin-switch">
+                  <span class="plugin-switch-label">
+                    {{ row.installed.enabled ? '启用中' : '已停用' }}
+                  </span>
+                  <el-switch
+                    :model-value="row.installed.enabled"
+                    :disabled="overview.disabled || !!busy"
+                    :aria-label="`启用或停用 ${row.entry.name}`"
+                    @change="(value) => onToggleEntry(row, Boolean(value))"
+                  />
+                </div>
+                <el-button
+                  link
+                  type="primary"
+                  :disabled="!row.installed.enabled"
+                  @click="openInstalledPlugin(row.installed)"
+                >
+                  <template #icon><SolarIcon name="square-arrow-right-up" /></template>
+                  打开
+                </el-button>
+                <el-button
+                  link
+                  type="danger"
+                  :loading="busy === `remove:${row.entry.id}`"
+                  :disabled="!!busy"
+                  @click="uninstallEntry(row)"
+                >
+                  卸载
+                </el-button>
+              </template>
+            </div>
+          </li>
           <li v-for="dev in devSessions" :key="dev.key" class="plugin-dev-row">
             <div class="plugin-dev-summary">
               <div class="plugin-icon plugin-dev-icon">

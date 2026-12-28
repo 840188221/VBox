@@ -1144,7 +1144,7 @@ function demoAppPluginOverview(): AppPluginOverview {
   return {
     root: '',
     dataRoot: '',
-    sdkVersion: '1.8.0',
+    sdkVersion: '1.9.0',
     disabled: false,
     lastError: '',
     plugins,
@@ -1227,6 +1227,7 @@ function demoAppPluginRepoOverview(): AppPluginRepoOverview {
             latest,
             installedVersion: installed?.version ?? null,
             updateAvailable: false,
+            hidden: false,
             source: 'https://raw.githubusercontent.com/q310550690/VBox-plugins/main/catalog/index.json',
             official: true,
           },

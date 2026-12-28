@@ -9,7 +9,7 @@
     pluginId: '',
     name: '',
     version: '',
-    sdkVersion: '1.8.0',
+    sdkVersion: '1.9.0',
     hostVersion: '',
     isDev: false,
     permissions: [],
@@ -826,6 +826,28 @@
     if (hasOwnKey(src, 'outroSec')) {
       out.outroSec =
         typeof src.outroSec === 'number' && isFinite(src.outroSec) ? src.outroSec : null
+    }
+    if (hasOwnKey(src, 'chapters')) {
+      out.chapters = Array.isArray(src.chapters)
+        ? src.chapters.map(function (item) {
+            var chapter = { startSec: Number(item && item.startSec) }
+            if (item && item.endSec !== undefined && item.endSec !== null) {
+              chapter.endSec = Number(item.endSec)
+            }
+            if (item && typeof item.title === 'string') chapter.title = item.title
+            return chapter
+          })
+        : src.chapters
+    }
+    if (hasOwnKey(src, 'highlightPoints')) {
+      out.highlightPoints = Array.isArray(src.highlightPoints)
+        ? src.highlightPoints.map(function (item) {
+            return {
+              timeSec: Number(item && item.timeSec),
+              value: Number(item && item.value),
+            }
+          })
+        : src.highlightPoints
     }
     if (hasOwnKey(src, 'hidden')) out.hidden = Boolean(src.hidden)
     if (hasOwnKey(src, 'loading')) out.loading = Boolean(src.loading)
@@ -1771,7 +1793,7 @@
     id: boot.pluginId || '',
     name: boot.name || '',
     version: boot.version || '',
-    sdkVersion: boot.sdkVersion || '1.8.0',
+    sdkVersion: boot.sdkVersion || '1.9.0',
     hostVersion: boot.hostVersion || '',
     isDev: Boolean(boot.isDev),
     windowKind: detectWindowKind(),

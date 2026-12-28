@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
-pub const SDK_VERSION: &str = "1.8.0";
+pub const SDK_VERSION: &str = "1.9.0";
 
 const ROOT_NAME: &str = "extensions";
 const DATA_ROOT_NAME: &str = "extensions-data";
@@ -308,6 +308,8 @@ pub struct ExtRepoPluginInfo {
     latest: Option<ExtRepoVersionInfo>,
     installed_version: Option<String>,
     update_available: bool,
+    /// 仓库索引声明为隐藏条目：不在插件市场列表展示，但仍参与更新检测与下载安装。
+    hidden: bool,
     /// 所属仓库索引地址。
     source: String,
     official: bool,
@@ -353,6 +355,9 @@ struct RepoPluginRaw {
     order: Option<i64>,
     #[serde(default)]
     homepage: Option<String>,
+    /// 可选隐藏标记：true 时不在插件市场列表展示（例如仅供开发者模式安装的能力演示）。
+    #[serde(default)]
+    hidden: bool,
     #[serde(default)]
     versions: Vec<RepoVersionRaw>,
 }
@@ -391,6 +396,7 @@ struct RepoPluginCatalog {
     icon: Option<String>,
     order: i64,
     homepage: Option<String>,
+    hidden: bool,
     versions: Vec<RepoVersionCatalog>,
 }
 
@@ -4751,6 +4757,7 @@ fn parse_repo_index_json(text: &str) -> Result<Vec<RepoPluginCatalog>, String> {
             icon,
             order,
             homepage,
+            hidden: raw_plugin.hidden,
             versions,
         });
     }
@@ -4795,6 +4802,7 @@ fn repo_plugin_info(
         latest,
         installed_version: installed_version.map(str::to_string),
         update_available,
+        hidden: plugin.hidden,
         source: source.to_string(),
         official,
     }
@@ -4881,7 +4889,7 @@ mod tests {
 
     #[test]
     fn sdk_version_is_bumped_with_capabilities() {
-        assert_eq!(SDK_VERSION, "1.8.0");
+        assert_eq!(SDK_VERSION, "1.9.0");
         assert!(PERMISSIONS.contains(&"files"));
         assert!(PERMISSIONS.contains(&"library"));
         assert!(UI_KIT_SOURCE.contains(".vbox-poster-card"));
@@ -5585,6 +5593,28 @@ mod tests {
         let fresh = repo_plugin_info(plugin, None, "custom", false);
         assert_eq!(fresh.installed_version, None);
         assert!(!fresh.update_available);
+        assert!(!fresh.hidden);
+    }
+
+    #[test]
+    fn repo_index_reads_hidden_flag_and_defaults_false() {
+        let mut raw = repo_index_json();
+        raw["plugins"][0]["hidden"] = serde_json::json!(true);
+        let catalog = parse_repo_index_json(&raw.to_string()).unwrap();
+        let hidden = repo_plugin_info(catalog.into_iter().next().unwrap(), None, "custom", true);
+        assert!(hidden.hidden);
+        assert_eq!(
+            serde_json::to_value(&hidden).unwrap()["hidden"],
+            serde_json::json!(true)
+        );
+
+        let catalog = parse_repo_index_json(&repo_index_json().to_string()).unwrap();
+        let normal = repo_plugin_info(catalog.into_iter().next().unwrap(), None, "custom", true);
+        assert!(!normal.hidden);
+        assert_eq!(
+            serde_json::to_value(&normal).unwrap()["hidden"],
+            serde_json::json!(false)
+        );
     }
 
     #[test]

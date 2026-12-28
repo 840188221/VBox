@@ -1,6 +1,6 @@
 # VBox 插件开发手册
 
-本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.8.0）。
+本手册按「从零到上架」的顺序讲解如何写一个 VBox 应用型插件。接口语义以《VBox 应用型插件规范 v1.1》为准，类型声明见 `vbox-api.d.ts`（当前宿主 SDK 1.9.0）。
 
 > 状态：插件管理、运行时（沙箱 iframe 与 `window.vbox` 注入）、内嵌播放（`player.embed` / `player.surface`）、宿主控制条（`player.controls`）、字幕/音轨轨道（`player.tracks`）、弹幕（`danmaku`）、统一文件选择（`files.pick`）、图片批量预取（`media.prefetch`）、受控视频预览流（`media.stream`）、登录（`auth.login`）、会话滤镜（`filters`）、收藏与历史（`history` / `favorites`）、系统时钟（`system.clock`）、SDK UI Kit（`ui.kit`）与开发者模式均已实现。调用能力前先用 `vbox.supports()` 检测，并为不支持的情况准备降级界面。
 
@@ -263,7 +263,7 @@ export function installDevMock() {
       id: 'com.example.douyin',
       name: '抖音',
       version: '1.0.0',
-      sdkVersion: '1.8.0',
+      sdkVersion: '1.9.0',
       hostVersion: '0.0.0-dev',
       isDev: true,
       windowKind: 'main',
@@ -532,6 +532,17 @@ if (vbox.supports('player.controls')) {
     ],
     activeQuality: '1080p',
     danmaku: true,
+    // 章节进度条（SDK 1.9.0）：章节起点/终点与标题
+    chapters: [
+      { startSec: 0, endSec: 95, title: '开场' },
+      { startSec: 95, endSec: 420, title: '正片' },
+    ],
+    // 高能进度条（SDK 1.9.0）：按时间分布 0-1 热度采样点
+    highlightPoints: [
+      { timeSec: 0, value: 0.1 },
+      { timeSec: 120, value: 0.85 },
+      { timeSec: 360, value: 0.35 },
+    ],
   })
   controls.on('action', (action) => {
     // prev / next / replay / episodes / select-episode / toggle-loop / toggle-danmaku /
@@ -557,6 +568,7 @@ if (vbox.supports('player.controls')) {
   - 插件自绘 UI（顶栏、左下信息/选集区、右侧互动栏等）容器加 `data-vbox-controls-hover` 属性，SDK 自动跟踪指针悬停并通过 `hovering` 通知宿主暂停自动隐藏倒计时；也可以手动 `controls.update({ hovering: true/false })`（自动与手动值取或）。
 - 先检测 `vbox.supports('player.controls')`；缺失时退回覆盖层播放以保留宿主原版控件。打开自己的抽屉/弹层时调用 `controls.setHidden(true)`，关闭后恢复；`controls.destroy()` 或页面卸载会移除控制条并清理会话滤镜。
 - 启用 `enhance` 按钮需要 `filters` 权限；按钮只能取 `vbox-api.d.ts` 中的 `VBoxPlayerControlButton` 列表（含 `mini-progress`）。
+- 章节进度条与高能进度条（SDK 1.9.0）：`chapters`（最多 200 项，`startSec` 必填，`endSec` / `title` 可选）在进度条上渲染章节起点刻度，悬停提示显示章节名与时间；`highlightPoints`（最多 600 项，`value` 0-1）在进度条上方绘制热度曲线并在悬停时显示高能百分比。通过 `controls.update({ chapters, highlightPoints })` 整体替换，传 `[]` 清除；旧宿主会忽略未知字段，可直接传入但建议用 `vbox.supports('player.controls')` 检测能力并准备降级。
 
 ### 6.5 表面 API（`player.surface`，已实现）
 

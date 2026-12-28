@@ -1,5 +1,5 @@
 /**
- * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.8.0）
+ * VBox 应用型插件 SDK 类型声明（插件规范 v1.1 契约；当前宿主 SDK 1.9.0）
  *
  * 用法：把本文件复制到插件工程的 src/vbox-api.d.ts（保持 .d.ts 后缀即可），
  * TypeScript 会自动获得 window.vbox 的类型；不需要 import。
@@ -635,6 +635,19 @@ interface VBoxPlayerControlEpisode {
   title: string
 }
 
+/** 进度条章节（秒；endSec 缺省时延续到下一章或视频结尾） */
+interface VBoxPlayerControlChapter {
+  startSec: number
+  endSec?: number
+  title?: string
+}
+
+/** 高能进度条采样点（timeSec 秒；value 为 0-1 相对强度） */
+interface VBoxPlayerControlHighlightPoint {
+  timeSec: number
+  value: number
+}
+
 type VBoxDanmakuFontFamily = 'default' | 'sans' | 'serif' | 'kai' | 'round'
 
 interface VBoxPlayerControlsOptions {
@@ -665,6 +678,10 @@ interface VBoxPlayerControlsOptions {
   downloadState?: 'idle' | 'downloading' | 'paused'
   introSec?: number | null
   outroSec?: number | null
+  /** 章节进度条：章节起点/终点与标题（按时间升序渲染章节刻度与悬停章节名） */
+  chapters?: VBoxPlayerControlChapter[]
+  /** 高能进度条：按时间分布的 0-1 热度采样点，渲染为进度条上方热度曲线 */
+  highlightPoints?: VBoxPlayerControlHighlightPoint[]
   /** 临时隐藏控制条（例如插件打开自己的抽屉/弹层）；等价于 setHidden() */
   hidden?: boolean
   /** 插件侧加载/切集阶段：保持控制条显示，不自动隐藏 */

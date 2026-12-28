@@ -4,7 +4,7 @@
               右「下载（hover 展开：下载本集 / 下载全部） / 弹幕 / 字幕 / 音轨 / 画质（Anime4K 超分） / 倍速 / 音量 / 小窗播放 / 全屏」
      - 只负责展示与 emit；播放命令、状态、持久化都在 PlayerPane / usePlayer 内 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import type { CSSProperties } from 'vue'
 import SolarIcon from '@/components/SolarIcon.vue'
 import MorphIcon from '@/components/MorphIcon.vue'
@@ -18,7 +18,15 @@ import {
   DEFAULT_DANMAKU_FONT_FAMILY,
   DEFAULT_DANMAKU_FONT_WEIGHT,
 } from '@/utils/danmaku'
-import type { DanmakuFontFamily, Episode, PlayerState, PlayerTrack, PluginInfo } from '@/types'
+import type {
+  DanmakuFontFamily,
+  Episode,
+  PlayerChapter,
+  PlayerHighlightPoint,
+  PlayerState,
+  PlayerTrack,
+  PluginInfo,
+} from '@/types'
 
 interface PlayerQualityOption {
   id: string
@@ -90,6 +98,10 @@ const props = withDefaults(
     introSec?: number | null
     /** 已设置的片尾位置（秒）；null/undefined = 未设置 */
     outroSec?: number | null
+    /** 章节进度条：章节起点/终点与标题（按时间升序渲染章节刻度与悬停章节名） */
+    chapters?: PlayerChapter[]
+    /** 高能进度条：按时间分布的 0-1 热度采样点，渲染为进度条上方曲线 */
+    highlightPoints?: PlayerHighlightPoint[]
     /** 当前集下载状态：downloading 下载/排队中（图标播放动画）；paused 已暂停 */
     downloadState?: 'idle' | 'downloading' | 'paused'
   }>(),
@@ -127,6 +139,8 @@ const props = withDefaults(
     pluginItems: () => [],
     introSec: null,
     outroSec: null,
+    chapters: () => [],
+    highlightPoints: () => [],
     downloadState: 'idle',
   },
 )
@@ -176,6 +190,8 @@ const emit = defineEmits<{
   (e: 'download-resume'): void
   (e: 'panel-toggle', open: boolean): void
 }>()
+
+const highlightGradientId = `pc-highlight-${useId()}`
 
 /* ---------------- 窄屏折叠：左右各一个「更多」 ---------------- */
 
@@ -501,6 +517,138 @@ const hoverLeft = computed(() =>
     : `clamp(30px, ${hoverPercent.value}%, calc(100% - 30px))`,
 )
 
+/* ---------------- 章节进度条 / 高能进度条 ---------------- */
+
+const normalizedChapters = computed(() => {
+  const out: Array<{
+    startSec: number
+    endSec: number | null
+    title: string
+    key: string
+  }> = []
+  props.chapters.forEach((chapter, index) => {
+    const startSec = Number(chapter?.startSec)
+    if (!Number.isFinite(startSec) || startSec < 0) return
+    const endRaw = chapter?.endSec
+    const endSec =
+      typeof endRaw === 'number' && Number.isFinite(endRaw) && endRaw > startSec ? endRaw : null
+    const title = typeof chapter?.title === 'string' ? chapter.title.trim() : ''
+    out.push({ startSec, endSec, title, key: `${index}-${startSec}-${title}` })
+  })
+  return out.sort((a, b) => a.startSec - b.startSec)
+})
+
+const chapterMarkers = computed(() => {
+  if (duration.value <= 0) return []
+  return normalizedChapters.value
+    .filter((chapter) => chapter.startSec > 0.05 && chapter.startSec < duration.value - 0.05)
+    .map((chapter) => ({
+      ...chapter,
+      left: (chapter.startSec / duration.value) * 100,
+    }))
+})
+
+function chapterAtTime(sec: number) {
+  let found: (typeof normalizedChapters.value)[number] | null = null
+  for (const chapter of normalizedChapters.value) {
+    if (chapter.startSec <= sec + 1e-3) found = chapter
+    else break
+  }
+  if (!found) return null
+  if (typeof found.endSec === 'number' && sec > found.endSec + 1e-3) return null
+  return found
+}
+
+const normalizedHighlights = computed(() => {
+  const points: Array<{ timeSec: number; value: number }> = []
+  for (const point of props.highlightPoints) {
+    const timeSec = Number(point?.timeSec)
+    const rawValue = Number(point?.value)
+    if (!Number.isFinite(timeSec) || timeSec < 0 || !Number.isFinite(rawValue)) continue
+    points.push({ timeSec, value: Math.min(1, Math.max(0, rawValue)) })
+  }
+  points.sort((a, b) => a.timeSec - b.timeSec)
+  const merged: Array<{ timeSec: number; value: number }> = []
+  for (const point of points) {
+    const last = merged[merged.length - 1]
+    if (last && Math.abs(last.timeSec - point.timeSec) < 1e-3) {
+      last.value = Math.max(last.value, point.value)
+    } else {
+      merged.push({ ...point })
+    }
+  }
+  return merged.slice(0, 600)
+})
+
+const hasHighlight = computed(
+  () =>
+    duration.value > 0 &&
+    normalizedHighlights.value.some((point) => point.value > 0.01),
+)
+
+const hoverSec = computed(() => {
+  if (hoverPercent.value === null || duration.value <= 0) return null
+  return (hoverPercent.value / 100) * duration.value
+})
+
+const hoverChapter = computed(() =>
+  hoverSec.value === null ? null : chapterAtTime(hoverSec.value),
+)
+
+function highlightValueAt(sec: number): number | null {
+  const points = normalizedHighlights.value
+  if (!points.length) return null
+  if (sec <= points[0].timeSec) return points[0].value
+  const last = points[points.length - 1]
+  if (sec >= last.timeSec) return last.value
+  let lo = 0
+  let hi = points.length - 1
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1
+    if (points[mid].timeSec <= sec) lo = mid
+    else hi = mid
+  }
+  const a = points[lo]
+  const b = points[hi]
+  if (b.timeSec <= a.timeSec) return a.value
+  const t = (sec - a.timeSec) / (b.timeSec - a.timeSec)
+  return a.value + (b.value - a.value) * t
+}
+
+const hoverHighlightPercent = computed(() => {
+  if (hoverSec.value === null || !hasHighlight.value) return null
+  const value = highlightValueAt(hoverSec.value)
+  return value === null ? null : Math.round(value * 100)
+})
+
+/** 高能曲线：SVG viewBox 0 0 1000 24，底部基线 23，顶部留 2px */
+const highlightGeometry = computed(() => {
+  if (!hasHighlight.value) return { line: '', area: '' }
+  const total = duration.value
+  const width = 1000
+  const height = 24
+  const baseline = height - 1
+  const top = 2
+  const raw = normalizedHighlights.value.map((point) => ({
+    x: Math.min(width, Math.max(0, (point.timeSec / total) * width)),
+    y: baseline - point.value * (baseline - top),
+  }))
+  const points = [...raw]
+  if (points[0].x > 0.5) points.unshift({ x: 0, y: baseline })
+  if (points[points.length - 1].x < width - 0.5) points.push({ x: width, y: baseline })
+  let line = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`
+  for (let i = 1; i < points.length; i += 1) {
+    const prev = points[i - 1]
+    const cur = points[i]
+    const midX = (prev.x + cur.x) / 2
+    line += ` C ${midX.toFixed(2)} ${prev.y.toFixed(2)}, ${midX.toFixed(2)} ${cur.y.toFixed(2)}, ${cur.x.toFixed(2)} ${cur.y.toFixed(2)}`
+  }
+  const first = points[0]
+  const last = points[points.length - 1]
+  const area = `${line} L ${last.x.toFixed(2)} ${baseline} L ${first.x.toFixed(2)} ${baseline} Z`
+  return { line, area }
+})
+
 /* ---------------- 弹层开关 ---------------- */
 
 const episodesOpen = ref(false)
@@ -818,7 +966,11 @@ function episodeText(episode: Episode, index: number): string {
       <div
         ref="trackRef"
         class="progress"
-        :class="{ 'is-dragging': dragging, 'is-disabled': disabled || duration <= 0 }"
+        :class="{
+          'is-dragging': dragging,
+          'is-disabled': disabled || duration <= 0,
+          'has-highlight': hasHighlight,
+        }"
         role="slider"
         aria-label="播放进度"
         :aria-valuemin="0"
@@ -831,6 +983,23 @@ function episodeText(episode: Episode, index: number): string {
         @pointercancel="onTrackUp"
         @pointerleave="onTrackLeave"
       >
+        <!-- 高能进度条：按时间分布的热度曲线，绘制在轨道上方 -->
+        <svg
+          v-if="hasHighlight"
+          class="progress-highlight"
+          viewBox="0 0 1000 24"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient :id="highlightGradientId" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="rgba(255, 190, 104, 0.82)" />
+              <stop offset="100%" stop-color="rgba(255, 190, 104, 0.06)" />
+            </linearGradient>
+          </defs>
+          <path :d="highlightGeometry.area" :fill="`url(#${highlightGradientId})`" />
+          <path :d="highlightGeometry.line" class="progress-highlight-line" fill="none" />
+        </svg>
         <div class="progress-track">
           <!-- 真实缓冲区间（可多段、可不连续；不随播放位或拖动改变位置） -->
           <div
@@ -844,18 +1013,40 @@ function episodeText(episode: Episode, index: number): string {
             :style="{ width: `${percent}%` }"
           />
         </div>
+        <!-- 章节进度条：章节起点刻度 -->
+        <div
+          v-if="chapterMarkers.length"
+          class="progress-chapter-marks"
+          aria-hidden="true"
+        >
+          <span
+            v-for="chapter in chapterMarkers"
+            :key="chapter.key"
+            class="progress-chapter-mark"
+            :style="{ left: `${chapter.left}%` }"
+          />
+        </div>
         <!-- 滑块 = 当前播放时间（10000px 圆角胶囊） -->
         <div
           class="progress-thumb"
           :style="{ left: thumbLeft }"
         >{{ thumbLabel }}</div>
-        <!-- hover 时在光标位置显示该处时间 -->
+        <!-- hover 时在光标位置显示该处时间 / 章节 / 高能值 -->
         <div
           v-if="hoverPercent !== null"
           class="progress-tip"
           :style="{ left: hoverLeft }"
         >
-          {{ hoverLabel }}
+          <span v-if="hoverChapter?.title" class="progress-tip-chapter">
+            {{ hoverChapter.title }}
+          </span>
+          <span class="progress-tip-time">
+            {{ hoverLabel
+            }}<span
+              v-if="hoverHighlightPercent !== null && hoverHighlightPercent > 0"
+              class="progress-tip-highlight"
+            > · 高能 {{ hoverHighlightPercent }}%</span>
+          </span>
         </div>
       </div>
 
@@ -2583,9 +2774,32 @@ function episodeText(episode: Episode, index: number): string {
   touch-action: none;
 }
 
+.progress.has-highlight {
+  height: 34px;
+}
+
 .progress.is-disabled {
   cursor: default;
   opacity: 0.6;
+}
+
+/* 高能进度条：进度轨道上方的热度面积曲线 */
+.progress-highlight {
+  position: absolute;
+  right: 0;
+  bottom: calc(50% + 3px);
+  left: 0;
+  width: 100%;
+  height: 14px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.progress-highlight-line {
+  stroke: #ffc675;
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 3px rgba(255, 172, 66, 0.55));
 }
 
 .progress-track {
@@ -2627,6 +2841,24 @@ function episodeText(episode: Episode, index: number): string {
   pointer-events: none;
 }
 
+/* 章节进度条：章节起点刻度 */
+.progress-chapter-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.progress-chapter-mark {
+  position: absolute;
+  top: 50%;
+  width: 1.5px;
+  height: 10px;
+  border-radius: 10000px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.22);
+  transform: translate(-50%, -50%);
+}
+
 /* 滑块 = 当前播放时间（胶囊） */
 .progress-thumb {
   position: absolute;
@@ -2650,20 +2882,42 @@ function episodeText(episode: Episode, index: number): string {
   pointer-events: none;
 }
 
-/* hover 进度条：在光标位置显示该处时间 */
+/* hover 进度条：在光标位置显示该处时间 / 章节 / 高能值 */
 .progress-tip {
   position: absolute;
   bottom: calc(100% - 2px);
-  padding: 2px 8px;
-  border-radius: 10000px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 9px;
+  border-radius: 9px;
   background: rgba(0, 0, 0, 0.78);
   color: rgba(255, 255, 255, 0.94);
   font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+  line-height: 1.35;
   white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+.progress-tip-chapter {
+  max-width: 180px;
+  overflow: hidden;
+  font-family: var(--font-family);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.progress-tip-time {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.progress-tip-highlight {
+  color: #ffd18a;
 }
 
 .time-total {
