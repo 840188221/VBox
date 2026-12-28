@@ -355,8 +355,8 @@ pub fn run() {
             // 启用状态与顺序存在 <app_data_dir>/plugins.json；目录缺失时自动创建。
             app.manage(plugins::PluginStore::new(&data_dir));
 
-            // 内置 Anime4K 也以插件形式随包分发：启动时安装/校正到插件目录，
-            // 之后和用户插件一样扫描、校验、启用、选预设。
+            // 随包内置插件（Anime4K / ArtCNN / FSRCNNX / CAS / 滤镜等）都以普通插件形式分发：
+            // 启动时安装/校正到插件目录，之后和用户插件一样扫描、校验、启用、选预设。
             let _ = plugins::install_bundled_plugin(app.handle());
 
             app.manage(ext_store);

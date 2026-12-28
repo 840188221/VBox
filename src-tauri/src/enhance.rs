@@ -1,11 +1,12 @@
-//! 画质增强：Anime4K 超分着色器（内置插件包）
+//! 画质增强：随包内置插件（Anime4K / ArtCNN / FSRCNNX / CAS / 滤镜等）
 //!
 //! 设计要点：
-//! - mpv 没有插件 ABI，画质增强走 **mpv 用户着色器**（`glsl-shaders`）；需要
-//!   `vo=gpu` / `vo=gpu-next`，本项目的 libmpv 默认就是 gpu 系列；
-//! - 着色器文件以 `include_str!` 内嵌进二进制（约 190 KB），启动时作为**内置插件**
-//!   安装到 `<app_data_dir>/plugins/vbox.anime4k/`，与用户插件走同一套扫描/校验/
-//!   启用/预设逻辑；
+//! - mpv 没有插件 ABI，画质增强走 **mpv 用户着色器**（`glsl-shaders`）与 lavfi 滤镜；
+//!   需要 `vo=gpu` / `vo=gpu-next`，本项目的 libmpv 默认就是 gpu 系列；
+//! - 所有随包插件——包括 Anime4K、ArtCNN、FSRCNNX 三个超分算法——都只是内嵌资源，
+//!   启动时安装到 `<app_data_dir>/plugins/<id>/`，与用户插件走同一套扫描/校验/
+//!   启用/预设/合成逻辑，没有任何算法享受独立代码路径；Anime4K 只是默认超分插件，
+//!   同时承接旧版 `player.json` 四档「画质」的迁移；
 //! - 三档预设（S/M/L 规模），全部来自 Anime4K v4.0.1（MIT，见
 //!   `resources/shaders/anime4k/LICENSE-Anime4K.txt`）：
 //!   - `lite`：Clamp_Highlights + Upscale_CNN_x2_S（集显/低负载）
@@ -18,7 +19,7 @@
 
 use std::path::Path;
 
-/// 内置 Anime4K 插件 id（小写、含点，符合插件 id 规则）。
+/// 默认超分插件 Anime4K 的 id（小写、含点，符合插件 id 规则；也用于旧四档迁移）。
 pub const BUNDLED_PLUGIN_ID: &str = "vbox.anime4k";
 pub const BUNDLED_PLUGIN_HOMEPAGE: &str = "https://github.com/bloc97/Anime4K";
 /// 随包着色器版本（对应 Anime4K v4.0.1）。
@@ -144,7 +145,7 @@ pub fn is_bundled(id: &str) -> bool {
     )
 }
 
-/// 把内置 Anime4K 作为插件安装到 `<app_data_dir>/plugins/vbox.anime4k/`。
+/// 把内置 Anime4K 插件安装到 `<app_data_dir>/plugins/vbox.anime4k/`。
 ///
 /// - 目录不存在则创建；manifest 与着色器缺失/内容不一致时重写；
 /// - 只校正应用自带文件，不碰 `plugins.json` 里的启用状态与预设；
@@ -228,9 +229,13 @@ fn write_extra_plugin(
     Ok(changed)
 }
 
-/// 安装其它随包插件：ArtCNN 超分 + 锐化/去色带/降噪三个 lavfi 滤镜。
+/// 安装其它随包插件：ArtCNN / FSRCNNX 超分 + CAS 锐化 + 风格着色器 + 三个 lavfi 滤镜。
 ///
 /// 这些包和用户插件完全同构；内置只负责落盘与修复，不覆盖启用状态。
+/// 注意：ArtCNN / FSRCNNX 上游着色器自带 `//!WHEN OUTPUT.w LUMA.w / 1.3 > ...`
+/// 守卫，只在输出画面比片源放大 1.3 倍以上时才执行；VBox 里用户手动开启超分
+/// 就是期望生效（尤其是竖屏短剧、1080p 窗口播放时该条件永远不满足），因此
+/// 随包资源已去掉这些守卫，开启插件即参与渲染。
 pub fn install_extra_bundled(plugins_root: &Path) -> Result<bool, String> {
     let mut changed = false;
 
@@ -241,7 +246,7 @@ pub fn install_extra_bundled(plugins_root: &Path) -> Result<bool, String> {
         "type": "shader",
         "author": "Joao Chrisostomo / Kacper Michajłow / VBox",
         "homepage": ARTCNN_HOMEPAGE,
-        "description": "ArtCNN C4F16 通用 2x 放大（MIT），适合真人/动漫混合内容；启用后会替换内置 Anime4K。",
+        "description": "ArtCNN C4F16 通用 2x 放大（MIT），适合真人/动漫混合内容；启用后替换其它超分算法。",
         "minAppVersion": "0.1.3",
         "contributes": {
             "shaders": [{
@@ -268,7 +273,7 @@ pub fn install_extra_bundled(plugins_root: &Path) -> Result<bool, String> {
         "type": "shader",
         "author": "igv / VBox",
         "homepage": FSRCNNX_HOMEPAGE,
-        "description": "FSRCNNX 2x CNN 超分（LGPL-3.0），偏写实画面；启用后会替换内置 Anime4K。",
+        "description": "FSRCNNX 2x CNN 超分（LGPL-3.0），偏写实画面；启用后替换其它超分算法。",
         "minAppVersion": "0.1.3",
         "contributes": {
             "shaders": [
@@ -313,7 +318,7 @@ pub fn install_extra_bundled(plugins_root: &Path) -> Result<bool, String> {
         "type": "shader",
         "author": "AMD FidelityFX / VBox",
         "homepage": CAS_HOMEPAGE,
-        "description": "对比自适应锐化（MIT），不做分辨率放大，开销低；可与 Anime4K / ArtCNN 叠加。",
+        "description": "对比自适应锐化（MIT），不做分辨率放大，开销低；可与 Anime4K / ArtCNN / FSRCNNX 等超分插件叠加。",
         "minAppVersion": "0.1.3",
         "contributes": {
             "shaders": [{
@@ -461,7 +466,7 @@ fn bundled_manifest() -> String {
         "type": "bundle",
         "author": "bloc97 / VBox",
         "homepage": BUNDLED_PLUGIN_HOMEPAGE,
-        "description": "内置的 Anime4K v4.0.1 动漫超分着色器，提供轻量/标准/强力三档预设。",
+        "description": "Anime4K v4.0.1 动漫超分着色器，提供轻量/标准/强力三档预设；启用后替换其它超分算法。",
         "minAppVersion": "0.1.3",
         "contributes": {
             "shaders": shaders
@@ -529,6 +534,23 @@ mod tests {
         assert!(restored.contains("//!HOOK"));
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// ArtCNN / FSRCNNX 不能带 `//!WHEN OUTPUT...` 画面尺寸守卫：VBox 手动开启超分后
+    /// 应直接参与渲染（竖屏短剧、窗口播放时输出常小于片源 1.3 倍，守卫会让整条链被跳过）。
+    #[test]
+    fn bundled_upscale_shaders_run_without_output_size_gate() {
+        for (name, content) in [
+            ("ArtCNN_C4F16.glsl", ARTCNN_SHADER),
+            ("FSRCNNX_x2_8-0-4-1.glsl", FSRCNNX_FAST),
+            ("FSRCNNX_x2_16-0-4-1.glsl", FSRCNNX_QUALITY),
+        ] {
+            assert!(
+                !content.contains("//!WHEN OUTPUT"),
+                "{name} 含有 OUTPUT 尺寸守卫，启用后会因窗口不够大而整条跳过"
+            );
+            assert!(content.contains("//!HOOK"), "{name} 缺少 mpv 用户着色器元数据");
+        }
     }
 
     /// 其它随包插件都必须落盘 manifest + homepage，且重复安装是幂等的。
