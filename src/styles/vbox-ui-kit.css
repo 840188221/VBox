@@ -1671,6 +1671,897 @@
   }
 }
 
+/* ---------------- 视频插件共享面板：评论抽屉 / 选集面板 ---------------- */
+
+.vbox-video-primary-btn,
+.vbox-video-icon-btn,
+.vbox-video-text-btn,
+.vbox-video-more-btn,
+.vbox-video-drawer,
+.vbox-video-sheet,
+.vbox-video-episode-sheet {
+  box-sizing: border-box;
+}
+
+.vbox-video-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent, #fff);
+  color: var(--text-on-accent, #0b0f17);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.vbox-video-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.vbox-video-primary-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.vbox-video-icon-btn {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.vbox-video-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.vbox-video-text-btn {
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--accent, #8ab4ff) 78%, #fff);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.vbox-video-text-btn:hover {
+  text-decoration: underline;
+}
+
+.vbox-video-more-btn {
+  align-self: center;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.vbox-video-more-btn:disabled {
+  opacity: 0.55;
+}
+
+.vbox-video-panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-3);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.vbox-video-buffering {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 26;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-pill);
+  background: rgba(8, 12, 18, 0.52);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: var(--fs-meta);
+  transform: translate(-50%, -50%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+
+/* 沉浸式视频覆盖层显隐动画：与红果短剧保持一致的速度与位移方向 */
+.vbox-video-scrim {
+  transition: opacity 0.24s ease;
+}
+
+.vbox-video-topbar {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.vbox-video-topbar > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vbox-video-meta,
+.vbox-video-rail,
+.vbox-video-hud {
+  transition: bottom 0.24s ease, opacity 0.24s ease, transform 0.24s ease;
+}
+
+.vbox-video-stage.is-ui-hidden .vbox-video-scrim,
+.vbox-video-stage.is-ui-hidden .vbox-video-hud {
+  opacity: 0;
+}
+
+.vbox-video-stage.is-ui-hidden .vbox-video-topbar.is-hidden,
+.vbox-video-stage.is-ui-hidden .vbox-video-topbar.is-detail-mode {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
+}
+
+.vbox-video-stage.is-ui-hidden .vbox-video-topbar.is-hidden > *,
+.vbox-video-stage.is-ui-hidden .vbox-video-topbar.is-detail-mode > * {
+  pointer-events: none;
+}
+
+.vbox-video-stage.is-ui-hidden .vbox-video-meta {
+  bottom: var(--space-3);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
+}
+
+.vbox-video-stage.is-ui-hidden .vbox-video-rail {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(10px);
+}
+
+.vbox-video-panel-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-3);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: var(--fs-body);
+}
+
+.vbox-video-inline-error {
+  margin: 0;
+  color: #ffb4b4;
+  font-size: calc(var(--fs-meta) * 0.95);
+  line-height: 1.5;
+}
+
+.vbox-video-spin {
+  animation: vbox-video-spin 0.9s linear infinite;
+}
+
+@keyframes vbox-video-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 右侧评论 / 弹幕抽屉 */
+.vbox-video-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.vbox-video-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  width: min(390px, 94vw);
+  padding: var(--space-4);
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+  background: rgba(18, 18, 22, 0.72);
+  color: #fff;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+.vbox-video-drawer-fade-enter-active,
+.vbox-video-drawer-fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.vbox-video-drawer-fade-enter-from,
+.vbox-video-drawer-fade-leave-to {
+  opacity: 0;
+}
+
+.vbox-video-drawer-slide-enter-active,
+.vbox-video-drawer-slide-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.vbox-video-drawer-slide-enter-from,
+.vbox-video-drawer-slide-leave-to {
+  opacity: 0;
+  transform: translateX(22px);
+}
+
+.vbox-video-drawer-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.vbox-video-drawer-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.vbox-video-drawer-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.62);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.vbox-video-drawer-tab.is-active {
+  background: rgba(255, 255, 255, 0.13);
+  color: #fff;
+  font-weight: 650;
+}
+
+.vbox-video-drawer-context {
+  flex: none;
+  margin: var(--space-2) 0 var(--space-3);
+  color: rgba(255, 255, 255, 0.48);
+  font-size: calc(var(--fs-meta) * 0.95);
+}
+
+.vbox-video-drawer-login {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-3);
+  color: rgba(255, 255, 255, 0.68);
+  font-size: var(--fs-body);
+  line-height: 1.7;
+  text-align: center;
+}
+
+/* 抽屉内容滚动区（作者页 / 配乐页 / 评论列表等共用） */
+.vbox-video-drawer-scroll {
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-3);
+}
+
+.vbox-video-drawer-scroll-inner {
+  padding: 0 2px 4px;
+}
+
+.vbox-video-comment-scroll {
+  flex: 1;
+  min-height: 0;
+  margin: 0 calc(var(--space-1) * -1) var(--space-3);
+}
+
+.vbox-video-comment-scroll-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-1);
+}
+
+.vbox-video-comment-scroll .el-scrollbar__thumb {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.vbox-video-comment-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vbox-video-comment-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.vbox-video-comment-avatar {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.vbox-video-comment-avatar .media-cover {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto !important;
+  border: 0;
+  border-radius: 50%;
+}
+
+.vbox-video-comment-avatar .media-cover-fallback .app-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.vbox-video-comment-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.vbox-video-comment-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.vbox-video-comment-meta strong {
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vbox-video-comment-meta span {
+  flex: none;
+  color: rgba(255, 255, 255, 0.38);
+  font-size: calc(var(--fs-meta) * 0.85);
+}
+
+.vbox-video-comment-follow {
+  flex: none;
+  margin-right: auto;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.76);
+  font-size: calc(var(--fs-meta) * 0.85);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.vbox-video-comment-follow.is-active {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.46);
+}
+
+.vbox-video-comment-follow:disabled {
+  opacity: 0.6;
+}
+
+.vbox-video-comment-text {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.84);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.vbox-video-comment-like {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: calc(var(--space-1) / 2) 0;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.52);
+  font-size: calc(var(--fs-meta) * 0.95);
+  cursor: pointer;
+}
+
+.vbox-video-comment-like.is-active {
+  color: var(--accent);
+}
+
+.vbox-video-comment-like:disabled {
+  opacity: 0.6;
+}
+
+.vbox-video-comment-form {
+  flex: none;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.vbox-video-comment-form textarea,
+.vbox-video-danmaku-row input {
+  width: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-lg);
+  background: rgba(0, 0, 0, 0.24);
+  color: #fff;
+  font-family: inherit;
+  font-size: var(--fs-body);
+  outline: none;
+}
+
+.vbox-video-comment-form textarea {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 36px;
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  overflow-y: hidden;
+  line-height: 1.4;
+  resize: none;
+}
+
+.vbox-video-comment-form textarea:focus,
+.vbox-video-danmaku-row input:focus {
+  border-color: color-mix(in srgb, var(--accent, #6ea8ff) 70%, transparent);
+}
+
+.vbox-video-comment-form textarea::placeholder,
+.vbox-video-danmaku-row input::placeholder {
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.vbox-video-comment-form textarea:disabled {
+  opacity: 0.5;
+}
+
+.vbox-video-comment-count {
+  flex: none;
+  color: rgba(255, 255, 255, 0.42);
+  font-size: calc(var(--fs-meta) * 0.85);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vbox-video-comment-form .vbox-video-primary-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}
+
+.vbox-video-danmaku-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.vbox-video-danmaku-form label {
+  color: rgba(255, 255, 255, 0.58);
+  font-size: var(--fs-meta);
+}
+
+.vbox-video-danmaku-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vbox-video-danmaku-row input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 var(--space-3);
+}
+
+.vbox-video-danmaku-hint {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.4);
+  font-size: calc(var(--fs-meta) * 0.95);
+}
+
+/* 底部选集面板（与红果短剧保持一致：80% 宽、424px 高、3 张 112px 卡片） */
+.vbox-video-sheet-layer,
+.vbox-video-episode-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.vbox-video-sheet-backdrop,
+.vbox-video-episode-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.46);
+}
+
+.vbox-video-sheet,
+.vbox-video-episode-sheet {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 80%;
+  max-width: none;
+  height: min(calc(100vh - 24px), 424px);
+  max-height: calc(100vh - 24px);
+  padding: var(--space-2);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-md);
+  background: rgba(18, 18, 22, 0.72);
+  color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+.vbox-video-episode-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  height: 46px;
+}
+
+.vbox-video-episode-head-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.vbox-video-sheet-layer-enter-active,
+.vbox-video-sheet-layer-leave-active,
+.vbox-video-episode-layer-enter-active,
+.vbox-video-episode-layer-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.vbox-video-sheet-layer-enter-active .vbox-video-sheet,
+.vbox-video-sheet-layer-leave-active .vbox-video-sheet,
+.vbox-video-episode-layer-enter-active .vbox-video-episode-sheet,
+.vbox-video-episode-layer-leave-active .vbox-video-episode-sheet {
+  transition: transform 0.22s ease;
+}
+
+.vbox-video-sheet-layer-enter-from,
+.vbox-video-sheet-layer-leave-to,
+.vbox-video-episode-layer-enter-from,
+.vbox-video-episode-layer-leave-to {
+  opacity: 0;
+}
+
+.vbox-video-sheet-layer-enter-from .vbox-video-sheet,
+.vbox-video-sheet-layer-leave-to .vbox-video-sheet,
+.vbox-video-episode-layer-enter-from .vbox-video-episode-sheet,
+.vbox-video-episode-layer-leave-to .vbox-video-episode-sheet {
+  transform: translateY(100%);
+}
+
+.vbox-video-sheet-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: rgba(255, 255, 255, 0.94);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.vbox-video-sheet-title small {
+  color: rgba(255, 255, 255, 0.56);
+  font-size: calc(var(--fs-meta) * 0.95);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.vbox-video-sheet-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vbox-video-sheet-more {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-pill);
+  background: rgba(8, 12, 18, 0.32);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.vbox-video-sheet-more:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(8, 12, 18, 0.5);
+  color: #fff;
+}
+
+.vbox-video-sheet-more:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.vbox-video-sheet-sub {
+  margin: var(--space-1) 0 0;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: calc(var(--fs-meta) * 0.95);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vbox-video-episode-scroll-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-2);
+}
+
+.vbox-video-episode-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.vbox-video-episode-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  will-change: transform;
+  transition: none;
+}
+
+.vbox-video-episode-list.is-animating {
+  transition: transform 0.18s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.vbox-video-episode-thumb {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  width: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  touch-action: none;
+  transition: background-color 0.16s ease;
+}
+
+.vbox-video-episode-thumb:hover {
+  background: rgba(255, 255, 255, 0.46);
+}
+
+.vbox-video-episode-spacer {
+  flex: none;
+  width: 100%;
+  pointer-events: none;
+}
+
+.vbox-video-episode-card {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-3);
+  width: 100%;
+  height: 112px;
+  padding: var(--space-2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-lg);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.vbox-video-episode-card:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.vbox-video-episode-card.is-active {
+  border-color: color-mix(in srgb, var(--accent, #8ab4ff) 55%, transparent);
+  background: color-mix(in srgb, var(--accent, #8ab4ff) 16%, rgba(255, 255, 255, 0.06));
+}
+
+.vbox-video-episode-cover {
+  position: relative;
+  flex: none;
+  width: 64px;
+  height: 94px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.vbox-video-episode-cover .media-cover {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto !important;
+  border: 0;
+  border-radius: var(--radius-md);
+}
+
+.vbox-video-episode-playing {
+  position: absolute;
+  left: var(--space-1);
+  bottom: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: calc(var(--space-1) / 2) var(--space-1);
+  border-radius: var(--radius-pill);
+  background: rgba(8, 12, 18, 0.72);
+  color: #fff;
+  font-size: calc(var(--fs-meta) * 0.75);
+  font-weight: 600;
+  line-height: 1.2;
+  backdrop-filter: blur(6px);
+}
+
+.vbox-video-episode-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.vbox-video-episode-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.vbox-video-episode-title {
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: var(--fs-body);
+  font-weight: 650;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vbox-video-episode-card.is-active .vbox-video-episode-title {
+  color: color-mix(in srgb, var(--accent, #8ab4ff) 55%, #fff);
+}
+
+.vbox-video-episode-duration {
+  flex: none;
+  color: rgba(255, 255, 255, 0.42);
+  font-size: calc(var(--fs-meta) * 0.85);
+  font-variant-numeric: tabular-nums;
+}
+
+.vbox-video-episode-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: calc(var(--fs-meta) * 0.95);
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.vbox-video-episode-progress-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: auto;
+}
+
+.vbox-video-episode-progress-track {
+  position: relative;
+  flex: 1;
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.vbox-video-episode-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--accent, #8ab4ff) 82%, #fff);
+}
+
+.vbox-video-episode-progress-fill.is-done {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.vbox-video-episode-progress-text {
+  flex: none;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: calc(var(--fs-meta) * 0.85);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vbox-video-episode-progress-text.is-unwatched {
+  color: rgba(255, 255, 255, 0.34);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vbox-video-episode-list.is-animating {
+    transition: none;
+  }
+
+  .vbox-video-primary-btn,
+  .vbox-video-icon-btn,
+  .vbox-video-drawer-tab {
+    transition: none;
+  }
+
+  .vbox-video-spin {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vbox-poster-card,
   .vbox-poster-card__actions,

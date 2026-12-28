@@ -123,6 +123,8 @@ import { RestartIcon as RestartLinear } from '@solar-icons/vue/linear/restart'
 import { RestartIcon as RestartLineDuotone } from '@solar-icons/vue/line-duotone/restart'
 import { SettingsIcon as SettingsLinear } from '@solar-icons/vue/linear/settings'
 import { SettingsIcon as SettingsLineDuotone } from '@solar-icons/vue/line-duotone/settings'
+import { SmileCircleIcon as SmileCircleLinear } from '@solar-icons/vue/linear/smile-circle'
+import { SmileCircleIcon as SmileCircleLineDuotone } from '@solar-icons/vue/line-duotone/smile-circle'
 import { SkipNextIcon as SkipNextLinear } from '@solar-icons/vue/linear/skip-next'
 import { SkipNextIcon as SkipNextLineDuotone } from '@solar-icons/vue/line-duotone/skip-next'
 import { SkipPreviousIcon as SkipPreviousLinear } from '@solar-icons/vue/linear/skip-previous'
@@ -221,6 +223,7 @@ export const solarIcons = {
   repeat: { linear: RepeatLinear, lineDuotone: RepeatLineDuotone },
   restart: { linear: RestartLinear, lineDuotone: RestartLineDuotone },
   settings: { linear: SettingsLinear, lineDuotone: SettingsLineDuotone },
+  'smile-circle': { linear: SmileCircleLinear, lineDuotone: SmileCircleLineDuotone },
   'skip-next': { linear: SkipNextLinear, lineDuotone: SkipNextLineDuotone },
   'skip-previous': { linear: SkipPreviousLinear, lineDuotone: SkipPreviousLineDuotone },
   'panel-bottom': { linear: PanelBottomLinear, lineDuotone: PanelBottomLineDuotone },

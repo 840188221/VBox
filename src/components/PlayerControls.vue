@@ -12,6 +12,7 @@ import type { SolarIconName } from '@/icons/solar'
 import { formatDuration } from '@/utils/format'
 import {
   DANMAKU_COLOR_OPTIONS,
+  DANMAKU_EMOJI_OPTIONS,
   DANMAKU_FONT_OPTIONS,
   DANMAKU_WEIGHT_OPTIONS,
   DEFAULT_DANMAKU_COLOR,
@@ -453,12 +454,24 @@ const hasEpisodes = computed(() => props.episodes.length > 0)
 
 const danmakuText = ref('')
 const danmakuInputEl = ref<HTMLInputElement | null>(null)
+const danmakuEmojiOpen = ref(false)
 
 function submitDanmaku(): void {
   const text = danmakuText.value.trim()
   if (!text || props.disabled) return
   emit('send-danmaku', text.slice(0, 50))
   danmakuText.value = ''
+  danmakuEmojiOpen.value = false
+}
+
+function insertDanmakuEmoji(emoji: string): void {
+  if (props.disabled) return
+  const current = danmakuText.value
+  const remaining = 50 - Array.from(current).length
+  if (remaining <= 0) return
+  const addition = Array.from(emoji).slice(0, remaining).join('')
+  danmakuText.value = `${current}${addition}`
+  danmakuInputEl.value?.focus()
 }
 
 function onDanmakuInputKeydown(event: KeyboardEvent): void {
@@ -1465,7 +1478,42 @@ function episodeText(episode: Episode, index: number): string {
         aria-label="发送弹幕"
         @submit.prevent="submitDanmaku"
       >
-        <SolarIcon name="chat-round-line" :size="14" class="danmaku-input-icon" />
+        <el-popover
+          v-model:visible="danmakuEmojiOpen"
+          placement="top-start"
+          :width="344"
+          trigger="click"
+          :disabled="disabled"
+          :popper-style="POPOVER_STYLE"
+          :show-arrow="false"
+          popper-class="player-popover danmaku-emoji-popover"
+        >
+          <template #reference>
+            <button
+              type="button"
+              class="danmaku-emoji-btn"
+              :class="{ 'is-active': danmakuEmojiOpen }"
+              :disabled="disabled"
+              aria-label="表情"
+              title="表情"
+            >
+              <SolarIcon name="smile-circle" :size="17" />
+            </button>
+          </template>
+          <div class="danmaku-emoji-panel" role="listbox" aria-label="选择表情">
+            <button
+              v-for="emoji in DANMAKU_EMOJI_OPTIONS"
+              :key="emoji"
+              type="button"
+              class="danmaku-emoji-item"
+              role="option"
+              :aria-label="`插入表情 ${emoji}`"
+              @click="insertDanmakuEmoji(emoji)"
+            >
+              {{ emoji }}
+            </button>
+          </div>
+        </el-popover>
         <input
           ref="danmakuInputEl"
           v-model="danmakuText"
@@ -2856,10 +2904,6 @@ function episodeText(episode: Episode, index: number): string {
   touch-action: none;
 }
 
-.progress.has-highlight {
-  height: 34px;
-}
-
 .progress.is-disabled {
   cursor: default;
   opacity: 0.6;
@@ -3042,7 +3086,7 @@ function episodeText(episode: Episode, index: number): string {
   gap: 4px;
   min-width: 100px;
   height: 32px;
-  padding: 0 4px 0 10px;
+  padding: 0 4px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 10000px;
   background: rgba(8, 12, 18, 0.42);
@@ -3059,9 +3103,30 @@ function episodeText(episode: Episode, index: number): string {
   background: rgba(8, 12, 18, 0.58);
 }
 
-.danmaku-input-icon {
+.danmaku-emoji-btn {
+  display: inline-flex;
   flex: none;
-  color: rgba(255, 255, 255, 0.52);
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.danmaku-emoji-btn:hover:not(:disabled),
+.danmaku-emoji-btn.is-active {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.danmaku-emoji-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .danmaku-input {
@@ -3513,7 +3578,7 @@ function episodeText(episode: Episode, index: number): string {
   flex-basis: 190px;
   min-width: 96px;
   height: 28px;
-  padding-left: 8px;
+  padding-left: 4px;
 }
 
 .player-controls.is-compact .danmaku-input {
@@ -3796,6 +3861,47 @@ function episodeText(episode: Episode, index: number): string {
 .el-popper.el-popover.player-popover .el-scrollbar__bar.is-vertical {
   right: -6px;
   width: 5px;
+}
+
+.danmaku-emoji-panel {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  max-height: 252px;
+  padding: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.danmaku-emoji-panel::-webkit-scrollbar {
+  display: none;
+}
+
+.danmaku-emoji-item {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.16s ease, transform 0.12s ease;
+}
+
+.danmaku-emoji-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.danmaku-emoji-item:active {
+  transform: scale(0.9);
 }
 
 .plugin-group + .plugin-group {

@@ -1766,7 +1766,7 @@
 
   var ui = {
     /** VBox SDK UI Kit 版本；样式由宿主随 SDK 以 <style id="vbox-ui-kit"> 注入 */
-    kitVersion: '1.1.0',
+    kitVersion: '1.2.0',
     /** 创建与 VBox 首页一致的海报卡片 DOM（Vue/React/原生均可直接插入节点） */
     posterCard: createPosterCard,
     toast: function (message, options) {

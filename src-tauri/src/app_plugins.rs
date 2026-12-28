@@ -4155,14 +4155,25 @@ fn read_manifest_from_dir(dir: &Path) -> Result<ExtManifest, String> {
 fn dev_icon_data_url(manifest: &ExtManifest, root: &Path) -> Option<String> {
     let rel = manifest.icon.as_deref()?;
     let mime = icon_mime(rel)?;
-    let path = root.join(rel);
-    let meta = fs::metadata(&path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_ICON_BYTES {
-        return None;
+    // 开发目录通常没有构建过 dist/，Vite 直接从 public/ 提供静态资源；
+    // manifest.icon 指向 dist/icon.png 时回退读取 public/icon.png。
+    let mut candidates = vec![root.join(rel)];
+    if let Some(rest) = rel.strip_prefix("dist/") {
+        candidates.push(root.join("public").join(rest));
     }
-    let bytes = fs::read(&path).ok()?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Some(format!("data:{mime};base64,{encoded}"))
+    for path in candidates {
+        let meta = match fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        if !meta.is_file() || meta.len() > MAX_ICON_BYTES {
+            continue;
+        }
+        let bytes = fs::read(&path).ok()?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        return Some(format!("data:{mime};base64,{encoded}"));
+    }
+    None
 }
 
 fn details_from_manifest(manifest: &ExtManifest, dir: &Path) -> Result<ExtDetails, String> {
@@ -4862,6 +4873,23 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         TempDir(base)
+    }
+
+    #[test]
+    fn dev_icon_falls_back_to_public_asset() {
+        let dir = temp_dir("dev-icon-public");
+        let public = dir.0.join("public");
+        fs::create_dir_all(&public).unwrap();
+        fs::write(public.join("icon.png"), b"fake-png-bytes").unwrap();
+        let manifest: ExtManifest =
+            serde_json::from_value(serde_json::json!({ "icon": "dist/icon.png" })).unwrap();
+        let data = dev_icon_data_url(&manifest, &dir.0).expect("icon fallback");
+        assert!(data.starts_with("data:image/png;base64,"));
+        let encoded = data.strip_prefix("data:image/png;base64,").unwrap();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        assert_eq!(decoded, b"fake-png-bytes");
     }
 
     #[test]

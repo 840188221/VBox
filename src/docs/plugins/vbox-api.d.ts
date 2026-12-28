@@ -290,7 +290,7 @@ interface VBoxPosterCardOptions {
 }
 
 interface VBoxUi {
-  /** VBox SDK UI Kit 版本（当前 1.1.0） */
+  /** VBox SDK UI Kit 版本（当前 1.2.0） */
   readonly kitVersion: string
   /**
    * 创建与 VBox 首页一致的海报卡片 DOM（结构使用 SDK 注入的 vbox-ui-kit 样式）。

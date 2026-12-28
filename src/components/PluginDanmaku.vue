@@ -13,13 +13,24 @@ const props = defineProps<{
 
 const playback = usePlaybackStore()
 const state = computed(() => playback.snapshot)
+// 与插件播放器事件保持一致：视频尚未首帧就绪时仍处于 opening，不能提前启动弹幕时钟。
+const effectiveStatus = computed(() => {
+  const status = state.value.status
+  if ((status === 'playing' || status === 'buffering') && !state.value.videoReady) return 'opening'
+  if (status === 'buffering') return 'playing'
+  return status
+})
+const isPlaying = computed(
+  () => effectiveStatus.value === 'playing' && !state.value.paused,
+)
 const enabled = computed(
   () =>
     props.active &&
     props.config.enabled &&
     props.config.items.length > 0 &&
-    state.value.status !== 'idle' &&
-    state.value.status !== 'error',
+    effectiveStatus.value !== 'idle' &&
+    effectiveStatus.value !== 'error' &&
+    effectiveStatus.value !== 'opening',
 )
 </script>
 
@@ -28,7 +39,7 @@ const enabled = computed(
     <DanmakuOverlay
       :items="config.items"
       :current-time="state.positionSec"
-      :playing="state.status === 'playing' && !state.paused"
+      :playing="isPlaying"
       :enabled="enabled"
       :epoch="config.epoch"
       :speed="config.speed"
