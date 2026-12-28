@@ -2121,97 +2121,204 @@
   opacity: 0.6;
 }
 
-.vbox-video-comment-form {
-  flex: none;
+/* 弹幕列表：与评论列表共用滚动区与底部输入条，不额外画分割线 */
+.vbox-video-danmaku-list {
   display: flex;
-  flex-direction: row;
-  align-items: center;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vbox-video-danmaku-item {
+  display: flex;
+  align-items: flex-start;
   gap: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.vbox-video-comment-form textarea,
-.vbox-video-danmaku-row input {
-  width: 100%;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: var(--radius-lg);
-  background: rgba(0, 0, 0, 0.24);
-  color: #fff;
-  font-family: inherit;
-  font-size: var(--fs-body);
-  outline: none;
-}
-
-.vbox-video-comment-form textarea {
-  flex: 1;
-  width: auto;
   min-width: 0;
-  height: 36px;
-  min-height: 36px;
-  padding: var(--space-2) var(--space-3);
-  overflow-y: hidden;
-  line-height: 1.4;
-  resize: none;
 }
 
-.vbox-video-comment-form textarea:focus,
-.vbox-video-danmaku-row input:focus {
-  border-color: color-mix(in srgb, var(--accent, #6ea8ff) 70%, transparent);
-}
-
-.vbox-video-comment-form textarea::placeholder,
-.vbox-video-danmaku-row input::placeholder {
-  color: rgba(255, 255, 255, 0.34);
-}
-
-.vbox-video-comment-form textarea:disabled {
-  opacity: 0.5;
-}
-
-.vbox-video-comment-count {
+.vbox-video-danmaku-time {
   flex: none;
-  color: rgba(255, 255, 255, 0.42);
+  min-width: 40px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.58);
   font-size: calc(var(--fs-meta) * 0.85);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 1.4;
+  text-align: center;
 }
 
-.vbox-video-comment-form .vbox-video-primary-btn {
+.vbox-video-danmaku-text {
+  flex: 1;
+  min-width: 0;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.vbox-video-danmaku-likes {
   flex: none;
-  height: 36px;
-  padding: 0 var(--space-3);
-  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-top: 2px;
+  color: rgba(255, 255, 255, 0.46);
+  font-size: calc(var(--fs-meta) * 0.85);
+  font-variant-numeric: tabular-nums;
 }
 
-.vbox-video-danmaku-form {
+/* 底部发布条：整条胶囊，左侧表情、中间输入、右侧圆形发送键，无分割线 */
+.vbox-video-comment-form {
+  position: relative;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
 
-.vbox-video-danmaku-form label {
-  color: rgba(255, 255, 255, 0.58);
-  font-size: var(--fs-meta);
-}
-
-.vbox-video-danmaku-row {
+.vbox-video-composer {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: 46px;
+  padding: 5px 6px 5px 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.26);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 
-.vbox-video-danmaku-row input {
+.vbox-video-composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent, #6ea8ff) 62%, transparent);
+  background: rgba(0, 0, 0, 0.34);
+}
+
+.vbox-video-composer-emoji,
+.vbox-video-composer-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, opacity 0.16s ease, filter 0.16s ease, transform 0.16s ease;
+}
+
+.vbox-video-composer-emoji {
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.76);
+}
+
+.vbox-video-composer-emoji:hover,
+.vbox-video-composer-emoji.is-active {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.vbox-video-composer-input {
+  box-sizing: border-box;
   flex: 1;
+  width: auto;
   min-width: 0;
-  height: 36px;
-  padding: 0 var(--space-3);
+  height: 34px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #fff;
+  font-family: inherit;
+  font-size: calc(var(--fs-body) + 1px);
+  line-height: 1.4;
+  outline: none;
 }
 
-.vbox-video-danmaku-hint {
-  margin: 0;
-  color: rgba(255, 255, 255, 0.4);
-  font-size: calc(var(--fs-meta) * 0.95);
+textarea.vbox-video-composer-input {
+  padding: 7px var(--space-1) 6px;
+  overflow-y: auto;
+  resize: none;
+  scrollbar-width: none;
+}
+
+textarea.vbox-video-composer-input::-webkit-scrollbar {
+  display: none;
+}
+
+.vbox-video-composer-input::placeholder {
+  color: rgba(255, 255, 255, 0.38);
+}
+
+.vbox-video-composer-input:disabled {
+  opacity: 0.5;
+}
+
+.vbox-video-composer-send {
+  width: 34px;
+  height: 34px;
+  background: var(--accent, #4a6640);
+  color: var(--text-on-accent, #fff);
+}
+
+.vbox-video-composer-send:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.vbox-video-composer-send:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.vbox-video-composer-send:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.vbox-video-emoji-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 224px;
+  padding: var(--space-2);
+  overflow-y: auto;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-lg);
+  background: rgba(22, 24, 30, 0.96);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  overscroll-behavior: contain;
+}
+
+.vbox-video-emoji-btn {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.12s ease, transform 0.12s ease;
+}
+
+.vbox-video-emoji-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.vbox-video-emoji-btn:active {
+  transform: scale(0.92);
 }
 
 /* 底部选集面板（与红果短剧保持一致：80% 宽、424px 高、3 张 112px 卡片） */

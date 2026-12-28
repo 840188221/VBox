@@ -23,6 +23,10 @@ import { Chart2Icon as Chart2Linear } from '@solar-icons/vue/linear/chart-2'
 import { Chart2Icon as Chart2LineDuotone } from '@solar-icons/vue/line-duotone/chart-2'
 import { ChatRoundLineIcon as ChatRoundLineLinear } from '@solar-icons/vue/linear/chat-round-line'
 import { ChatRoundLineIcon as ChatRoundLineLineDuotone } from '@solar-icons/vue/line-duotone/chat-round-line'
+import { ChatSquareDotsIcon as ChatSquareDotsLinear } from '@solar-icons/vue/linear/chat-square-dots'
+import { ChatSquareDotsIcon as ChatSquareDotsLineDuotone } from '@solar-icons/vue/line-duotone/chat-square-dots'
+import { ChatSquareLineIcon as ChatSquareLineLinear } from '@solar-icons/vue/linear/chat-square-line'
+import { ChatSquareLineIcon as ChatSquareLineLineDuotone } from '@solar-icons/vue/line-duotone/chat-square-line'
 import { CheckCircleIcon as CheckCircleLinear } from '@solar-icons/vue/linear/check-circle'
 import { CheckCircleIcon as CheckCircleLineDuotone } from '@solar-icons/vue/line-duotone/check-circle'
 import { ClapperboardIcon as ClapperboardLinear } from '@solar-icons/vue/linear/clapperboard'
@@ -173,6 +177,8 @@ export const solarIcons = {
   box: { linear: BoxLinear, lineDuotone: BoxLineDuotone },
   'chart-2': { linear: Chart2Linear, lineDuotone: Chart2LineDuotone },
   'chat-round-line': { linear: ChatRoundLineLinear, lineDuotone: ChatRoundLineLineDuotone },
+  'chat-square-dots': { linear: ChatSquareDotsLinear, lineDuotone: ChatSquareDotsLineDuotone },
+  'chat-square-line': { linear: ChatSquareLineLinear, lineDuotone: ChatSquareLineLineDuotone },
   'check-circle': { linear: CheckCircleLinear, lineDuotone: CheckCircleLineDuotone },
   clapperboard: { linear: ClapperboardLinear, lineDuotone: ClapperboardLineDuotone },
   'clock-circle': { linear: ClockCircleLinear, lineDuotone: ClockCircleLineDuotone },

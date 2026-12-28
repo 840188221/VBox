@@ -1621,7 +1621,7 @@ function episodeText(episode: Episode, index: number): string {
               @click="emit('toggle-danmaku')"
             >
               <SolarIcon
-                name="chat-round-line"
+                name="chat-square-line"
                 :size="18"
                 :weight="danmaku ? 'line-duotone' : 'linear'"
               />
@@ -2280,7 +2280,7 @@ function episodeText(episode: Episode, index: number): string {
                   @click="emit('toggle-danmaku')"
                 >
                   <SolarIcon
-                    name="chat-round-line"
+                    name="chat-square-line"
                     :size="14"
                     :weight="danmaku ? 'line-duotone' : 'linear'"
                   />
