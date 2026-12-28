@@ -31,6 +31,8 @@
   var controlsActivityBound = false
   var controlsActivityHandlers = null
   var lastControlsActivityAt = 0
+  var controlsActivityTimer = null
+  var controlsActivityPointerPending = false
   var themeMode = 'dark'
   var themeTokens = {}
   var appliedTokens = new Set()
@@ -855,14 +857,39 @@
     return partial ? out : out
   }
 
-  function sendControlsActivity() {
+  function flushControlsActivity() {
+    if (controlsActivityTimer !== null) {
+      clearTimeout(controlsActivityTimer)
+      controlsActivityTimer = null
+    }
+    var pointer = controlsActivityPointerPending
+    controlsActivityPointerPending = false
     if (!controlsHandles.size) return
-    var now = Date.now()
-    if (now - lastControlsActivityAt < 120) return
-    lastControlsActivityAt = now
+    lastControlsActivityAt = Date.now()
     controlsHandles.forEach(function (_record, controlsId) {
-      rpc('player.controls.activity', { controlsId: controlsId }).catch(function () {})
+      rpc('player.controls.activity', {
+        controlsId: controlsId,
+        pointer: pointer,
+      }).catch(function () {})
     })
+  }
+
+  function sendControlsActivity(pointer) {
+    if (!controlsHandles.size) return
+    if (pointer === true) controlsActivityPointerPending = true
+    var now = Date.now()
+    var wait = 120 - (now - lastControlsActivityAt)
+    if (wait <= 0) {
+      flushControlsActivity()
+      return
+    }
+    if (controlsActivityTimer === null) {
+      controlsActivityTimer = setTimeout(flushControlsActivity, wait)
+    }
+  }
+
+  function sendNonPointerControlsActivity() {
+    sendControlsActivity(false)
   }
 
   function closestControlsHoverTarget(target) {
@@ -891,7 +918,7 @@
 
   function onControlsPointerActivity(event) {
     applyAutoControlsHover(closestControlsHoverTarget(event && event.target))
-    sendControlsActivity()
+    sendControlsActivity(true)
   }
 
   function onControlsPointerOut(event) {
@@ -910,9 +937,9 @@
     controlsActivityHandlers = {
       pointermove: onControlsPointerActivity,
       pointerdown: onControlsPointerActivity,
-      touchstart: sendControlsActivity,
-      keydown: sendControlsActivity,
-      wheel: sendControlsActivity,
+      touchstart: sendNonPointerControlsActivity,
+      keydown: sendNonPointerControlsActivity,
+      wheel: sendNonPointerControlsActivity,
       pointerout: onControlsPointerOut,
       blur: onControlsWindowBlur,
     }
@@ -928,6 +955,11 @@
       window.removeEventListener(type, controlsActivityHandlers[type], true)
     })
     controlsActivityHandlers = null
+    if (controlsActivityTimer !== null) {
+      clearTimeout(controlsActivityTimer)
+      controlsActivityTimer = null
+    }
+    controlsActivityPointerPending = false
     autoControlsHover = false
   }
 
@@ -2007,8 +2039,21 @@
   // 停止滚动后由宿主按最新洞位置恢复，再移除覆盖层。
   function isScrollFreezeIgnored(event) {
     var target = event && event.target
-    if (!target || target.nodeType !== 1 || typeof target.closest !== 'function') return false
-    return !!target.closest('[data-vbox-scroll-ignore]')
+    if (target && target.nodeType === 1 && typeof target.closest === 'function') {
+      if (target.closest('[data-vbox-scroll-ignore]')) return true
+    }
+    // 底层判断：只有会改变当前嵌入视频元素位置/可见性的滚动才需要冻结降级。
+    // 评论抽屉、弹层等与视频洞无关的局部滚动容器不应暂停/隐藏视频。
+    var element = getActiveEmbeddedElement()
+    if (!element) return true
+    if (!target || target.nodeType !== 1) return false
+    if (target === document.documentElement || target === document.body) return false
+    if (typeof target.contains === 'function') {
+      // 滚动容器是当前视频元素的祖先（推荐流整页滚动）才相关；
+      // 与视频并列/覆盖的滚动列表不包含该元素，直接忽略。
+      return !target.contains(element)
+    }
+    return false
   }
 
   var scrollEndTimer = null
@@ -2047,6 +2092,8 @@
   // 滚动前兆时预抓一帧：拖拽 pointerdown / 滚轮 wheel / 触摸 / 翻页键盘。
   // 真正开始滚动时就能立刻用当前帧覆盖，不需要先闪黑底等截图。
   function onScrollHint(event) {
+    // data-vbox-scroll-ignore 容器内的滚动不会触发冻结帧降级，无需预抓帧
+    if (isScrollFreezeIgnored(event)) return
     if (event.type === 'keydown') {
       var key = event.key || ''
       if (

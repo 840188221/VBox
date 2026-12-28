@@ -148,6 +148,8 @@ const pluginPageEl = ref<HTMLElement | null>(null)
 
 const pluginControls = ref<{ id: string; config: PluginPlayerControlsConfig } | null>(null)
 const pluginControlsTick = ref(0)
+/** 仅由插件 iframe 内的指针活动递增，用于清除宿主控制条的悬停态 */
+const pluginControlsPointerTick = ref(0)
 const pluginControlsVisible = ref(false)
 const pluginFullscreen = ref(false)
 let controlsSeq = 0
@@ -599,6 +601,7 @@ function closeCurrentSession() {
   session.value = null
   pluginControls.value = null
   pluginControlsTick.value = 0
+  pluginControlsPointerTick.value = 0
   pluginDanmaku.value = null
   pluginSurface = null
   pickedFilePaths.clear()
@@ -614,6 +617,7 @@ async function init() {
   const seq = ++loadSeq
   pluginControls.value = null
   pluginControlsTick.value = 0
+  pluginControlsPointerTick.value = 0
   pluginDanmaku.value = null
   pluginSurface = null
   pickedFilePaths.clear()
@@ -1620,7 +1624,8 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
       const label = typeof row.label === 'string' ? row.label.trim() : ''
       if (!id || !label) throw rpcError('E_INVALID_ARGUMENT', 'qualities 项需要非空 id 与 label')
       const quality: PluginPlayerControlQuality = {
-        id: id.slice(0, 200),
+        // 插件常用完整媒体 URL 作为 id（带签名的地址可能远超 200 字符），截断会导致回传后无法匹配清晰度
+        id: id.slice(0, 8192),
         label: label.slice(0, 80),
       }
       if (typeof row.detail === 'string' && row.detail.trim()) {
@@ -1636,7 +1641,7 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
     if (typeof raw.activeQuality !== 'string') {
       throw rpcError('E_INVALID_ARGUMENT', 'activeQuality 必须是字符串')
     }
-    out.activeQuality = raw.activeQuality.slice(0, 200)
+    out.activeQuality = raw.activeQuality.slice(0, 8192)
   }
   if (has('loop')) {
     if (typeof raw.loop !== 'boolean') throw rpcError('E_INVALID_ARGUMENT', 'loop 必须是布尔值')
@@ -2031,6 +2036,7 @@ async function handlePlayerControlsCall(
     const id = `pc-${++controlsSeq}`
     pluginControls.value = { id, config }
     pluginControlsTick.value = 0
+    pluginControlsPointerTick.value = 0
     return { controlsId: id }
   }
   if (method === 'update') {
@@ -2048,6 +2054,7 @@ async function handlePlayerControlsCall(
     const current = pluginControls.value
     if (current && current.id === asString(params.controlsId)) {
       pluginControlsTick.value += 1
+      if (params.pointer === true) pluginControlsPointerTick.value += 1
     }
     return undefined
   }
@@ -2056,6 +2063,7 @@ async function handlePlayerControlsCall(
     if (current && current.id === asString(params.controlsId)) {
       pluginControls.value = null
       pluginControlsTick.value = 0
+      pluginControlsPointerTick.value = 0
       clearSessionFilters()
     }
     return undefined
@@ -3216,6 +3224,7 @@ watch(iframeEl, (el, prev) => {
       :active="pluginControlsActive"
       :fullscreen="pluginFullscreen"
       :activity-tick="pluginControlsTick"
+      :pointer-tick="pluginControlsPointerTick"
       @action="handlePluginControlsAction"
       @controls-visible="onPluginControlsVisible"
     />

@@ -807,9 +807,9 @@ function onDownloadButtonClick() {
   else emit('download-current')
 }
 
-/* ---------------- 画质增强（Anime4K 超分） ---------------- */
+/* ---------------- 画质增强（插件滤镜 / 超分） ---------------- */
 
-/** 当前档位（后端回填前默认 off；仅用于按钮高亮与标题）。 */
+/** 当前档位（后端回填前默认 off；仅用于兼容旧版四档画质与无插件列表时的标题）。 */
 const currentEnhance = computed(() => props.enhance || 'off')
 const enhanceLabel = computed(() => {
   if (currentEnhance.value === 'lite') return '轻量'
@@ -907,6 +907,16 @@ const visiblePluginItems = computed(() =>
 const hasActiveEnhance = computed(
   () => currentEnhance.value !== 'off' || visiblePluginItems.value.some((plugin) => plugin.enabled),
 )
+/** 当前启用的滤镜名称摘要（Anime4K / ArtCNN / FSRCNNX 等统一展示，不再只认 Anime4K 档位） */
+const activeEnhanceLabel = computed(() => {
+  const names = visiblePluginItems.value
+    .filter((plugin) => plugin.enabled)
+    .map((plugin) => plugin.name || plugin.id)
+  if (names.length) {
+    return names.length <= 2 ? names.join(' / ') : `${names[0]} 等 ${names.length} 项`
+  }
+  return currentEnhance.value === 'off' ? '' : `画质增强：${enhanceLabel.value}`
+})
 
 /** 按用途分组，只保留有插件的组。 */
 const pluginGroups = computed(() => {
@@ -1886,7 +1896,7 @@ function episodeText(episode: Episode, index: number): string {
               :disabled="disabled"
               :aria-pressed="hasActiveEnhance"
               aria-label="滤镜与画质增强"
-              :title="hasActiveEnhance ? `关闭全部滤镜（画质增强：${enhanceLabel}）` : '恢复上次滤镜'"
+              :title="hasActiveEnhance ? (activeEnhanceLabel ? `关闭全部滤镜（${activeEnhanceLabel}）` : '关闭全部滤镜') : '恢复上次滤镜'"
               @click="emit('toggle-filters')"
             >
               <SolarIcon
@@ -1901,7 +1911,8 @@ function episodeText(episode: Episode, index: number): string {
               <span>插件</span>
               <span class="pop-count">{{ visiblePluginItems.filter((item) => item.enabled).length }} 个启用</span>
             </div>
-            <div class="track-list track-list--plugins">
+            <el-scrollbar max-height="220px">
+              <div class="track-list track-list--plugins">
               <section
                 v-for="group in pluginGroups"
                 :key="group.key"
@@ -1957,7 +1968,8 @@ function episodeText(episode: Episode, index: number): string {
                   </div>
                 </div>
               </section>
-            </div>
+              </div>
+            </el-scrollbar>
           </template>
           <p v-else class="pop-empty">设置中未启用任何滤镜</p>
         </el-popover>
@@ -2319,7 +2331,8 @@ function episodeText(episode: Episode, index: number): string {
                 <span>插件</span>
                 <span class="pop-count">{{ visiblePluginItems.filter((item) => item.enabled).length }} 个启用</span>
               </div>
-              <div v-if="visiblePluginItems.length" class="track-list track-list--plugins">
+              <el-scrollbar v-if="visiblePluginItems.length" max-height="220px">
+                <div class="track-list track-list--plugins">
                 <section
                   v-for="group in pluginGroups"
                   :key="group.key"
@@ -2375,7 +2388,8 @@ function episodeText(episode: Episode, index: number): string {
                     </div>
                   </div>
                 </section>
-              </div>
+                </div>
+              </el-scrollbar>
               <p v-else class="pop-empty">设置中未启用任何滤镜</p>
             </el-popover>
 
@@ -3595,10 +3609,27 @@ function episodeText(episode: Episode, index: number): string {
   --el-button-hover-text-color: #fff;
 }
 
-/* 画质浮层里的插件快捷列表：插件多时可滚动，避免浮层高过屏幕 */
+/* 画质浮层里的插件快捷列表：外层 el-scrollbar 使用覆盖式滚动条，不再占内容宽度 */
 .track-list--plugins {
-  max-height: 220px;
-  overflow: auto;
+  min-width: 0;
+}
+
+.el-popper.el-popover.player-popover .el-scrollbar__thumb {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.el-popper.el-popover.player-popover .el-scrollbar__thumb:hover {
+  background: rgba(255, 255, 255, 0.46);
+}
+
+/* 弹层内容由内部 wrap 负责裁剪；根节点允许滚动条溢出到右侧 padding，不占用/遮挡内容 */
+.el-popper.el-popover.player-popover .el-scrollbar {
+  overflow: visible;
+}
+
+.el-popper.el-popover.player-popover .el-scrollbar__bar.is-vertical {
+  right: -6px;
+  width: 5px;
 }
 
 .plugin-group + .plugin-group {
