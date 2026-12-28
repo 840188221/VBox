@@ -13,6 +13,7 @@
 //!
 //! AppKit 只在主线程用。
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -21,7 +22,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use block2::RcBlock;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 use objc2::{ClassType, MainThreadMarker, msg_send};
 use objc2_app_kit::{
@@ -409,7 +410,7 @@ pub fn release_host(label: &str) {
                 window
             })
             .unwrap_or(0);
-        release_window(window);
+        release_window(&label, window);
     });
 }
 
@@ -447,7 +448,7 @@ fn sync_slot(
         let Some(id) = window_id else {
             return;
         };
-        release_window(previous);
+        release_window(label, previous);
         if let Err(err) = adopt_window(app, label, id) {
             crate::logs::push("error", format!("收编 mpv 窗口失败（{label}）：{err}"));
             return;
@@ -562,6 +563,27 @@ fn adopt_window(app: &AppHandle, label: &str, window_id: usize) -> Result<(), St
     Ok(())
 }
 
+thread_local! {
+    // NSWindow 只能在主线程访问。子窗口可能先脱离再释放，用弱引用记住原父窗。
+    static SHADOWS_TO_RESTORE: RefCell<HashMap<String, Weak<NSWindow>>> = RefCell::new(HashMap::new());
+}
+
+/// macOS 会沿透明父窗口内部的低 alpha 等值线绘制窗口阴影。视频上的渐变
+/// 遮罩（如红果信息流）因此会出现细线，单独关闭 mpv 子窗口的阴影无效。
+fn suppress_parent_shadow(label: &str, parent: &NSWindow) {
+    if parent.hasShadow() {
+        SHADOWS_TO_RESTORE.with_borrow_mut(|map| map.insert(label.to_owned(), Weak::new(parent)));
+        parent.setHasShadow(false);
+    }
+}
+
+fn restore_parent_shadow(label: &str) {
+    let saved = SHADOWS_TO_RESTORE.with_borrow_mut(|map| map.remove(label));
+    if let Some(parent) = saved.and_then(|window| window.load()) {
+        parent.setHasShadow(true);
+    }
+}
+
 fn apply_frame(
     app: &AppHandle,
     label: &str,
@@ -590,6 +612,7 @@ fn apply_frame(
         }
         child.setAlphaValue(0.0);
         child.orderOut(None);
+        restore_parent_shadow(label);
         if let Some(slot) = hosts()
             .as_mut()
             .and_then(|map| map.get_mut(label))
@@ -625,6 +648,7 @@ fn apply_frame(
             parent.addChildWindow_ordered(&child, NSWindowOrderingMode::Below);
         }
     }
+    suppress_parent_shadow(label, &parent);
     let placed = if nudge {
         let mut bumped = frame;
         bumped.size.height += 1.0;
@@ -1043,7 +1067,8 @@ fn parent_window(app: &AppHandle, label: &str) -> Result<Retained<NSWindow>, Str
         .ok_or_else(|| format!("NSView 没有所属窗口: {label}"))
 }
 
-fn release_window(window_id: usize) {
+fn release_window(label: &str, window_id: usize) {
+    restore_parent_shadow(label);
     if window_id < 0x1_0000 {
         return;
     }
