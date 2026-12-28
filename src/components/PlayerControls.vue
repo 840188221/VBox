@@ -3720,6 +3720,9 @@ function episodeText(episode: Episode, index: number): string {
 .danmaku-setting-slider :deep(.el-slider) {
   --el-slider-height: 4px;
   --el-slider-button-size: 12px;
+  box-sizing: border-box;
+  /* Element Plus .el-slider 自带 width: 100%，再加左右 margin 会向右溢出导致右侧边距变窄 */
+  width: calc(100% - 8px);
   margin: 0 4px;
 }
 
