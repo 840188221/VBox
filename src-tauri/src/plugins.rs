@@ -6,10 +6,11 @@
 //! - 扫描时做严格校验（路径穿越、符号链接逃逸、体积、扩展名、滤镜白名单），
 //!   单个坏包只标记错误，不影响其它插件与播放。
 //! - 启用状态 / 顺序 / 着色器预设持久化在 `<app_data_dir>/plugins.json`（原子写）。
-//! - 合成规则：所有已启用插件的着色器按顺序拼接；内置 Anime4K 也是一
-//!   个插件（`vbox.anime4k`，启动时安装到 plugins 目录）。其它插件声明
-//!   `stackWithBuiltin=false` 时，会顶掉内置 Anime4K、单独生效。
-//!   滤镜经白名单校验后写入 mpv 的 `vf` / `af`。
+//! - 合成规则：所有已启用插件的着色器按顺序拼接；随包内置的 Anime4K / ArtCNN /
+//!   FSRCNNX 等全部作为普通插件参与（`vbox.*` 启动时安装到 plugins 目录），没有
+//!   任何算法走独立代码路径。超分 / HDR 等单选用途由启用操作与合成阶段共同保证
+//!   互斥；声明 `stackWithBuiltin=false` 的超分插件会顶掉默认超分链 Anime4K、
+//!   单独生效。滤镜经白名单校验后写入 mpv 的 `vf` / `af`。
 //! - 任何应用失败都回退「空着色器 + 空滤镜」，并把错误写进 `plugins.json` 的
 //!   `lastError` 与运行日志，保证插件坏了不影响正常播放。
 //! - 安全模式：设置 `VBOX_DISABLE_PLUGINS=1` 启动时跳过全部插件。
@@ -396,7 +397,7 @@ impl PluginStore {
             .cloned()
             .filter(|preset| shaders.iter().any(|shader| &shader.id == preset))
             .or_else(|| {
-                // 内置 Anime4K 首次启用默认走「标准」档；其它插件默认第一个预设。
+                // 默认超分插件 Anime4K 首次启用默认走「标准」档；其它插件默认第一个预设。
                 if manifest.id == BUNDLED_PLUGIN_ID {
                     shaders
                         .iter()
@@ -533,8 +534,7 @@ impl PluginStore {
         Ok(items)
     }
 
-    /// 安装/校正内置 Anime4K 插件包（`plugins/vbox.anime4k/`）。
-    /// 安装/校正随包插件（Anime4K + ArtCNN + 锐化/去色带/降噪）。
+    /// 安装/校正全部随包内置插件（Anime4K / ArtCNN / FSRCNNX / CAS / 风格 / 滤镜）。
     pub fn install_bundled(&self) -> Result<bool, String> {
         let anime4k = enhance::install_bundled(&self.root)?;
         let extras = enhance::install_extra_bundled(&self.root)?;
@@ -556,19 +556,19 @@ pub fn install_bundled_plugin(app: &AppHandle) -> Result<bool, String> {
     match store.install_bundled() {
         Ok(changed) => {
             if changed {
-                crate::logs::push("info", "内置 Anime4K 插件已安装/更新到插件目录");
+                crate::logs::push("info", "内置插件已安装/更新到插件目录");
             }
             Ok(changed)
         }
         Err(err) => {
-            crate::logs::push("error", format!("安装内置 Anime4K 插件失败: {err}"));
+            crate::logs::push("error", format!("安装内置插件失败: {err}"));
             Err(err)
         }
     }
 }
 
-/// 旧版把画质档位存在 `player.json`（`enhance`）。升级后若内置插件从未配置过，
-/// 只迁移一次：off 保持未配置，其余档位转成「启用 + 预设」。
+/// 旧版把画质档位存在 `player.json`（`enhance`）。升级后若默认超分插件 Anime4K
+/// 从未配置过，只迁移一次：off 保持未配置，其余档位转成「启用 + 预设」。
 pub fn migrate_bundled_enhance(app: &AppHandle, legacy_mode: &str) {
     let Some(store) = app.try_state::<PluginStore>() else {
         return;
@@ -597,7 +597,7 @@ pub fn migrate_bundled_enhance(app: &AppHandle, legacy_mode: &str) {
     }
     crate::logs::push(
         "info",
-        format!("已把旧版画质档位 {mode} 迁移为内置 Anime4K 插件预设"),
+        format!("已把旧版画质档位 {mode} 迁移为 Anime4K 插件预设"),
     );
 }
 
@@ -967,8 +967,9 @@ pub fn apply_render(app: &AppHandle) -> Result<(), String> {
         }
     }
 
-    // 第三方插件声明 stackWithBuiltin=false 时，顶掉内置 Anime4K（换一套算法而不是叠加）。
-    // 多个「替换型」超分同时启用时只取顺序最靠前的一个，避免两条放大链同时跑。
+    // 声明 stackWithBuiltin=false 的超分插件（如 ArtCNN / FSRCNNX）会顶掉默认超分链
+    // Anime4K（换一套算法而不是叠加）。多个「替换型」超分同时启用（例如旧状态残留）时
+    // 只取顺序最靠前的一个，避免两条放大链同时跑。
     let exclusive_id = plugins
         .iter()
         .find(|plugin| {
@@ -1145,7 +1146,7 @@ pub async fn plugin_rescan(
     app: AppHandle,
     store: State<'_, PluginStore>,
 ) -> Result<PluginOverview, String> {
-    // 重新扫描前先校正内置插件（用户可能删掉了 plugins/vbox.anime4k）。
+    // 重新扫描前先校正内置插件（用户可能删掉了某个 plugins/vbox.* 目录）。
     if let Err(err) = store.install_bundled() {
         store.record_error(err);
     }
@@ -1167,7 +1168,7 @@ pub async fn plugin_set_enabled(
         state.enabled.retain(|item| item != &id);
         if enabled {
             state.enabled.push(id.clone());
-            // 内置 Anime4K 首次启用默认「标准」档；用户之后可在设置/播放器里改。
+            // 默认超分插件 Anime4K 首次启用默认「标准」档；用户之后可在设置/播放器里改。
             if id == BUNDLED_PLUGIN_ID && !state.shader_preset.contains_key(&id) {
                 state
                     .shader_preset
@@ -1365,7 +1366,7 @@ mod tests {
             .plugins
             .iter()
             .find(|plugin| plugin.id == BUNDLED_PLUGIN_ID)
-            .expect("内置 Anime4K 应出现在插件列表");
+            .expect("内置插件 Anime4K 应出现在插件列表");
         assert_eq!(bundled.kind, "bundle");
         assert_eq!(bundled.shaders.len(), 3);
         assert_eq!(bundled.preset.as_deref(), Some("standard"));

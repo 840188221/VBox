@@ -268,7 +268,7 @@ export function usePlayerExtras(options: {
 
   const pluginItems = ref<PluginInfo[]>([])
 
-  /** 内置 Anime4K 已变成普通插件：四档「画质」由它的启用状态 + 预设反推。 */
+  /** 默认超分插件 Anime4K 也走普通插件机制：旧版四档「画质」由它的启用状态 + 预设反推。 */
   function syncEnhanceFromPlugins() {
     const bundled = pluginItems.value.find((plugin) => plugin.id === BUNDLED_PLUGIN_ID)
     if (!bundled) return
@@ -310,7 +310,7 @@ export function usePlayerExtras(options: {
 
   let filterToggleBusy = false
 
-  /** 控制栏「滤镜」按钮点击：有启用的滤镜则全部关闭并记住，否则恢复上次启用的一组（或默认内置超分） */
+  /** 控制栏「滤镜」按钮点击：有启用的滤镜则全部关闭并记住，否则恢复上次启用的一组（或默认内置插件） */
   async function toggleFilters() {
     if (filterToggleBusy) return
     filterToggleBusy = true

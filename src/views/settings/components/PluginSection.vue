@@ -287,8 +287,10 @@ onMounted(() => {
       </el-empty>
 
       <p class="section-note">
-        GLSL 着色器与内置 Anime4K / ArtCNN / FSRCNNX 默认互斥：滤镜声明
-        <code>stackWithBuiltin: true</code> 才会叠加（CAS 与滤镜可叠加）。
+        内置的 Anime4K / ArtCNN / FSRCNNX 与第三方超分插件都走同一套插件机制；播放器画质浮层中
+        超分 / HDR 为单选，这里可同时启用多个作为可选滤镜，合成时只生效一个：替换型超分
+        （<code>stackWithBuiltin: false</code>，如 ArtCNN / FSRCNNX）按启用顺序取最靠前的一个并替换默认 Anime4K 链，
+        <code>stackWithBuiltin: true</code> 才会叠加（CAS 与调色滤镜可叠加）。
         滤镜只允许白名单内的 lavfi 单链，禁止读文件类滤镜（movie / subtitles 等）。
       </p>
     </section>

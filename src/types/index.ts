@@ -1216,7 +1216,7 @@ export interface PluginShaderInfo {
   files: string[]
   /** 低 / 中 / 高 */
   gpuLoad: string
-  /** 是否允许与内置 Anime4K 链叠加 */
+  /** 是否允许与默认超分链叠加；false 表示替换默认超分算法（如 ArtCNN / FSRCNNX） */
   stackWithBuiltin: boolean
   /** 用途：upscale / hdr / sharpen / repair / style（可为空） */
   category: string

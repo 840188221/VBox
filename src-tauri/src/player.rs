@@ -2708,7 +2708,7 @@ pub async fn player_set_rate(app: AppHandle, rate: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// 播放器页面「画质」开关：驱动内置 Anime4K 插件（启用 + 预设），并把选择写回
+/// 播放器页面「画质」开关：驱动默认超分插件 Anime4K（启用 + 预设），并把选择写回
 /// `player.json`（兼容旧版/其它读取方）。
 ///
 /// - 模式：`off` / `lite` / `standard` / `strong`（非法值按 off 处理）；

@@ -24,6 +24,8 @@ const props = defineProps<{
   fullscreen: boolean
   /** 由插件 iframe 内用户操作触发的活动信号 */
   activityTick?: number
+  /** 仅由插件 iframe 内的指针活动递增（用于清除宿主控制条悬停态） */
+  pointerTick?: number
 }>()
 
 const emit = defineEmits<{
@@ -84,11 +86,21 @@ watch(
   () => noticeActivity(),
 )
 
+watch(
+  () => props.pointerTick,
+  () => {
+    // WebView2 下指针从宿主控制条移入插件 iframe（跨 OOPIF）时，宿主文档不会收到
+    // pointerleave/pointerout，只靠 @pointerleave 会把 hostHovering 永久卡在 true。
+    // 插件 iframe 内有指针活动就说明指针已不在宿主控制条上，这里主动清掉悬停态。
+    if (hostHovering.value) hostHovering.value = false
+  },
+)
+
 watch(loading, (value) => {
   if (disposed || !props.active || hidden.value || panelOpen.value) return
   if (value) {
+    // 切集/解析/缓冲只保持当前显隐状态，不在隐藏状态下自动弹出控制条
     clearHideTimer()
-    show.value = true
   } else if (show.value) {
     scheduleHide()
   }
@@ -108,7 +120,8 @@ watch(
   () => [props.config.activeEpisode, props.config.episodes?.length ?? 0] as const,
   ([index, length], [oldIndex, oldLength]) => {
     if (index === oldIndex && length === oldLength) return
-    noticeActivity()
+    // 自动切集只更新选集数据；隐藏状态保持隐藏，可见时重新计时隐藏
+    if (show.value && !panelOpen.value) scheduleHide()
   },
 )
 
@@ -136,8 +149,8 @@ watch(isActivelyPlaying, (playing) => {
   if (playing) {
     if (show.value) scheduleHide()
   } else {
+    // 片尾/切集 opening/缓冲过渡不主动弹出控制条，避免隐藏状态被重置为显示
     clearHideTimer()
-    show.value = true
   }
 })
 
@@ -307,7 +320,7 @@ const pluginItems = computed<PluginInfo[]>(() =>
     }),
 )
 
-/** 控制栏「画质增强」高亮跟随会话里内置 Anime4K 的激活状态与预设 */
+/** 兼容旧版四档「画质」高亮：仅在会话启用默认超分插件 Anime4K 时反推档位 */
 const sessionEnhance = computed(() => {
   const bundledId = 'vbox.anime4k'
   if (!filterIds.value.includes(bundledId)) return 'off'
@@ -407,7 +420,7 @@ async function onSelectPluginPreset(id: string, preset: string): Promise<void> {
 
 let filtersToggleBusy = false
 
-/** 控制栏「滤镜」按钮点击：有启用的滤镜则全部关闭并记住，否则恢复上次启用的一组（或默认内置超分） */
+/** 控制栏「滤镜」按钮点击：有启用的滤镜则全部关闭并记住，否则恢复上次启用的一组（或默认内置插件） */
 async function onToggleFilters(): Promise<void> {
   if (filtersToggleBusy) return
   filtersToggleBusy = true
