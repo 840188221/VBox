@@ -16,6 +16,13 @@ import { usePluginsStore } from '@/store/plugins'
 import { useUiStore } from '@/store/ui'
 import { copyToClipboard } from '@/utils/clipboard'
 import {
+  claimPluginPlaybackOwner,
+  isPluginPlaybackOwner,
+  nextPluginPlaybackOwnerId,
+  releasePluginPlaybackOwner,
+  runPluginPlaybackOp,
+} from './playbackCoordinator'
+import {
   DEFAULT_DANMAKU_COLOR,
   DEFAULT_DANMAKU_FONT_FAMILY,
   DEFAULT_DANMAKU_FONT_WEIGHT,
@@ -136,6 +143,17 @@ const ui = useUiStore()
 const playback = usePlaybackStore()
 const plugins = usePluginsStore()
 const embeddedPlayer = usePlayer()
+/** 当前宿主页在共享 libmpv 上的持有者标识。 */
+const playbackOwnerId = nextPluginPlaybackOwnerId()
+/** 隐藏插件的内嵌播放已挂起：句柄保留，但后端媒体已卸载，回到前台时按记录恢复。 */
+let embeddedSuspended = false
+let embeddedSuspendResume = false
+let embeddedSessionSource: PluginPlaySource | null = null
+let lastEmbeddedPosition = 0
+let lastEmbeddedWasPlaying = false
+let lastEmbeddedMuted = false
+let lastEmbeddedVolume = 100
+let hostActiveToken = 0
 
 const key = computed(() => props.pluginKey || String(route.params.key ?? ''))
 const page = computed(() => props.pluginPage || String(route.params.page ?? ''))
@@ -176,7 +194,6 @@ let embeddedActive = false
 const pluginEmbeddedActive = ref(false)
 let lastEmbeddedRect: Record<string, unknown> | null = null
 let embeddedObserver: ResizeObserver | null = null
-let playerOp: Promise<unknown> = Promise.resolve()
 let embedFreezeActive = false
 let embedFreezeInFlight = false
 let embedFreezeToken = 0
@@ -220,12 +237,7 @@ async function resumeEmbedIfNeeded(): Promise<void> {
 }
 
 function enqueuePlayerOp<T>(operation: () => Promise<T> | T): Promise<T> {
-  const task = playerOp.then(operation)
-  playerOp = task.then(
-    () => undefined,
-    () => undefined,
-  )
-  return task
+  return runPluginPlaybackOp(operation)
 }
 
 const downloads = new Map<string, PluginDownloadEntry>()
@@ -411,20 +423,147 @@ function sendEvent(event: string, payload: unknown) {
 
 /* ---------------- 宿主页面显隐保活（不销毁 iframe/session） ---------------- */
 
-let resumeOnHostActivate = false
-let hostVisibilityOp: Promise<void> = Promise.resolve()
-let hostActiveToken = 0
-
-async function deactivatePluginHost(): Promise<void> {
-  const token = ++hostActiveToken
-  resetEmbedFreeze()
-  resumeOnHostActivate = false
+/** 记录当前持有共享 libmpv 时插件页的播放快照，供挂起/切回时恢复。 */
+function rememberEmbeddedSnapshot(force = false): void {
+  if (!embeddedActive || !isPluginPlaybackOwner(playbackOwnerId)) return
+  if (!force && (!props.active || embeddedSuspended)) return
   const snap = playback.snapshot
-  const shouldResume =
-    !!activeHandle &&
+  if (snap.status === 'idle') return
+  lastEmbeddedPosition = snap.positionSec
+  lastEmbeddedWasPlaying =
     (snap.status === 'playing' || snap.status === 'buffering' || snap.status === 'opening') &&
     !snap.paused
-  if (shouldResume) resumeOnHostActivate = true
+  lastEmbeddedMuted = snap.muted
+  lastEmbeddedVolume = snap.volume
+}
+
+/** 切换插件时单一 libmpv 不能同时保留两个插件的媒体：挂起当前页并释放后端。 */
+async function suspendEmbeddedPlayback(): Promise<void> {
+  const handle = activeHandle
+  const hasEmbeddedSession = embeddedActive && !!handle && isEmbeddedMode(handle.mode)
+  pluginEmbeddedActive.value = false
+  if (!hasEmbeddedSession) {
+    embeddedSuspended = false
+    return
+  }
+  const owned = isPluginPlaybackOwner(playbackOwnerId)
+  if (owned) rememberEmbeddedSnapshot(true)
+  embeddedSuspended = true
+  embeddedSuspendResume = lastEmbeddedWasPlaying
+  if (!owned) return
+  try {
+    await setEmbedVisible(false)
+  } catch {
+    // 原生窗口可能已不可用
+  }
+  releasePluginPlaybackOwner(playbackOwnerId)
+  try {
+    await embeddedPlayer.close()
+  } catch {
+    // 播放器已卸载时忽略
+  }
+  embeddedPlayer.stopRectSync()
+}
+
+/** 如果共享播放器当前由其它插件页持有，先清掉对方媒体再接管，避免显示上一个插件的画面。 */
+async function detachForeignPlayback(): Promise<void> {
+  if (isPluginPlaybackOwner(playbackOwnerId)) return
+  try {
+    await setEmbedVisible(false)
+  } catch {
+    // 原生窗口可能已不可用
+  }
+  try {
+    await embeddedPlayer.close()
+  } catch {
+    // 播放器已卸载时忽略
+  }
+}
+
+async function restoreEmbeddedPlayback(): Promise<void> {
+  const handle = activeHandle
+  const source = embeddedSessionSource
+  if (!handle || handle.mode !== 'embedded' || !source) return
+  await detachForeignPlayback()
+  claimPluginPlaybackOwner(playbackOwnerId)
+  embeddedSuspended = false
+  pluginEmbeddedActive.value = true
+  await nextTick()
+  markSurfaceOwned()
+  applyEmbeddedRect(lastEmbeddedRect)
+  try {
+    await setEmbedVisible(!embedFreezeActive && !embedFreezeInFlight)
+  } catch {
+    // 原生窗口尚未就绪时由状态流程兜底
+  }
+  const startSec = Math.max(0, Number(lastEmbeddedPosition) || 0)
+  const shouldResume = embeddedSuspendResume
+  const savedMuted = lastEmbeddedMuted
+  const savedVolume = lastEmbeddedVolume
+  handle.state = 'opening'
+  handle.lastProgressAt = 0
+  sendPlayerEvent(handle.id, 'state', 'opening')
+  handle.ready = embeddedPlayer
+    .open(
+      source.url,
+      buildPlayHeaders(source),
+      startSec,
+      null,
+      false,
+      source.decryptKey,
+    )
+    .then(
+      async () => {
+        if (activeHandle?.id !== handle.id) return
+        try {
+          if (Number.isFinite(savedVolume)) await embeddedPlayer.setVolume(savedVolume)
+          await embeddedPlayer.setMute(savedMuted)
+        } catch {
+          // 音量为尽力恢复
+        }
+        if (!shouldResume) {
+          try {
+            await embeddedPlayer.pause()
+          } catch {
+            // 保持暂停失败时由状态事件兜底
+          }
+        }
+      },
+      (error) => {
+        if (activeHandle?.id !== handle.id) return
+        if (handle.state !== 'error') {
+          handle.state = 'error'
+          sendPlayerEvent(handle.id, 'state', 'error')
+          sendPlayerEvent(handle.id, 'error', serializeError(error))
+        }
+      },
+    )
+}
+
+async function restoreSurfacePlayback(): Promise<void> {
+  const surface = pluginSurface
+  const handle = activeHandle
+  if (!surface || !handle || handle.mode !== 'surface' || !surface.source) return
+  await detachForeignPlayback()
+  embeddedSuspended = false
+  const shouldResume = embeddedSuspendResume
+  const startSec = Math.max(0, Number(lastEmbeddedPosition) || 0)
+  surface.source = { ...surface.source, startSec }
+  const restored = await startSurfacePlayback(surface, surface.source, surface.rect)
+  sendPlayerEvent(restored.id, 'state', 'opening')
+  if (!shouldResume) {
+    await restored.ready.catch(() => {})
+    try {
+      await embeddedPlayer.pause()
+    } catch {
+      // 保持暂停失败时由状态事件兜底
+    }
+  }
+}
+
+async function deactivatePluginHost(): Promise<void> {
+  ++hostActiveToken
+  resetEmbedFreeze()
   if (pluginFullscreen.value) {
     if (api.isTauri) void getCurrentWindow().setFullscreen(false).catch(() => {})
     if (document.fullscreenElement === pluginPageEl.value) {
@@ -433,21 +572,7 @@ async function deactivatePluginHost(): Promise<void> {
     applyPluginFullscreenChrome(false)
     clearPluginFullscreenTimers()
   }
-  if (shouldResume) {
-    try {
-      await embeddedPlayer.pause()
-    } catch {
-      // 暂停失败由状态事件兜底
-    }
-  }
-  if (token !== hostActiveToken) return
-  if (embeddedActive) {
-    try {
-      await setEmbedVisible(false)
-    } catch {
-      // 原生窗口可能已不可用
-    }
-  }
+  await suspendEmbeddedPlayback()
   pluginControlsVisible.value = false
   sendControlsVisible()
 }
@@ -457,24 +582,20 @@ async function activatePluginHost(): Promise<void> {
   await nextTick()
   await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
   if (token !== hostActiveToken || !props.active) return
-  refreshEmbeddedRect()
-  if (embeddedActive) {
-    try {
-      await setEmbedVisible(true)
-    } catch {
-      // 原生窗口可能已不可用
-    }
-  }
-  if (sdkReady) {
-    sendTheme()
-    sendFullscreenState()
-    sendControlsVisible()
-  }
-  if (resumeOnHostActivate) {
-    resumeOnHostActivate = false
-    if (activeHandle && props.active) {
-      const snap = playback.snapshot
-      if (snap.status !== 'idle' && snap.status !== 'ended' && snap.status !== 'error') {
+  const handle = activeHandle
+  if (embeddedActive && handle && isEmbeddedMode(handle.mode)) {
+    if (embeddedSuspended || !isPluginPlaybackOwner(playbackOwnerId)) {
+      if (handle.mode === 'surface') await restoreSurfacePlayback()
+      else await restoreEmbeddedPlayback()
+    } else {
+      refreshEmbeddedRect()
+      try {
+        await setEmbedVisible(true)
+      } catch {
+        // 原生窗口可能已不可用
+      }
+      if (embeddedSuspendResume && activeHandle && props.active) {
+        embeddedSuspendResume = false
         try {
           await embeddedPlayer.play()
         } catch {
@@ -483,12 +604,17 @@ async function activatePluginHost(): Promise<void> {
       }
     }
   }
+  if (sdkReady) {
+    sendTheme()
+    sendFullscreenState()
+    sendControlsVisible()
+  }
 }
 
 function handleHostActive(active: boolean): void {
-  hostVisibilityOp = hostVisibilityOp
-    .then(() => (active ? activatePluginHost() : deactivatePluginHost()))
-    .catch(() => {})
+  void runPluginPlaybackOp(() => (active ? activatePluginHost() : deactivatePluginHost())).catch(
+    () => {},
+  )
 }
 
 const pluginOverlayActive = computed(() => pluginEmbeddedActive.value && props.active)
@@ -694,7 +820,7 @@ function setHandleState(handle: PlayerHandle, state: PlaybackState) {
 }
 
 function isHandleLive(handle: PlayerHandle | null): handle is PlayerHandle {
-  if (!handle) return false
+  if (!handle || !props.active || embeddedSuspended) return false
   return handle.mode === 'overlay' ? overlayVisible.value : embeddedActive
 }
 
@@ -780,7 +906,21 @@ watch(
     )}|${trackKey(snap.subtitleTracks)}`
   },
   () => {
+    if (!props.active || embeddedSuspended) return
     emitPluginTracks()
+  },
+)
+
+watch(
+  () => [
+    playback.snapshot.status,
+    playback.snapshot.positionSec,
+    playback.snapshot.paused,
+    playback.snapshot.muted,
+    playback.snapshot.volume,
+  ] as const,
+  () => {
+    rememberEmbeddedSnapshot()
   },
 )
 
@@ -796,7 +936,6 @@ function isEmbeddedMode(mode: PlayerHandle['mode']): boolean {
 }
 
 async function stopPluginPlayback(notifySdk: boolean): Promise<void> {
-  resumeOnHostActivate = false
   resetEmbedFreeze()
   const handle = activeHandle
   const wasSurface = handle?.mode === 'surface'
@@ -815,20 +954,27 @@ async function stopPluginPlayback(notifySdk: boolean): Promise<void> {
   if (wasOverlay) overlayVisible.value = false
 
   if (embeddedActive) {
+    const owned = isPluginPlaybackOwner(playbackOwnerId)
     embeddedActive = false
     pluginEmbeddedActive.value = false
+    embeddedSuspended = false
+    embeddedSuspendResume = false
+    embeddedSessionSource = null
     lastEmbeddedRect = null
     embeddedVisibleRatio = 0
-    try {
-      await setEmbedVisible(false)
-    } catch {
-      // 原生窗口可能已关闭
-    }
-    embeddedPlayer.stopRectSync()
-    try {
-      await embeddedPlayer.close()
-    } catch {
-      // 播放器已卸载时忽略
+    if (owned) {
+      try {
+        await setEmbedVisible(false)
+      } catch {
+        // 原生窗口可能已关闭
+      }
+      releasePluginPlaybackOwner(playbackOwnerId)
+      try {
+        await embeddedPlayer.close()
+      } catch {
+        // 播放器已卸载时忽略
+      }
+      embeddedPlayer.stopRectSync()
     }
     const stage = embedStageEl.value
     if (stage) {
@@ -1091,7 +1237,15 @@ function evaluateSurfaceAutoPause(): void {
   const surface = pluginSurface
   if (!surface || !surface.autoPause) return
   const handle = activeHandle
-  if (!embeddedActive || !handle || handle.mode !== 'surface' || handle.id !== surface.id) return
+  if (
+    !embeddedActive ||
+    embeddedSuspended ||
+    !handle ||
+    handle.mode !== 'surface' ||
+    handle.id !== surface.id
+  ) {
+    return
+  }
   const frame = iframeEl.value
   const frameRect = frame?.getBoundingClientRect()
   const visibleInHost =
@@ -1112,7 +1266,7 @@ function evaluateSurfaceAutoPause(): void {
 }
 
 function refreshEmbeddedRect() {
-  if (!embeddedActive || !props.active) return
+  if (!embeddedActive || !props.active || embeddedSuspended) return
   applyEmbeddedRect(lastEmbeddedRect)
 }
 
@@ -1123,6 +1277,7 @@ function refreshEmbeddedRect() {
  */
 async function beginEmbedFreeze(): Promise<{ dataUrl: string; width: number; height: number } | null> {
   if (embedFreezeActive || embedFreezeInFlight) return null
+  if (!props.active || embeddedSuspended) return null
   if (!embeddedActive || !activeHandle || !isEmbeddedMode(activeHandle.mode)) return null
   const snap = playback.snapshot
   if (
@@ -1257,6 +1412,17 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     }
   }
   if (embedded) {
+    await detachForeignPlayback()
+    embeddedSuspended = false
+    embeddedSuspendResume = false
+    embeddedSessionSource = { ...source }
+    lastEmbeddedPosition = startSec
+    lastEmbeddedWasPlaying = true
+    lastEmbeddedMuted = options.muted === true
+    lastEmbeddedVolume =
+      typeof options.volume === 'number' && Number.isFinite(options.volume)
+        ? Math.min(100, Math.max(0, options.volume))
+        : playback.snapshot.volume || 100
     await nextTick()
     markSurfaceOwned()
     embeddedActive = true
@@ -1268,6 +1434,7 @@ async function startPluginPlay(params: Record<string, unknown>): Promise<unknown
     } catch {
       // 原生窗口尚未就绪时由状态流程兜底
     }
+    claimPluginPlaybackOwner(playbackOwnerId)
     handle.ready = embeddedPlayer.open(
       source.url,
       buildPlayHeaders(source),
@@ -1360,6 +1527,14 @@ async function startSurfacePlayback(
   surface.autoPaused = false
   if (initialRect) surface.rect = initialRect
   playerTitle.value = source.title || session.value?.name || ''
+  await detachForeignPlayback()
+  claimPluginPlaybackOwner(playbackOwnerId)
+  embeddedSuspended = false
+  embeddedSuspendResume = false
+  lastEmbeddedPosition = source.startSec ?? 0
+  lastEmbeddedWasPlaying = true
+  lastEmbeddedMuted = surface.muted
+  lastEmbeddedVolume = surface.volume
   await nextTick()
   markSurfaceOwned()
   embeddedActive = true
@@ -1443,6 +1618,16 @@ async function handleSurfaceSetSource(
     return
   }
   playerTitle.value = source.title || session.value?.name || ''
+  if (!isPluginPlaybackOwner(playbackOwnerId)) {
+    await detachForeignPlayback()
+    claimPluginPlaybackOwner(playbackOwnerId)
+  }
+  embeddedSuspended = false
+  embeddedSuspendResume = false
+  lastEmbeddedPosition = source.startSec ?? 0
+  lastEmbeddedWasPlaying = true
+  lastEmbeddedMuted = surface.muted
+  lastEmbeddedVolume = surface.volume
   surface.autoPaused = false
   handle.state = 'opening'
   handle.lastProgressAt = 0
@@ -1612,6 +1797,30 @@ function normalizePlayerControlsPatch(raw: Record<string, unknown>): PluginPlaye
       throw rpcError('E_INVALID_ARGUMENT', 'activeEpisode 必须是数字')
     }
     out.activeEpisode = Math.trunc(value)
+  }
+  if (has('prevDisabled')) {
+    if (typeof raw.prevDisabled !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'prevDisabled 必须是布尔值')
+    }
+    out.prevDisabled = raw.prevDisabled
+  }
+  if (has('nextDisabled')) {
+    if (typeof raw.nextDisabled !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'nextDisabled 必须是布尔值')
+    }
+    out.nextDisabled = raw.nextDisabled
+  }
+  if (has('danmakuInput')) {
+    if (typeof raw.danmakuInput !== 'boolean') {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmakuInput 必须是布尔值')
+    }
+    out.danmakuInput = raw.danmakuInput
+  }
+  if (has('danmakuInputPlaceholder')) {
+    if (typeof raw.danmakuInputPlaceholder !== 'string') {
+      throw rpcError('E_INVALID_ARGUMENT', 'danmakuInputPlaceholder 必须是字符串')
+    }
+    out.danmakuInputPlaceholder = raw.danmakuInputPlaceholder.trim().slice(0, 60)
   }
   if (has('qualities')) {
     if (!Array.isArray(raw.qualities) || raw.qualities.length > 32) {
@@ -1802,6 +2011,8 @@ function createPlayerControlsConfig(
     episodes: [],
     episodesExternal: false,
     activeEpisode: -1,
+    danmakuInput: false,
+    danmakuInputPlaceholder: '',
     qualities: [],
     activeQuality: '',
     loop: false,
@@ -2214,6 +2425,7 @@ async function handlePluginControlsAction(action: PluginPlayerControlsAction): P
 }
 
 async function handlePlayerPlay(params: Record<string, unknown>): Promise<unknown> {
+  if (!props.active) throw rpcError('E_PLAYER', '插件页面当前不可见，无法开始播放')
   // 同一时刻只允许一路原生播放；串行化 play 请求，后一次调用接管前一次。
   return enqueuePlayerOp(() => startPluginPlay(params))
 }
@@ -2226,6 +2438,7 @@ async function handlePlayerPrefetch(params: Record<string, unknown>): Promise<un
 }
 
 async function handlePlayerMount(params: Record<string, unknown>): Promise<unknown> {
+  if (!props.active) throw rpcError('E_PLAYER', '插件页面当前不可见，无法开始播放')
   return enqueuePlayerOp(() => startPluginSurface(params))
 }
 
@@ -2236,9 +2449,14 @@ function handlePlayerRect(params: Record<string, unknown>): void {
   if (!handle || handle.id !== handleId || !isEmbeddedMode(handle.mode)) return
   const rect = asRecord(params.rect)
   if (!rect) return
-  lastEmbeddedRect = rect
-  if (pluginSurface && pluginSurface.id === handle.id) pluginSurface.rect = rect
-  if (props.active) applyEmbeddedRect(rect)
+  const width = Number(rect.width)
+  const height = Number(rect.height)
+  const validSize =
+    Number.isFinite(width) && width >= 1 && Number.isFinite(height) && height >= 1
+  // 隐藏的插件页可能上报 0 尺寸；保留最后一次有效矩形用于切回时恢复视频洞。
+  if (validSize) lastEmbeddedRect = rect
+  if (pluginSurface && pluginSurface.id === handle.id && validSize) pluginSurface.rect = rect
+  if (props.active && !embeddedSuspended) applyEmbeddedRect(validSize ? rect : lastEmbeddedRect)
 }
 
 function stalePlayerHandleError(handleId: string): RpcError {
@@ -2255,12 +2473,44 @@ async function handlePlayerControl(params: Record<string, unknown>): Promise<voi
   if (!handle || handle.id !== handleId) {
     throw stalePlayerHandleError(handleId)
   }
+  const action = asString(params.action)
+  const value = params.value
+  // 隐藏/挂起中的插件页不应操作当前由其它插件占用的共享 mpv，只更新自身挂起状态。
+  if (!props.active || embeddedSuspended) {
+    if (action === 'stop') {
+      await enqueuePlayerOp(() => stopPluginPlayback(true))
+      return
+    }
+    if (action === 'play') {
+      lastEmbeddedWasPlaying = true
+      embeddedSuspendResume = true
+    } else if (action === 'pause') {
+      lastEmbeddedWasPlaying = false
+      embeddedSuspendResume = false
+    } else if (action === 'toggle') {
+      lastEmbeddedWasPlaying = !lastEmbeddedWasPlaying
+      embeddedSuspendResume = lastEmbeddedWasPlaying
+    } else if (action === 'seek') {
+      const sec = Number(value)
+      if (!Number.isFinite(sec) || sec < 0) {
+        throw rpcError('E_INVALID_ARGUMENT', 'seek 需要非负秒数')
+      }
+      lastEmbeddedPosition = sec
+    } else if (action === 'setVolume') {
+      const volume = Number(value)
+      if (!Number.isFinite(volume)) {
+        throw rpcError('E_INVALID_ARGUMENT', 'setVolume 需要数字')
+      }
+      lastEmbeddedVolume = Math.min(100, Math.max(0, volume))
+    } else if (action === 'setMuted') {
+      lastEmbeddedMuted = Boolean(value)
+    }
+    return
+  }
   await handle.ready
   if (!activeHandle || activeHandle.id !== handleId) {
     throw stalePlayerHandleError(handleId)
   }
-  const action = asString(params.action)
-  const value = params.value
   const surface =
     handle.mode === 'surface' && pluginSurface?.id === handle.id ? pluginSurface : null
   switch (action) {

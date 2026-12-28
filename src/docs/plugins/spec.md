@@ -525,6 +525,12 @@ if (vbox.supports('player.controls')) {
     episodes: [{ title: '第1集' }, { title: '第2集' }],
     episodesExternal: true,
     activeEpisode: 0,
+    // 信息流等非剧集场景可覆盖上一项/下一项按钮禁用态；省略时按 episodes + activeEpisode 推导
+    prevDisabled: false,
+    nextDisabled: false,
+    // 在按钮行中间渲染弹幕输入框，提交时派发 send-danmaku（action.text）
+    danmakuInput: true,
+    danmakuInputPlaceholder: '发一条友善的弹幕吧',
     qualities: [
       { id: '1080p', label: '1080P', detail: '1920×1080 · H.264' },
       { id: '720p', label: '720P', detail: '1280×720 · H.264' },
@@ -547,6 +553,7 @@ if (vbox.supports('player.controls')) {
   controls.on('action', (action) => {
     if (action.type === 'next') { /* 插件切换下一集并 update activeEpisode */ }
     if (action.type === 'episodes') { /* 打开插件自绘选集弹窗 */ }
+    if (action.type === 'send-danmaku') { /* 用 action.text 处理弹幕发送 */ }
     if (action.type === 'select-quality') { /* 用 action.qualityId 切源，再 update activeQuality */ }
   })
   await controls.update({ activeEpisode: 1, activeQuality: '720p' })
@@ -565,8 +572,8 @@ if (vbox.supports('player.controls')) {
 ```
 
 - 宿主在插件页视频区底部直接渲染 VBox 原版的 `PlayerControls`（进度条、手势拖拽、音量浮层、倍速、全屏、选集、弹幕开关、滤镜/画质增强浮层等），插件不需要也不能复制一套自己的播放控制条样式。能力为 `player.controls`；调用前用 `vbox.supports('player.controls')` 检测，缺失时改用覆盖层播放（`player.play` 不传 `element`，由宿主自带控制条）。
-- `buttons` 是布局声明：只渲染列出的按钮，顺序沿用 VBox 原版布局；支持 `prev` / `play` / `next` / `replay` / `loop` / `episodes` / `intro` / `outro` / `danmaku` / `mini-progress` / `enhance` / `quality` / `rate` / `volume` / `fullscreen`。`quality` 需要同时传 `qualities`（当前 `activeQuality` 为选中项 id）；`episodes` 提供剧集标题列表，宿主用于选集浮层及上一集/下一集禁用判断；`episodesExternal: true` 时内置选集浮层不响应，点击「选集」按钮（含折叠进「更多操作」的入口）改为派发 `episodes` action，供插件打开自绘选集弹窗。启用 `enhance` 还需要 `filters` 权限，会话滤镜由宿主控制条的原生浮层管理并遵守会话滤镜规则。
-- 宿主直接执行原生命令：播放/暂停、seek、音量/静音、倍速、全屏（以及 `enhance` 浮层里的会话滤镜开关）；`volume` / `mute` 执行后向插件派发同名 `action` 仅用于同步插件本地状态。其余变化发 `action` 给插件处理：`prev`、`next`、`replay`、`episodes`（`episodesExternal` 模式下点击选集按钮）、`select-episode`（带 `index`）、`toggle-loop`、`toggle-danmaku`、`toggle-mini-progress`、`select-quality`（带 `qualityId`）、`set-intro` / `clear-intro`、`set-outro` / `clear-outro`、`set-danmaku-opacity` / `set-danmaku-speed` / `set-danmaku-font-size` / `set-danmaku-area` / `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color`。插件处理后用 `update()` 回写 `activeEpisode`、`activeQuality`、`loop`、`danmaku`、`introSec`、`outroSec`、`chapters`、`highlightPoints` 等声明式状态。
+- `buttons` 是布局声明：只渲染列出的按钮，顺序沿用 VBox 原版布局；支持 `prev` / `play` / `next` / `replay` / `loop` / `episodes` / `intro` / `outro` / `danmaku` / `mini-progress` / `enhance` / `quality` / `rate` / `volume` / `fullscreen`。`quality` 需要同时传 `qualities`（当前 `activeQuality` 为选中项 id）；`episodes` 提供剧集标题列表，宿主用于选集浮层及上一集/下一集禁用判断；`episodesExternal: true` 时内置选集浮层不响应，点击「选集」按钮（含折叠进「更多操作」的入口）改为派发 `episodes` action，供插件打开自绘选集弹窗。`prevDisabled` / `nextDisabled` 可覆盖上一项/下一项按钮禁用态（例如信息流视频上下切换）。`danmakuInput: true` 会在按钮行中间渲染紧凑弹幕输入框（`danmakuInputPlaceholder` 可选），提交时派发 `send-danmaku` 动作并携带 `text`（已去首尾空白、最长 50 字）；输入框聚焦时宿主保持控制条可见。启用 `enhance` 还需要 `filters` 权限，会话滤镜由宿主控制条的原生浮层管理并遵守会话滤镜规则。
+- 宿主直接执行原生命令：播放/暂停、seek、音量/静音、倍速、全屏（以及 `enhance` 浮层里的会话滤镜开关）；`volume` / `mute` 执行后向插件派发同名 `action` 仅用于同步插件本地状态。其余变化发 `action` 给插件处理：`prev`、`next`、`replay`、`episodes`（`episodesExternal` 模式下点击选集按钮）、`send-danmaku`（带 `text`）、`select-episode`（带 `index`）、`toggle-loop`、`toggle-danmaku`、`toggle-mini-progress`、`select-quality`（带 `qualityId`）、`set-intro` / `clear-intro`、`set-outro` / `clear-outro`、`set-danmaku-opacity` / `set-danmaku-speed` / `set-danmaku-font-size` / `set-danmaku-area` / `set-danmaku-font-family` / `set-danmaku-font-weight` / `set-danmaku-color`。插件处理后用 `update()` 回写 `activeEpisode`、`activeQuality`、`loop`、`danmaku`、`introSec`、`outroSec`、`chapters`、`highlightPoints` 等声明式状态。
 - 章节进度条（`chapters`）与高能进度条（`highlightPoints`，SDK 1.9.0）：`chapters` 为 `{ startSec, endSec?, title? }[]`（最多 200 项），宿主在进度条上渲染章节起点刻度，悬停提示显示章节名与时间；`endSec` 缺省时该章节延续到下一章或视频结尾。`highlightPoints` 为 `{ timeSec, value }[]`（最多 600 项，`value` 裁剪到 0-1），宿主在进度条上方绘制平滑热度曲线并在悬停提示中显示高能百分比。两者都遵循 `update()` 整体替换语义，传 `[]` 可清除；不影响进度条原有的缓冲区间、片头片尾标记与拖动交互。
 - `update(patch)` 只合并传入字段（浅合并，数组/对象整体替换）；`setHidden(true)` 用于插件打开自己的评论抽屉/全集弹层/表单时让出底部交互区域，关闭后恢复。`loading: true`（插件解析片源/加载详情/切集阶段）会保持控制条显示且不自动隐藏；`hovering: true` 手动声明鼠标悬停在插件自绘 UI 上时暂停自动隐藏倒计时。也可以在插件自绘 UI 容器上添加 `data-vbox-controls-hover` 属性，SDK 会自动跟踪指针悬停并通过 `hovering` 通知宿主（与手动值取或）。控制条只有真正进入播放（playing 且有画面、未暂停、未缓冲）后才会在鼠标空闲约 2.8 秒时自动隐藏；加载、切集、暂停、缓冲、播完或悬停时保持可见。切集/切换推荐剧时，插件应先让宿主显示控制条并声明 `loading`，即使此前已自动隐藏也要先显示；开始播放后才重新开始倒计时。
 - 显隐订阅：`vbox.player.controls.onVisibility(listener)` 在控制条整体显隐变化时回调，注册后若宿主已同步过状态会立即回调一次，返回取消监听函数。SDK 同时维护 `<html data-player-controls="visible|hidden">` 与 `<html data-player-fullscreen>`（全屏态）属性，以及旧宿主仍会派发的 `vbox:controls-visible` 窗口事件，供插件的自绘顶栏/信息区/HUD 跟随控制条显隐。

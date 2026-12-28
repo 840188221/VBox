@@ -22,32 +22,43 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import App from './App.vue'
 import router from './router'
 
-const app = createApp(App)
-app.use(createPinia())
-app.use(ElementPlus, { locale: zhCn })
-app.use(router)
-app.mount('#app')
-
-// 窗口创建时即显示（tauri.conf.json 的 visible: true），由 index.html 里的内联启动占位
-// 保证「立刻有画面」；挂载完成后的首帧把占位淡出。浏览器预览同样适用。
-const bootSplash = document.getElementById('boot-splash')
-if (bootSplash) {
-  const dismissSplash = () => {
-    bootSplash.classList.add('boot-splash--hide')
-    window.setTimeout(() => bootSplash.remove(), 220)
+async function bootstrap(): Promise<void> {
+  const app = createApp(App)
+  app.use(createPinia())
+  app.use(ElementPlus, { locale: zhCn })
+  app.use(router)
+  // 等初始路由（含懒加载视图）解析完再挂载：否则独立插件窗口会先按默认路由渲染一帧
+  // DefaultLayout（主窗口侧栏/点播页），表现为弹窗打开瞬间闪出左边栏。
+  try {
+    await router.isReady()
+  } catch (err) {
+    console.warn('[vbox] 初始路由解析失败', err)
   }
-  requestAnimationFrame(() => requestAnimationFrame(dismissSplash))
+  app.mount('#app')
+
+  // 窗口创建时即显示（tauri.conf.json 的 visible: true），由 index.html 里的内联启动占位
+  // 保证「立刻有画面」；挂载完成后的首帧把占位淡出。浏览器预览同样适用。
+  const bootSplash = document.getElementById('boot-splash')
+  if (bootSplash) {
+    const dismissSplash = () => {
+      bootSplash.classList.add('boot-splash--hide')
+      window.setTimeout(() => bootSplash.remove(), 220)
+    }
+    requestAnimationFrame(() => requestAnimationFrame(dismissSplash))
+  }
+
+  // 兜底：若窗口仍以隐藏方式创建（自定义配置/旧二进制），挂载后主动 show。
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    let shown = false
+    const reveal = () => {
+      if (shown) return
+      shown = true
+      const win = getCurrentWindow()
+      void win.show().then(() => win.setFocus()).catch((err) => console.warn('[vbox] 窗口显示失败', err))
+    }
+    requestAnimationFrame(() => requestAnimationFrame(reveal))
+    window.setTimeout(reveal, 3000)
+  }
 }
 
-// 兜底：若窗口仍以隐藏方式创建（自定义配置/旧二进制），挂载后主动 show。
-if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
-  let shown = false
-  const reveal = () => {
-    if (shown) return
-    shown = true
-    const win = getCurrentWindow()
-    void win.show().then(() => win.setFocus()).catch((err) => console.warn('[vbox] 窗口显示失败', err))
-  }
-  requestAnimationFrame(() => requestAnimationFrame(reveal))
-  window.setTimeout(reveal, 3000)
-}
+void bootstrap()

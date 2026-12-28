@@ -80,8 +80,16 @@ const props = withDefaults(
     episodes?: Episode[]
     /** 当前集在线路内的下标（-1 = 未选中） */
     activeEpisode?: number
+    /** 覆盖上一集/上一项按钮禁用态；null = 按 episodes + activeEpisode 推导 */
+    prevDisabled?: boolean | null
+    /** 覆盖下一集/下一项按钮禁用态；null = 按 episodes + activeEpisode 推导 */
+    nextDisabled?: boolean | null
     /** 「选集」按钮不打开宿主内置选集弹层，改为向父组件派发 episodes 事件（插件自绘选集弹窗） */
     episodesExternal?: boolean
+    /** 在按钮行中间显示弹幕输入框，提交时 emit send-danmaku */
+    danmakuInput?: boolean
+    /** 弹幕输入框占位文案 */
+    danmakuInputPlaceholder?: string
     /** 可选字幕轨道（后端未接入时为空） */
     subtitleTracks?: PlayerTrack[]
     /** 可选音轨（后端未接入时为空） */
@@ -130,7 +138,11 @@ const props = withDefaults(
     miniProgress: false,
     episodes: () => [],
     activeEpisode: -1,
+    prevDisabled: null,
+    nextDisabled: null,
     episodesExternal: false,
+    danmakuInput: false,
+    danmakuInputPlaceholder: '',
     subtitleTracks: () => [],
     audioTracks: () => [],
     activeSubtitle: '',
@@ -158,6 +170,7 @@ const emit = defineEmits<{
   (e: 'episodes'): void
   (e: 'toggle-loop'): void
   (e: 'toggle-danmaku'): void
+  (e: 'send-danmaku', text: string): void
   (e: 'set-danmaku-opacity', value: number): void
   (e: 'set-danmaku-speed', value: number): void
   (e: 'set-danmaku-font-size', value: number): void
@@ -343,7 +356,8 @@ const collapsePlan = computed<CollapsePlan>(() => {
 
   const leftCandidates = LEFT_COLLAPSE_ORDER.filter((key) => leftKeys.includes(key))
   const rightCandidates = RIGHT_COLLAPSE_ORDER.filter((key) => rightKeys.includes(key))
-  const rowFixed = rowGap * 2 + spacerMin
+  const danmakuInputMinWidth = props.danmakuInput ? 120 : 0
+  const rowFixed = rowGap * 2 + spacerMin + danmakuInputMinWidth
 
   // 只有在当前宽度确实放不下时才继续收起按钮，优先收右侧再收左侧
   for (
@@ -427,11 +441,32 @@ const bufferedSegments = computed(() => {
 const isPlaying = computed(() => props.state.status === 'playing' && !props.state.paused)
 const totalLabel = computed(() => (duration.value > 0 ? formatDuration(duration.value) : '--:--'))
 
-const canPrev = computed(() => props.activeEpisode > 0)
-const canNext = computed(
-  () => props.activeEpisode >= 0 && props.activeEpisode < props.episodes.length - 1,
+const canPrev = computed(() =>
+  typeof props.prevDisabled === 'boolean' ? !props.prevDisabled : props.activeEpisode > 0,
+)
+const canNext = computed(() =>
+  typeof props.nextDisabled === 'boolean'
+    ? !props.nextDisabled
+    : props.activeEpisode >= 0 && props.activeEpisode < props.episodes.length - 1,
 )
 const hasEpisodes = computed(() => props.episodes.length > 0)
+
+const danmakuText = ref('')
+const danmakuInputEl = ref<HTMLInputElement | null>(null)
+
+function submitDanmaku(): void {
+  const text = danmakuText.value.trim()
+  if (!text || props.disabled) return
+  emit('send-danmaku', text.slice(0, 50))
+  danmakuText.value = ''
+}
+
+function onDanmakuInputKeydown(event: KeyboardEvent): void {
+  event.stopPropagation()
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  danmakuInputEl.value?.blur()
+}
 
 /** 音量图标随音量大小变化（静音 / 小 / 中 / 大） */
 const volumeIcon = computed<SolarIconName>(() => {
@@ -1003,12 +1038,11 @@ function episodeText(episode: Episode, index: number): string {
         >
           <defs>
             <linearGradient :id="highlightGradientId" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="rgba(255, 190, 104, 0.82)" />
-              <stop offset="100%" stop-color="rgba(255, 190, 104, 0.06)" />
+              <stop offset="0%" class="progress-highlight-stop-top" />
+              <stop offset="100%" class="progress-highlight-stop-bottom" />
             </linearGradient>
           </defs>
           <path :d="highlightGeometry.area" :fill="`url(#${highlightGradientId})`" />
-          <path :d="highlightGeometry.line" class="progress-highlight-line" fill="none" />
         </svg>
         <div class="progress-track">
           <!-- 真实缓冲区间（可多段、可不连续；不随播放位或拖动改变位置） -->
@@ -1423,6 +1457,40 @@ function episodeText(episode: Episode, index: number): string {
       </div>
 
       <span class="btn-spacer" />
+
+      <form
+        v-if="danmakuInput"
+        class="danmaku-input-form"
+        role="search"
+        aria-label="发送弹幕"
+        @submit.prevent="submitDanmaku"
+      >
+        <SolarIcon name="chat-round-line" :size="14" class="danmaku-input-icon" />
+        <input
+          ref="danmakuInputEl"
+          v-model="danmakuText"
+          class="danmaku-input"
+          type="text"
+          maxlength="50"
+          autocomplete="off"
+          spellcheck="false"
+          :disabled="disabled"
+          :placeholder="danmakuInputPlaceholder || '发一条友善的弹幕吧…'"
+          aria-label="弹幕内容"
+          @keydown="onDanmakuInputKeydown"
+        />
+        <button
+          type="submit"
+          class="danmaku-send-btn"
+          :disabled="disabled || !danmakuText.trim()"
+          aria-label="发送弹幕"
+          title="发送弹幕"
+        >
+          <SolarIcon name="plane-3" :size="15" />
+        </button>
+      </form>
+
+      <span v-if="danmakuInput" class="btn-spacer" />
 
       <div class="btn-group btn-group-right">
         <!-- 下载：hover 展开二级菜单（下载本集 / 下载全部）；点击图标直接下载当前集 -->
@@ -2809,11 +2877,14 @@ function episodeText(episode: Episode, index: number): string {
   pointer-events: none;
 }
 
-.progress-highlight-line {
-  stroke: #ffc675;
-  stroke-width: 1.2;
-  vector-effect: non-scaling-stroke;
-  filter: drop-shadow(0 0 3px rgba(255, 172, 66, 0.55));
+.progress-highlight-stop-top {
+  stop-color: var(--accent);
+  stop-opacity: 0.78;
+}
+
+.progress-highlight-stop-bottom {
+  stop-color: var(--accent);
+  stop-opacity: 0.06;
 }
 
 .progress-track {
@@ -2931,7 +3002,7 @@ function episodeText(episode: Episode, index: number): string {
 }
 
 .progress-tip-highlight {
-  color: #ffd18a;
+  color: color-mix(in srgb, var(--accent) 78%, #fff);
 }
 
 .time-total {
@@ -2961,6 +3032,84 @@ function episodeText(episode: Episode, index: number): string {
 .btn-spacer {
   flex: 1;
   min-width: var(--space-2);
+}
+
+/* 控制条内嵌弹幕输入框：居中胶囊，窄屏自动收缩 */
+.danmaku-input-form {
+  display: flex;
+  flex: 0 1 300px;
+  align-items: center;
+  gap: 4px;
+  min-width: 100px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10000px;
+  background: rgba(8, 12, 18, 0.42);
+  color: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.danmaku-input-form:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 68%, transparent);
+  background: rgba(8, 12, 18, 0.58);
+}
+
+.danmaku-input-icon {
+  flex: none;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.danmaku-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 2px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+}
+
+.danmaku-input::placeholder {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.danmaku-input:disabled {
+  opacity: 0.5;
+}
+
+.danmaku-send-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--text-on-accent, #0b0f17);
+  cursor: pointer;
+  transition:
+    opacity 0.16s ease,
+    filter 0.16s ease;
+}
+
+.danmaku-send-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.danmaku-send-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
 }
 
 /* 「更多」贴在各自区域的内侧：左组最右、右组最左 */
@@ -3358,6 +3507,23 @@ function episodeText(episode: Episode, index: number): string {
 .player-controls.is-compact .pc-btn.quality-btn,
 .player-controls.is-compact .pc-btn.rate-btn {
   width: auto;
+}
+
+.player-controls.is-compact .danmaku-input-form {
+  flex-basis: 190px;
+  min-width: 96px;
+  height: 28px;
+  padding-left: 8px;
+}
+
+.player-controls.is-compact .danmaku-input {
+  height: 22px;
+  font-size: 11.5px;
+}
+
+.player-controls.is-compact .danmaku-send-btn {
+  width: 22px;
+  height: 22px;
 }
 
 @media (prefers-reduced-motion: reduce) {

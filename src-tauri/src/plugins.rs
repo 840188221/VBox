@@ -1070,11 +1070,35 @@ fn apply_plan(
     video_filters: &str,
     audio_filters: &str,
 ) -> Result<(), String> {
-    let player = app
-        .state::<crate::player::PlayerHub>()
-        .player()
-        .ok_or_else(|| "播放器尚未创建".to_string())?;
+    let players = app
+        .try_state::<crate::player::PlayerHub>()
+        .map(|hub| hub.all_players())
+        .unwrap_or_default();
+    if players.is_empty() {
+        return Err("播放器尚未创建".to_string());
+    }
+    let mut first_error = None;
+    for player in players {
+        if let Err(err) = apply_plan_to_player(app, &player, shaders, video_filters, audio_filters)
+        {
+            if first_error.is_none() {
+                first_error = Some(err);
+            }
+        }
+    }
+    match first_error {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
+}
 
+fn apply_plan_to_player(
+    app: &AppHandle,
+    player: &vbox_player::Player,
+    shaders: &[String],
+    video_filters: &str,
+    audio_filters: &str,
+) -> Result<(), String> {
     // 硬件解码帧（d3d11va/videotoolbox 等）不能直接进 lavfi 的 unsharp/deband 等滤镜，
     // 否则 mpv 会报 "failed to configure the filter graph" 并禁用滤镜。
     // 有视频滤镜时临时切软解，关掉后恢复用户在设置里选的 hwdec。
@@ -1114,7 +1138,7 @@ fn apply_plan(
 /// 播放器未创建时返回 true（设置页可以先改状态，下次起播生效）。
 fn player_ready(app: &AppHandle) -> bool {
     app.try_state::<crate::player::PlayerHub>()
-        .map(|hub| hub.player().is_some())
+        .map(|hub| !hub.all_players().is_empty())
         .unwrap_or(false)
 }
 

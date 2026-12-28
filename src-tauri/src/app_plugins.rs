@@ -4895,6 +4895,8 @@ mod tests {
         assert!(UI_KIT_SOURCE.contains(".vbox-poster-card"));
         assert!(SDK_SOURCE.contains("posterCard"));
         assert!(SDK_SOURCE.contains("episodesExternal"));
+        assert!(SDK_SOURCE.contains("danmakuInput"));
+        assert!(SDK_SOURCE.contains("prevDisabled"));
         assert!(SDK_SOURCE.contains("system.clock"));
         assert!(SDK_SOURCE.contains("ui.kit"));
         assert!(SDK_SOURCE.contains("windowKind"));

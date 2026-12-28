@@ -175,7 +175,7 @@ fn schedule_test_video(app: tauri::AppHandle) {
                     return;
                 }
             }
-            let result = tauri::async_runtime::block_on(player::player_open(
+            let result = tauri::async_runtime::block_on(player::player_open_main(
                 app.clone(),
                 path.clone(),
                 None,

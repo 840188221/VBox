@@ -70,7 +70,7 @@ const handle = await vbox.player.play({
 | `vbox.player.play` | 已实现 | VBox 原生 mpv 覆盖层播放；传入 `options.element` 时以 `player.embed` 内嵌到插件页元素位置 |
 | `vbox.player.mount` | 已实现 | 独立表面 API（`player.surface`）：`setFit` / `setSource` / `autoPause` / `destroy` |
 | `vbox.player.tracks` | 已实现 | 字幕 / 音轨轨道读取与切换、本地字幕选择与加载（`pickSubtitle` / `addSubtitle`） |
-| `vbox.player.controls` | 已实现 | 宿主渲染 VBox 原版 `PlayerControls`；布局声明按钮、选集与分辨率，`episodesExternal`；`onVisibility` / `loading` / `hovering` / `data-vbox-controls-hover` 同步显隐与悬停，`setHidden` 让出抽屉/弹层；SDK 1.9.0 起支持章节进度条 `chapters` 与高能进度条 `highlightPoints` |
+| `vbox.player.controls` | 已实现 | 宿主渲染 VBox 原版 `PlayerControls`；布局声明按钮、选集与分辨率，`episodesExternal`、`prevDisabled` / `nextDisabled`、`danmakuInput`（`send-danmaku` 动作带回 `text`）；`onVisibility` / `loading` / `hovering` / `data-vbox-controls-hover` 同步显隐与悬停，`setHidden` 让出抽屉/弹层；SDK 1.9.0 起支持章节进度条 `chapters` 与高能进度条 `highlightPoints` |
 | `vbox.danmaku` | 已实现 | 宿主用 `danmaku` 库渲染弹幕叠加层，原生播放器与插件页共用；支持替换/追加弹幕、外观与显隐 |
 | `vbox.files` | 已实现 | 宿主原生文件选择器（`files.pick` / `pickMultiple`，需 `files` 权限）与本地字幕白名单 |
 | `vbox.download` | 已实现 | 任务进入 VBox 全局下载队列 |

@@ -125,6 +125,27 @@ fn host_target_for(slot: SlotId) -> HostTarget {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct PluginWindowSetup {
+    rect: Option<(i32, i32, i32, i32)>,
+    fit: Option<vbox_video::rect::FitMode>,
+    window_size: Option<(u32, u32)>,
+}
+
+/// 插件独立窗口各自持有的 libmpv 会话（与主窗口 / 播放器窗口互不抢占）。
+struct PluginWindowPlayer {
+    label: String,
+    player: Arc<Player>,
+    state: Arc<Mutex<PlayerSnapshot>>,
+    alive: Arc<AtomicBool>,
+    rect: Mutex<(i32, i32, i32, i32)>,
+    fit: Mutex<vbox_video::rect::FitMode>,
+    window_size: Mutex<(u32, u32)>,
+    visible: AtomicBool,
+    hls_session: Mutex<Option<String>>,
+    source: Mutex<Option<SourceInfo>>,
+}
+
 /// 播放器托管状态。
 pub struct PlayerHub {
     /// 最近一次状态快照（`player_state` 命令直接返回，避免每次读 mpv）
@@ -168,6 +189,12 @@ pub struct PlayerHub {
     source: Mutex<Option<SourceInfo>>,
     /// 交接串行锁：async 命令跨 await 持有，保证同一时刻只有一个宿主切换。
     handoff_lock: tauri::async_runtime::Mutex<()>,
+    /// 插件独立窗口各自独立的 libmpv 会话（支持多个弹窗同时播放）。
+    plugin_players: Mutex<HashMap<String, Arc<PluginWindowPlayer>>>,
+    /// 插件独立窗口在播放器创建前先到达的 rect / fit / 窗口尺寸。
+    plugin_setup: Mutex<HashMap<String, PluginWindowSetup>>,
+    /// 串行化插件独立窗口的建/开播放器操作。
+    plugin_open_lock: tauri::async_runtime::Mutex<()>,
 }
 
 impl Default for PlayerHub {
@@ -191,6 +218,9 @@ impl Default for PlayerHub {
             orchestrator: Mutex::new(Orchestrator::new()),
             source: Mutex::new(None),
             handoff_lock: tauri::async_runtime::Mutex::new(()),
+            plugin_players: Mutex::new(HashMap::new()),
+            plugin_setup: Mutex::new(HashMap::new()),
+            plugin_open_lock: tauri::async_runtime::Mutex::new(()),
         }
     }
 }
@@ -371,6 +401,11 @@ impl PlayerHub {
                 update(player, proxy);
             }
         }
+        if let Ok(guard) = self.plugin_players.lock() {
+            for session in guard.values() {
+                update(&session.player, proxy);
+            }
+        }
     }
 
     /// 把当前 active 会话暂停移出并挂起（按它创建时绑定的目标窗口）。
@@ -439,6 +474,56 @@ impl PlayerHub {
             .lock()
             .ok()
             .and_then(|mut guard| guard.take())
+    }
+
+    /// 当前全部存活的 libmpv 实例（主播放器 + 各插件独立窗口）。
+    pub(crate) fn all_players(&self) -> Vec<Arc<Player>> {
+        let mut players = Vec::new();
+        if let Some(player) = self.player() {
+            players.push(player);
+        }
+        if let Ok(guard) = self.plugin_players.lock() {
+            for session in guard.values() {
+                players.push(Arc::clone(&session.player));
+            }
+        }
+        players
+    }
+
+    fn plugin_player(&self, label: &str) -> Option<Arc<PluginWindowPlayer>> {
+        self.plugin_players
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(label).map(Arc::clone))
+    }
+
+    fn set_plugin_player(&self, label: String, session: Arc<PluginWindowPlayer>) -> Option<Arc<PluginWindowPlayer>> {
+        if let Ok(mut guard) = self.plugin_players.lock() {
+            guard.insert(label, session)
+        } else {
+            None
+        }
+    }
+
+    fn take_plugin_player(&self, label: &str) -> Option<Arc<PluginWindowPlayer>> {
+        self.plugin_players
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remove(label))
+    }
+
+    fn update_plugin_setup(&self, label: &str, update: impl FnOnce(&mut PluginWindowSetup)) {
+        if let Ok(mut guard) = self.plugin_setup.lock() {
+            let entry = guard.entry(label.to_string()).or_default();
+            update(entry);
+        }
+    }
+
+    fn take_plugin_setup(&self, label: &str) -> Option<PluginWindowSetup> {
+        self.plugin_setup
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remove(label))
     }
 
     /// 读取当前 HLS 会话 id（不清理，供「保存到本地」使用）。
@@ -1063,6 +1148,322 @@ async fn ensure_slot_player(app: &AppHandle, slot: SlotId) -> Result<Arc<Player>
     Ok(player)
 }
 
+/* ---------------- 插件独立窗口的多实例播放 ---------------- */
+
+fn is_plugin_window_label(label: &str) -> bool {
+    label.starts_with("plugin-window-")
+}
+
+fn plugin_window_snapshot(session: &PluginWindowPlayer) -> PlayerSnapshot {
+    session
+        .state
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default()
+}
+
+fn publish_plugin_window_state(
+    app: &AppHandle,
+    session: &PluginWindowPlayer,
+    state: PlayerSnapshot,
+) {
+    if !session.alive.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(mut slot) = session.state.lock() {
+        *slot = state.clone();
+    }
+    let _ = app.emit_to(
+        session.label.as_str(),
+        "plugin-window-player-state",
+        state,
+    );
+}
+
+fn apply_plugin_window_layout(app: &AppHandle, session: &PluginWindowPlayer) {
+    let rect = *session.rect.lock().unwrap_or_else(|e| e.into_inner());
+    let fit = *session.fit.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (rect, fit);
+        crate::macos_video::place_fill_window(app, &session.label);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (width, height) = *session.window_size.lock().unwrap_or_else(|e| e.into_inner());
+        apply_video_rect_with_size(&session.player, rect, width, height, fit);
+    }
+}
+
+fn configure_plugin_window_player(
+    app: &AppHandle,
+    session: &PluginWindowPlayer,
+    prefs: &crate::player_prefs::PlaybackPrefs,
+) {
+    apply_plugin_window_layout(app, session);
+    if let Some(store) = app.try_state::<crate::download::DownloadStore>() {
+        let cache_dir = store.cache_dir();
+        if std::fs::create_dir_all(&cache_dir).is_ok() {
+            session.player.set_cache_dir(&cache_dir);
+        }
+    }
+    if let Err(err) = session.player.set_hwdec(&prefs.hwdec) {
+        crate::logs::push(
+            "warn",
+            format!("应用硬解设置失败（hwdec={}）：{err}", prefs.hwdec),
+        );
+    }
+    session.player.set_cache_limits(256);
+}
+
+fn plugin_window_state_callback(
+    app: AppHandle,
+    label: String,
+    state: Arc<Mutex<PlayerSnapshot>>,
+    alive: Arc<AtomicBool>,
+) -> StateCallback {
+    Arc::new(move |snapshot: PlayerSnapshot| {
+        if !alive.load(Ordering::SeqCst) {
+            return;
+        }
+        let prev_geometry = state
+            .lock()
+            .map(|guard| (guard.video_ready, guard.width, guard.height))
+            .unwrap_or((false, 0, 0));
+        if let Ok(mut slot) = state.lock() {
+            *slot = snapshot.clone();
+        }
+        if snapshot.video_ready
+            && snapshot.width > 0
+            && snapshot.height > 0
+            && prev_geometry != (snapshot.video_ready, snapshot.width, snapshot.height)
+        {
+            let hub = app.state::<PlayerHub>();
+            if let Some(session) = hub.plugin_player(&label) {
+                apply_plugin_window_layout(&app, &session);
+            }
+        }
+        let _ = app.emit_to(label.as_str(), "plugin-window-player-state", snapshot);
+    })
+}
+
+async fn ensure_plugin_window_player(
+    app: &AppHandle,
+    label: &str,
+) -> Result<Arc<PluginWindowPlayer>, String> {
+    let hub = app.state::<PlayerHub>();
+    if let Some(existing) = hub.plugin_player(label) {
+        return Ok(existing);
+    }
+    let hwnd = render_handle_for(app, label)?;
+    let prefs = app
+        .try_state::<crate::player_prefs::PlayerPrefsStore>()
+        .map(|store| store.load())
+        .unwrap_or_default();
+    let state = Arc::new(Mutex::new(PlayerSnapshot::default()));
+    let alive = Arc::new(AtomicBool::new(true));
+    let callback = plugin_window_state_callback(
+        app.clone(),
+        label.to_string(),
+        Arc::clone(&state),
+        Arc::clone(&alive),
+    );
+    let init_options = PlayerOptions {
+        hwdec: prefs.hwdec.clone(),
+        volume: prefs.volume,
+        rate: prefs.rate,
+    };
+    let created = tauri::async_runtime::spawn_blocking(move || {
+        Player::new_with_options(
+            RenderTarget::from_handle(hwnd, 1280, 720),
+            Some(callback),
+            &init_options,
+        )
+    })
+    .await
+    .map_err(|e| format!("创建插件窗口播放器任务失败: {e}"))?
+    .map_err(|e| e.to_string())?;
+    let player = Arc::new(created);
+    #[cfg(target_os = "macos")]
+    if player.wants_hosted_window() {
+        let label_for_drop = label.to_string();
+        player.set_embedded_cleanup(move || {
+            crate::macos_video::release_host(&label_for_drop);
+        });
+    }
+    let window_size = app
+        .get_webview_window(label)
+        .and_then(|window| window.inner_size().ok())
+        .map(|size| (size.width.max(1), size.height.max(1)))
+        .unwrap_or((1120, 760));
+    let setup = hub.take_plugin_setup(label).unwrap_or_default();
+    let rect = setup
+        .rect
+        .unwrap_or((0, 0, window_size.0 as i32, window_size.1 as i32));
+    let fit = setup.fit.unwrap_or(vbox_video::rect::FitMode::Contain);
+    let size = setup.window_size.unwrap_or(window_size);
+    let session = Arc::new(PluginWindowPlayer {
+        label: label.to_string(),
+        player,
+        state,
+        alive,
+        rect: Mutex::new(rect),
+        fit: Mutex::new(fit),
+        window_size: Mutex::new(size),
+        visible: AtomicBool::new(true),
+        hls_session: Mutex::new(None),
+        source: Mutex::new(None),
+    });
+    let hub = app.state::<PlayerHub>();
+    if let Some(existing) = hub.plugin_player(label) {
+        session.alive.store(false, Ordering::SeqCst);
+        release_player_async(session.player.clone());
+        return Ok(existing);
+    }
+    hub.set_plugin_player(label.to_string(), Arc::clone(&session));
+    configure_plugin_window_player(app, &session, &prefs);
+    crate::logs::push(
+        "info",
+        format!(
+            "插件窗口播放器已初始化（{label}）：hwdec={} volume={:.0} rate={:.2}",
+            prefs.hwdec, prefs.volume, prefs.rate
+        ),
+    );
+    Ok(session)
+}
+
+fn require_plugin_window_player(
+    app: &AppHandle,
+    label: &str,
+) -> Result<Arc<PluginWindowPlayer>, String> {
+    app.state::<PlayerHub>()
+        .plugin_player(label)
+        .ok_or_else(|| "插件窗口播放器尚未初始化".to_string())
+}
+
+fn with_plugin_window_player<F>(app: &AppHandle, label: &str, action: F) -> Result<(), String>
+where
+    F: FnOnce(&Player) -> Result<(), vbox_player::PlayerError>,
+{
+    let session = require_plugin_window_player(app, label)?;
+    action(&session.player).map_err(|e| e.to_string())?;
+    let snapshot = session.player.snapshot();
+    publish_plugin_window_state(app, &session, snapshot);
+    Ok(())
+}
+
+async fn open_plugin_window_media(
+    app: &AppHandle,
+    label: &str,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+    start_sec: Option<f64>,
+    media_info: Option<crate::download::SavedFileInfo>,
+    force_direct: Option<bool>,
+    decrypt_key: Option<String>,
+) -> Result<(), String> {
+    if url.trim().is_empty() {
+        return Err("播放地址为空".to_string());
+    }
+    let body = async {
+        let hub = app.state::<PlayerHub>();
+        let _open_guard = hub.plugin_open_lock.lock().await;
+        let prefs = app
+            .try_state::<crate::player_prefs::PlayerPrefsStore>()
+            .map(|store| store.load())
+            .unwrap_or_default();
+        let header_list: Vec<(String, String)> = headers
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(k, v)| !k.trim().is_empty() && !v.trim().is_empty())
+            .collect();
+        let start = start_sec.filter(|sec| sec.is_finite() && *sec > 0.0);
+        let media = build_media(
+            app,
+            &url,
+            &header_list,
+            media_info.clone(),
+            force_direct.unwrap_or(false),
+            decrypt_key.as_deref(),
+        )
+        .await?;
+        let session = match ensure_plugin_window_player(app, label).await {
+            Ok(session) => session,
+            Err(err) => {
+                if let Some(id) = media.hls_id {
+                    finalize_hls_session(app, id);
+                }
+                return Err(err);
+            }
+        };
+        let old_hls = session
+            .hls_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        *session.hls_session.lock().unwrap_or_else(|e| e.into_inner()) = media.hls_id.clone();
+        if let Some(old) = old_hls {
+            if Some(old.as_str()) != media.hls_id.as_deref() {
+                finalize_hls_session(app, old);
+            }
+        }
+        if let Ok(mut guard) = session.source.lock() {
+            *guard = Some(SourceInfo {
+                url: url.clone(),
+                headers: header_list,
+                position: start.unwrap_or(0.0),
+                force_direct: force_direct.unwrap_or(false),
+                media_info,
+                decrypt_key,
+            });
+        }
+        configure_plugin_window_player(app, &session, &prefs);
+        if let Err(err) =
+            load_and_play(&session.player, &media, start, prefs.volume, prefs.rate).await
+        {
+            let mut guard = session.hls_session.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(id) = media.hls_id {
+                if guard.as_deref() == Some(id.as_str()) {
+                    *guard = None;
+                    drop(guard);
+                    finalize_hls_session(app, id);
+                }
+            }
+            return Err(err);
+        }
+        crate::plugins::migrate_bundled_enhance(app, &prefs.enhance);
+        if let Err(err) = crate::plugins::apply_render(app) {
+            crate::logs::push(
+                "warn",
+                format!("应用画质增强/插件失败（{}）：{err}", prefs.enhance),
+            );
+        }
+        let snapshot = session.player.snapshot();
+        publish_plugin_window_state(app, &session, snapshot);
+        Ok(())
+    };
+    body.await
+}
+
+fn release_plugin_window_player(app: &AppHandle, label: &str) {
+    let hub = app.state::<PlayerHub>();
+    if let Some(session) = hub.take_plugin_player(label) {
+        session.alive.store(false, Ordering::SeqCst);
+        if let Some(id) = session
+            .hls_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            finalize_hls_session(app, id);
+        }
+        release_player_async(session.player.clone());
+    }
+    if let Ok(mut guard) = hub.plugin_setup.lock() {
+        guard.remove(label);
+    }
+}
+
 /// `HandoffSessions` 的真实实现：所有操作都落到具体 `Player` 上。
 struct LiveSessions<'a> {
     app: &'a AppHandle,
@@ -1215,8 +1616,45 @@ fn desired_volume(app: &AppHandle, hub: &PlayerHub, slot: SlotId) -> f64 {
 /* ---------------- Tauri 命令 ---------------- */
 
 /// 打开媒体并开始播放（m3u8/mp4 直链）。
+/// 插件独立窗口使用各自独立的 libmpv 会话；其它窗口仍走主播放器 Hub。
 #[tauri::command]
 pub async fn player_open(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    url: String,
+    headers: Option<HashMap<String, String>>,
+    start_sec: Option<f64>,
+    media_info: Option<crate::download::SavedFileInfo>,
+    force_direct: Option<bool>,
+    decrypt_key: Option<String>,
+) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return open_plugin_window_media(
+            &app,
+            label,
+            url,
+            headers,
+            start_sec,
+            media_info,
+            force_direct,
+            decrypt_key,
+        )
+        .await;
+    }
+    player_open_main(
+        app,
+        url,
+        headers,
+        start_sec,
+        media_info,
+        force_direct,
+        decrypt_key,
+    )
+    .await
+}
+
+pub(crate) async fn player_open_main(
     app: AppHandle,
     url: String,
     headers: Option<HashMap<String, String>>,
@@ -1480,7 +1918,46 @@ fn adopt_media(app: &AppHandle, hub: &PlayerHub, media: &ReadyMedia, old_hls: Op
 /// 本命令复用 `player_open` 的完整链路（HLS 代理 / 选项 / 插件），
 /// 并保留用户当前的音量与倍速，避免重播把音量重置成 player.json 里的旧值。
 #[tauri::command]
-pub async fn player_replay(app: AppHandle) -> Result<(), String> {
+pub async fn player_replay(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        let hub = app.state::<PlayerHub>();
+        let session = require_plugin_window_player(&app, label)?;
+        let source = session
+            .source
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .ok_or_else(|| "当前没有可重播的播放源".to_string())?;
+        if source.url.trim().is_empty() {
+            return Err("当前播放源为空，无法重播".to_string());
+        }
+        let before = session.player.property_f64("volume").and_then(|volume| {
+            let rate = session.player.property_f64("speed")?;
+            Some((volume, rate))
+        });
+        let headers: HashMap<String, String> = source.headers.into_iter().collect();
+        let result = open_plugin_window_media(
+            &app,
+            label,
+            source.url,
+            Some(headers),
+            Some(0.0),
+            source.media_info,
+            Some(source.force_direct),
+            source.decrypt_key,
+        )
+        .await;
+        if let Some((volume, rate)) = before {
+            if let Some(session) = hub.plugin_player(label) {
+                let _ = session.player.set_volume(volume);
+                let _ = session.player.set_rate(rate);
+                let snapshot = session.player.snapshot();
+                publish_plugin_window_state(&app, &session, snapshot);
+            }
+        }
+        return result;
+    }
     let (source, before) = {
         let hub = app.state::<PlayerHub>();
         let source = hub
@@ -1501,7 +1978,7 @@ pub async fn player_replay(app: AppHandle) -> Result<(), String> {
     let force_direct = source.force_direct;
     let media_info = source.media_info;
     let decrypt_key = source.decrypt_key;
-    let result = player_open(
+    let result = player_open_main(
         app.clone(),
         source.url,
         Some(headers),
@@ -2042,7 +2519,25 @@ fn release_stage_after_idle(app: &AppHandle) {
 
 /// 关闭当前播放：停止、状态回到 idle（保留 mpv 实例，便于下次快速起播）。
 #[tauri::command]
-pub async fn player_close(app: AppHandle) -> Result<(), String> {
+pub async fn player_close(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        let hub = app.state::<PlayerHub>();
+        if let Some(session) = hub.plugin_player(label) {
+            let _ = session.player.stop();
+            if let Some(id) = session
+                .hls_session
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                finalize_hls_session(&app, id);
+            }
+            let snapshot = session.player.snapshot();
+            publish_plugin_window_state(&app, &session, snapshot);
+        }
+        return Ok(());
+    }
     // 先把当前音量写回 player.json：下次启动仍是用户上次调节的值（支持 0 / 100）。
     remember_volume(&app);
     let hub = app.state::<PlayerHub>();
@@ -2568,18 +3063,37 @@ pub fn player_save_resume() -> bool {
 }
 
 #[tauri::command]
-pub fn player_play(app: AppHandle) -> Result<(), String> {
+pub fn player_play(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| player.play());
+    }
     with_player(&app, |player| player.play())
 }
 
 #[tauri::command]
-pub fn player_pause(app: AppHandle) -> Result<(), String> {
+pub fn player_pause(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| player.pause());
+    }
     with_player(&app, |player| player.pause())
 }
 
 /// 切换播放/暂停，返回切换后是否暂停。
 #[tauri::command]
-pub fn player_toggle_pause(app: AppHandle) -> Result<bool, String> {
+pub fn player_toggle_pause(app: AppHandle, window: tauri::WebviewWindow) -> Result<bool, String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        let session = require_plugin_window_player(&app, label)?;
+        let paused = session
+            .player
+            .toggle_pause()
+            .map_err(|e| e.to_string())?;
+        let snapshot = session.player.snapshot();
+        publish_plugin_window_state(&app, &session, snapshot);
+        return Ok(paused);
+    }
     let player = require_player(&app)?;
     let paused = player.toggle_pause().map_err(|e| e.to_string())?;
     let snapshot = player.snapshot();
@@ -2588,17 +3102,37 @@ pub fn player_toggle_pause(app: AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn player_seek(app: AppHandle, sec: f64) -> Result<(), String> {
+pub fn player_seek(app: AppHandle, window: tauri::WebviewWindow, sec: f64) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| player.seek(sec));
+    }
     with_player(&app, |player| player.seek(sec))
 }
 
 #[tauri::command]
-pub fn player_seek_relative(app: AppHandle, delta: f64) -> Result<(), String> {
+pub fn player_seek_relative(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    delta: f64,
+) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| player.seek_relative(delta));
+    }
     with_player(&app, |player| player.seek_relative(delta))
 }
 
 #[tauri::command]
-pub fn player_set_volume(app: AppHandle, volume: f64) -> Result<(), String> {
+pub fn player_set_volume(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    volume: f64,
+) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| player.set_volume(volume));
+    }
     with_player(&app, |player| player.set_volume(volume))
 }
 
@@ -2632,16 +3166,36 @@ pub fn remember_volume(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn player_set_mute(app: AppHandle, muted: bool) -> Result<(), String> {
+pub fn player_set_mute(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    muted: bool,
+) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| player.set_mute(muted));
+    }
     with_player(&app, |player| player.set_mute(muted))
 }
 
 #[tauri::command]
-pub fn player_set_rate(app: AppHandle, rate: f64) -> Result<(), String> {
+pub fn player_set_rate(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    rate: f64,
+) -> Result<(), String> {
     if !rate.is_finite() {
         return Err("倍速不是有效数字".to_string());
     }
     let value = rate.clamp(0.25, 4.0);
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| {
+            player.set_rate(value)?;
+            player.refresh();
+            Ok(())
+        });
+    }
     with_player(&app, |player| {
         player.set_rate(value)?;
         player.refresh();
@@ -2684,7 +3238,19 @@ pub fn player_set_enhance(app: AppHandle, mode: String) -> Result<String, String
 /// 设置后立即重建一次快照并广播 `player-state`，让 UI 马上高亮新选中轨道，
 /// 不用等事件线程的下一拍。
 #[tauri::command]
-pub fn player_set_audio_track(app: AppHandle, id: String) -> Result<(), String> {
+pub fn player_set_audio_track(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| {
+            player.set_audio_track(&id)?;
+            player.refresh();
+            Ok(())
+        });
+    }
     let player = require_player(&app)?;
     player.set_audio_track(&id).map_err(|e| e.to_string())?;
     player.refresh();
@@ -2693,7 +3259,19 @@ pub fn player_set_audio_track(app: AppHandle, id: String) -> Result<(), String> 
 
 /// 切换字幕轨（id 为 mpv track id 字符串；"no" / 空串表示关闭）。
 #[tauri::command]
-pub fn player_set_subtitle_track(app: AppHandle, id: String) -> Result<(), String> {
+pub fn player_set_subtitle_track(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    id: String,
+) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return with_plugin_window_player(&app, label, |player| {
+            player.set_subtitle_track(&id)?;
+            player.refresh();
+            Ok(())
+        });
+    }
     let player = require_player(&app)?;
     player.set_subtitle_track(&id).map_err(|e| e.to_string())?;
     player.refresh();
@@ -2702,7 +3280,22 @@ pub fn player_set_subtitle_track(app: AppHandle, id: String) -> Result<(), Strin
 
 /// 加载外挂字幕（本地文件路径）；成功后自动选中新字幕轨并广播状态。
 #[tauri::command]
-pub fn player_add_subtitle(app: AppHandle, path: String) -> Result<(), String> {
+pub fn player_add_subtitle(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    path: String,
+) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        let session = require_plugin_window_player(&app, label)?;
+        session
+            .player
+            .add_subtitle(&path)
+            .map_err(|e| e.to_string())?;
+        let snapshot = session.player.snapshot();
+        publish_plugin_window_state(&app, &session, snapshot);
+        return Ok(());
+    }
     let player = require_player(&app)?;
     player.add_subtitle(&path).map_err(|e| e.to_string())?;
     // `add_subtitle` 内部已 refresh（会回调一次），这里再同步一次缓存，保证
@@ -2809,12 +3402,20 @@ pub async fn player_prefetch_media(
 #[tauri::command]
 pub fn player_bind_window(app: AppHandle, window: tauri::WebviewWindow) {
     let label = window.label().to_string();
+    // 插件独立窗口各自拥有独立的 libmpv 会话，不参与主窗口/播放器窗口的 Inline 绑定。
+    if is_plugin_window_label(&label) {
+        return;
+    }
     let hub = app.state::<PlayerHub>();
     hub.bind_inline_window(&label);
 }
 
 /// 插件独立窗口销毁时释放绑定到该窗口的播放器 / 挂起实例并重置目标。
 pub(crate) fn release_window_player(app: &AppHandle, label: &str) {
+    if is_plugin_window_label(label) {
+        release_plugin_window_player(app, label);
+        return;
+    }
     if label == "main" || label == PLAYER_WINDOW_LABEL {
         return;
     }
@@ -2848,23 +3449,61 @@ pub(crate) fn release_window_player(app: &AppHandle, label: &str) {
 #[tauri::command]
 pub fn player_set_rect(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     x: i32,
     y: i32,
     width: i32,
     height: i32,
 ) -> Result<(), String> {
+    let label = window.label();
+    let rect = (x, y, width.max(1), height.max(1));
+    let window_size = window
+        .inner_size()
+        .ok()
+        .map(|size| (size.width.max(1), size.height.max(1)));
     let hub = app.state::<PlayerHub>();
-    hub.set_rect((x, y, width.max(1), height.max(1)));
+    if is_plugin_window_label(label) {
+        if let Some(session) = hub.plugin_player(label) {
+            *session.rect.lock().unwrap_or_else(|e| e.into_inner()) = rect;
+            if let Some(size) = window_size {
+                *session.window_size.lock().unwrap_or_else(|e| e.into_inner()) = size;
+            }
+            apply_plugin_window_layout(&app, &session);
+        } else {
+            hub.update_plugin_setup(label, |setup| {
+                setup.rect = Some(rect);
+                if let Some(size) = window_size {
+                    setup.window_size = Some(size);
+                }
+            });
+        }
+        return Ok(());
+    }
+    hub.set_rect(rect);
     apply_margins(&app, &hub);
     Ok(())
 }
 
 /// 设置画面填充方式（contain / cover）；插件表面 API 使用，停止后恢复 contain。
 #[tauri::command]
-pub fn player_set_fit(app: AppHandle, fit: String) -> Result<(), String> {
+pub fn player_set_fit(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    fit: String,
+) -> Result<(), String> {
     let mode = vbox_video::rect::FitMode::parse(&fit)
         .ok_or_else(|| format!("不支持的画面填充方式: {fit}"))?;
+    let label = window.label();
     let hub = app.state::<PlayerHub>();
+    if is_plugin_window_label(label) {
+        if let Some(session) = hub.plugin_player(label) {
+            *session.fit.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+            apply_plugin_window_layout(&app, &session);
+        } else {
+            hub.update_plugin_setup(label, |setup| setup.fit = Some(mode));
+        }
+        return Ok(());
+    }
     hub.set_fit(mode);
     apply_margins(&app, &hub);
     Ok(())
@@ -2893,7 +3532,18 @@ pub fn player_set_chrome_overlay(app: AppHandle, open: bool) {
 
 /// 手动显隐（滚出视口/离开页面时前端置 false；是否绘制由前端洞决定）。
 #[tauri::command]
-pub fn player_set_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+pub fn player_set_visible(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    visible: bool,
+) -> Result<(), String> {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        if let Some(session) = app.state::<PlayerHub>().plugin_player(label) {
+            session.visible.store(visible, Ordering::SeqCst);
+        }
+        return Ok(());
+    }
     let hub = app.state::<PlayerHub>();
     hub.visible_allowed
         .store(visible, std::sync::atomic::Ordering::SeqCst);
@@ -2904,15 +3554,31 @@ pub fn player_set_visible(app: AppHandle, visible: bool) -> Result<(), String> {
 
 /// 当前状态快照。
 #[tauri::command]
-pub fn player_state(app: AppHandle) -> PlayerSnapshot {
+pub fn player_state(app: AppHandle, window: tauri::WebviewWindow) -> PlayerSnapshot {
+    let label = window.label();
+    if is_plugin_window_label(label) {
+        return app
+            .state::<PlayerHub>()
+            .plugin_player(label)
+            .map(|session| plugin_window_snapshot(&session))
+            .unwrap_or_default();
+    }
     app.state::<PlayerHub>().snapshot()
 }
 
 /// 截取当前视频帧并返回 data URL。用于插件内嵌播放滚动期间用静态帧覆盖视频区。
 #[tauri::command]
-pub async fn player_capture_frame(app: AppHandle) -> Result<serde_json::Value, String> {
+pub async fn player_capture_frame(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<serde_json::Value, String> {
     static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
-    let player = require_player(&app)?;
+    let label = window.label();
+    let player = if is_plugin_window_label(label) {
+        require_plugin_window_player(&app, label)?.player.clone()
+    } else {
+        require_player(&app)?
+    };
     let snapshot = player.snapshot();
     if snapshot.url.is_empty()
         || matches!(snapshot.status.as_str(), "idle" | "opening" | "error")

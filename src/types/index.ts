@@ -1340,6 +1340,12 @@ export interface PluginPlayerControlsConfig {
   /** 「选集」按钮不打开宿主内置选集浮层，点击时改为向插件派发 episodes 动作 */
   episodesExternal?: boolean
   activeEpisode?: number
+  /** 覆盖上一集/上一项按钮禁用态；省略时按 episodes + activeEpisode 推导 */
+  prevDisabled?: boolean
+  nextDisabled?: boolean
+  /** 控制条按钮行中渲染弹幕输入框；提交时派发 send-danmaku 动作 */
+  danmakuInput?: boolean
+  danmakuInputPlaceholder?: string
   qualities?: PluginPlayerControlQuality[]
   activeQuality?: string
   loop?: boolean
@@ -1381,6 +1387,8 @@ export interface PluginPlayerControlsAction {
   color?: string
   value?: number
   muted?: boolean
+  /** send-danmaku 动作附带的弹幕文本 */
+  text?: string
 }
 
 /** 应用型插件在左侧导航里新增的入口 */

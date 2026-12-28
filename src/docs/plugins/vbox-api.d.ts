@@ -657,6 +657,14 @@ interface VBoxPlayerControlsOptions {
   /** 「选集」按钮不打开宿主内置选集浮层，点击时改为向插件派发 episodes 动作 */
   episodesExternal?: boolean
   activeEpisode?: number
+  /** 覆盖上一集/上一项按钮禁用态；省略时按 episodes + activeEpisode 推导（例如信息流视频上下切换） */
+  prevDisabled?: boolean
+  /** 覆盖下一集/下一项按钮禁用态；省略时按 episodes + activeEpisode 推导 */
+  nextDisabled?: boolean
+  /** 正在播放的视频/合集下方显示弹幕输入框（非合集信息流也可使用；提交时派发 send-danmaku 动作） */
+  danmakuInput?: boolean
+  /** 弹幕输入框占位文案（省略使用默认文案） */
+  danmakuInputPlaceholder?: string
   qualities?: VBoxPlayerControlQuality[]
   activeQuality?: string
   loop?: boolean
@@ -721,6 +729,7 @@ interface VBoxPlayerControlsAction {
     | 'clear-outro'
     | 'volume'
     | 'mute'
+    | 'send-danmaku'
   index?: number
   qualityId?: string
   /** set-danmaku-area 动作附带的显示区域 */
@@ -735,6 +744,8 @@ interface VBoxPlayerControlsAction {
   value?: number
   /** mute/volume 同步宿主执行后的静音状态 */
   muted?: boolean
+  /** send-danmaku 动作附带的弹幕文本（已去除首尾空白，最长 50 字） */
+  text?: string
 }
 
 interface VBoxPlayerControlsHandle {

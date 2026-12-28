@@ -787,6 +787,12 @@
     }
     if (hasOwnKey(src, 'episodesExternal')) out.episodesExternal = Boolean(src.episodesExternal)
     if (hasOwnKey(src, 'activeEpisode')) out.activeEpisode = src.activeEpisode
+    if (hasOwnKey(src, 'prevDisabled')) out.prevDisabled = Boolean(src.prevDisabled)
+    if (hasOwnKey(src, 'nextDisabled')) out.nextDisabled = Boolean(src.nextDisabled)
+    if (hasOwnKey(src, 'danmakuInput')) out.danmakuInput = Boolean(src.danmakuInput)
+    if (hasOwnKey(src, 'danmakuInputPlaceholder') && typeof src.danmakuInputPlaceholder === 'string') {
+      out.danmakuInputPlaceholder = src.danmakuInputPlaceholder
+    }
     if (hasOwnKey(src, 'qualities')) {
       out.qualities = Array.isArray(src.qualities)
         ? src.qualities.map(function (item) {

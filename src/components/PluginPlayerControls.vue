@@ -55,6 +55,8 @@ const hidden = computed(() => Boolean(props.config.hidden))
 const loading = computed(() => Boolean(props.config.loading))
 const pluginHovering = computed(() => Boolean(props.config.hovering))
 const hostHovering = ref(false)
+/** 控制条内弹幕输入框聚焦时保持控制条可见，避免输入到一半自动隐藏 */
+const inputFocused = ref(false)
 /** 只有真正进入播放（有画面、未暂停、未缓冲）后才允许自动隐藏 */
 const isActivelyPlaying = computed(
   () =>
@@ -67,12 +69,22 @@ const isActivelyPlaying = computed(
 function scheduleHide(): void {
   clearHideTimer()
   if (disposed || hidden.value || panelOpen.value || loading.value) return
-  if (pluginHovering.value || hostHovering.value) return
+  if (pluginHovering.value || hostHovering.value || inputFocused.value) return
   if (!isActivelyPlaying.value) return
   hideTimer = window.setTimeout(() => {
     hideTimer = undefined
     show.value = false
   }, 2800)
+}
+
+function onControlsFocusIn(): void {
+  inputFocused.value = true
+  clearHideTimer()
+}
+
+function onControlsFocusOut(): void {
+  inputFocused.value = false
+  scheduleHide()
 }
 
 function noticeActivity(): void {
@@ -106,9 +118,9 @@ watch(loading, (value) => {
   }
 })
 
-watch([pluginHovering, hostHovering], ([plugin, host]) => {
+watch([pluginHovering, hostHovering, inputFocused], ([plugin, host, input]) => {
   if (disposed || !props.active || hidden.value || panelOpen.value) return
-  if (plugin || host) {
+  if (plugin || host || input) {
     clearHideTimer()
     show.value = true
   } else if (show.value) {
@@ -508,6 +520,8 @@ onBeforeUnmount(() => {
     class="plugin-player-controls"
     @pointermove="noticeActivity"
     @pointerdown="noticeActivity"
+    @focusin="onControlsFocusIn"
+    @focusout="onControlsFocusOut"
   >
     <PlayerControls
       @pointerenter="hostHovering = true"
@@ -519,7 +533,11 @@ onBeforeUnmount(() => {
       :active-quality="config.activeQuality ?? ''"
       :episodes="episodes"
       :active-episode="config.activeEpisode ?? -1"
+      :prev-disabled="typeof config.prevDisabled === 'boolean' ? config.prevDisabled : null"
+      :next-disabled="typeof config.nextDisabled === 'boolean' ? config.nextDisabled : null"
       :episodes-external="Boolean(config.episodesExternal)"
+      :danmaku-input="Boolean(config.danmakuInput)"
+      :danmaku-input-placeholder="config.danmakuInputPlaceholder ?? ''"
       :loop="Boolean(config.loop)"
       :danmaku="Boolean(config.danmaku)"
       :danmaku-settings="Boolean(config.danmakuSettings)"
@@ -559,6 +577,7 @@ onBeforeUnmount(() => {
       @download-resume="emitAction('download-resume')"
       @toggle-loop="emitAction('toggle-loop')"
       @toggle-danmaku="emitAction('toggle-danmaku')"
+      @send-danmaku="(text: string) => emitAction('send-danmaku', { text })"
       @set-danmaku-opacity="(value: number) => emitAction('set-danmaku-opacity', { value })"
       @set-danmaku-speed="(value: number) => emitAction('set-danmaku-speed', { value })"
       @set-danmaku-font-size="(value: number) => emitAction('set-danmaku-font-size', { value })"

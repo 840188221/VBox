@@ -2,7 +2,7 @@
      返回或浮窗切换都不重新加载插件页面。浮窗是内容区内的可拖动面板，
      与停靠态共用同一个 iframe（不跨 Tauri 窗口搬移 DOM）。 -->
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as api from '@/api'
 import SolarIcon from '@/components/SolarIcon.vue'
@@ -11,7 +11,29 @@ import { usePluginHostStore, type PluginHostEntry } from '@/store/pluginHost'
 import { usePluginsStore } from '@/store/plugins'
 import { useUiStore } from '@/store/ui'
 
-const PluginView = defineAsyncComponent(() => import('./index.vue'))
+type PluginViewComponent = (typeof import('./index.vue'))['default']
+const PluginView = shallowRef<PluginViewComponent | null>(null)
+const viewLoadError = ref('')
+let viewLoadPromise: Promise<void> | null = null
+
+function loadPluginView(): Promise<void> {
+  if (PluginView.value) return Promise.resolve()
+  if (viewLoadPromise) return viewLoadPromise
+  viewLoadError.value = ''
+  viewLoadPromise = import('./index.vue')
+    .then((mod) => {
+      PluginView.value = mod.default
+      viewLoadError.value = ''
+    })
+    .catch((error) => {
+      PluginView.value = null
+      viewLoadError.value = error instanceof Error ? error.message : String(error)
+    })
+    .finally(() => {
+      viewLoadPromise = null
+    })
+  return viewLoadPromise
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -92,6 +114,7 @@ function syncRoute(): void {
   const key = isPlugin ? String(route.params.key ?? '') : ''
   const page = isPlugin ? String(route.params.page ?? '') : ''
   host.syncRoute(route.name, key, page)
+  if (isPlugin) void loadPluginView()
 }
 
 watch(() => [route.name, route.params.key, route.params.page] as const, syncRoute, {
@@ -330,6 +353,24 @@ onBeforeUnmount(() => {
             <template #icon><SolarIcon name="quit-pip" :size="14" /></template>
             缩回弹窗
           </el-button>
+        </div>
+        <div
+          v-else-if="!PluginView"
+          class="plugin-popout-state"
+          role="status"
+        >
+          <div class="plugin-popout-icon" aria-hidden="true">
+            <SolarIcon :name="entryIcon(entry.key, entry.page)" :size="26" />
+          </div>
+          <template v-if="viewLoadError">
+            <p class="plugin-popout-title">插件页面加载失败</p>
+            <p class="plugin-popout-desc">{{ viewLoadError }}</p>
+            <el-button type="primary" size="small" @click="loadPluginView">重新加载</el-button>
+          </template>
+          <template v-else>
+            <p class="plugin-popout-title">正在加载插件页面…</p>
+            <p class="plugin-popout-desc">{{ entryTitle(entry.key, entry.page) }}</p>
+          </template>
         </div>
         <component
           v-else

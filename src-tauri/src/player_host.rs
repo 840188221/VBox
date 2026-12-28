@@ -171,7 +171,7 @@ fn apply_frame(window: &tauri::WebviewWindow, frame: Frame) {
 
 /// 视频宽高比（无有效视频信息时回退 16:9）。
 fn video_aspect(app: &AppHandle) -> f64 {
-    let snapshot = crate::player::player_state(app.clone());
+    let snapshot = app.state::<crate::player::PlayerHub>().snapshot();
     if snapshot.width > 0 && snapshot.height > 0 {
         (snapshot.width as f64 / snapshot.height as f64).clamp(0.2, 5.0)
     } else {

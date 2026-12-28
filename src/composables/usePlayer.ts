@@ -11,6 +11,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import * as api from '@/api'
 import { usePlaybackStore, type HostEventPayload } from '@/store/playback'
 import type {
@@ -307,7 +308,11 @@ export function usePlayer() {
       if (disposed) fn()
       else unlisteners.push(fn)
     }
-    void listen<PlayerState>('player-state', (event) => {
+    // 插件独立窗口各有一路独立 libmpv，状态事件单独路由，不能串到主窗口或其它插件窗口。
+    const pluginWindow =
+      api.isTauri && getCurrentWindow().label.startsWith('plugin-window-')
+    const stateEvent = pluginWindow ? 'plugin-window-player-state' : 'player-state'
+    void listen<PlayerState>(stateEvent, (event) => {
       if (disposed) return
       playback.applySnapshot(normalizeState(event.payload))
     })

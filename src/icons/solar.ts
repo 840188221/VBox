@@ -99,6 +99,8 @@ import { PauseIcon as PauseLinear } from '@solar-icons/vue/linear/pause'
 import { PauseIcon as PauseLineDuotone } from '@solar-icons/vue/line-duotone/pause'
 import { PipIcon as PipLinear } from '@solar-icons/vue/linear/pip'
 import { PipIcon as PipLineDuotone } from '@solar-icons/vue/line-duotone/pip'
+import { Plane3Icon as Plane3Linear } from '@solar-icons/vue/linear/plane-3'
+import { Plane3Icon as Plane3LineDuotone } from '@solar-icons/vue/line-duotone/plane-3'
 import { PlayIcon as PlayLinear } from '@solar-icons/vue/linear/play'
 import { PlayIcon as PlayLineDuotone } from '@solar-icons/vue/line-duotone/play'
 import { PlaybackSpeedIcon as PlaybackSpeedLinear } from '@solar-icons/vue/linear/playback-speed'
@@ -207,6 +209,7 @@ export const solarIcons = {
   'panel-left-open': { linear: PanelLeftOpenLinear, lineDuotone: PanelLeftOpenLineDuotone },
   pause: { linear: PauseLinear, lineDuotone: PauseLineDuotone },
   pip: { linear: PipLinear, lineDuotone: PipLineDuotone },
+  'plane-3': { linear: Plane3Linear, lineDuotone: Plane3LineDuotone },
   play: { linear: PlayLinear, lineDuotone: PlayLineDuotone },
   'playback-speed': { linear: PlaybackSpeedLinear, lineDuotone: PlaybackSpeedLineDuotone },
   playlist: { linear: PlaylistLinear, lineDuotone: PlaylistLineDuotone },
