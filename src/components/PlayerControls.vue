@@ -3216,7 +3216,9 @@ function episodeText(episode: Episode, index: number): string {
 }
 
 .pc-btn.is-active {
-  color: var(--accent);
+  /* 深色控制条上不要把原始深色主题主色直接当图标色，否则选中态会比未选中的白色更暗 */
+  --solar-secondary-opacity: 0.72;
+  color: color-mix(in srgb, var(--accent) 68%, #fff);
 }
 
 @keyframes pc-download-flow {
@@ -3235,12 +3237,12 @@ function episodeText(episode: Episode, index: number): string {
 }
 
 .pc-btn.is-downloading :deep(.solar-icon) {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 68%, #fff);
   animation: pc-download-flow 0.9s ease-in-out infinite;
 }
 
 .pc-btn.is-download-paused :deep(.solar-icon) {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--accent) 68%, #fff);
   opacity: 0.72;
 }
 
@@ -3321,7 +3323,8 @@ function episodeText(episode: Episode, index: number): string {
 }
 
 .mark-icon.is-active {
-  color: var(--accent);
+  --solar-secondary-opacity: 0.72;
+  color: color-mix(in srgb, var(--accent) 68%, #fff);
   background: var(--accent-weak);
 }
 

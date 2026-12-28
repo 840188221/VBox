@@ -2114,7 +2114,8 @@
 }
 
 .vbox-video-comment-like.is-active {
-  color: var(--accent);
+  --solar-secondary-opacity: 0.72;
+  color: color-mix(in srgb, var(--accent) 68%, #fff);
 }
 
 .vbox-video-comment-like:disabled {
